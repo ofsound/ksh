@@ -4,6 +4,7 @@
 
 #include <engine/KshMidiPlayback.h>
 #include <engine/KshPersistence.h>
+#include <platform/KshScalePresetLibrary.h>
 
 #include <juce_core/juce_core.h>
 
@@ -78,6 +79,11 @@ void configureSnarePattern (PluginProcessor& plugin)
     REQUIRE (plugin.dispatchUiEngineCommand ("channel_note", { 2, 38 }));
     REQUIRE (plugin.dispatchUiEngineCommand ("cell", { 1, 2, 5, 1, 90, 100, 1 }));
 }
+
+ScaleMapping readScale (PluginProcessor& plugin)
+{
+    return captureScale (plugin.enginePlaybackSnapshot().channels);
+}
 } // namespace
 
 TEST_CASE ("parsePersistencePayload accepts v1 JSON", "[plugin][persistence]")
@@ -131,6 +137,115 @@ TEST_CASE ("plugin state roundtrips through getStateInformation", "[plugin][pers
     REQUIRE (engine.sources[0][1][4].velocity == 90);
     CHECK (engine.channels[15].note == Constants::defaultChannelNotes[15]);
     CHECK_FALSE (engine.sources[0][15][4].enabled);
+}
+
+TEST_CASE ("Scale lock carries mixed row assignments through project changes", "[plugin][persistence][scale]")
+{
+    auto current = std::make_unique<PluginProcessor>();
+    auto incoming = std::make_unique<PluginProcessor>();
+    REQUIRE (current->dispatchUiEngineCommand ("channel_note", { 1, 63 }));
+    REQUIRE (current->dispatchUiEngineCommand ("channel_cc", { 16, 1, 127, 16 }));
+    REQUIRE (incoming->dispatchUiEngineCommand ("channel_note", { 1, 29 }));
+    REQUIRE (incoming->dispatchUiEngineCommand ("channel_cc", { 2, 1, 0, 3 }));
+    REQUIRE (incoming->dispatchUiEngineCommand ("channel_label", { 1, "Incoming" }));
+    REQUIRE (incoming->dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 84 }));
+    const auto locked = readScale (*current);
+    const auto incomingScale = readScale (*incoming);
+    REQUIRE (locked[15].controller);
+    REQUIRE (incomingScale[1].controller);
+    const auto project = incoming->enginePersistenceState().dump();
+
+    current->markDocumentClean();
+    current->setScaleLocked (true);
+    CHECK_FALSE (current->isDocumentModified());
+    CHECK_FALSE (current->enginePersistenceState().contains ("scaleLocked"));
+    const auto hostState = getPluginState (*current);
+    REQUIRE (current->loadStateFromData (project.data(), static_cast<int> (project.size())));
+    {
+        const auto loaded = current->enginePlaybackSnapshot();
+        CHECK (captureScale (loaded.channels) == locked);
+        CHECK (loaded.channels[0].label == "Incoming");
+        CHECK (loaded.sources[0][0][0].enabled);
+    }
+
+    current->resetProject();
+    CHECK (readScale (*current) == locked);
+    REQUIRE (current->loadStateFromData (project.data(), static_cast<int> (project.size()), true));
+    CHECK (readScale (*current) == locked);
+    setPluginState (*current, getPluginState (*incoming));
+    CHECK_FALSE (current->isScaleLocked());
+    CHECK (readScale (*current) == incomingScale);
+    setPluginState (*current, hostState);
+    CHECK (current->isScaleLocked());
+    CHECK (readScale (*current) == locked);
+    current->setScaleLocked (false);
+    REQUIRE (current->loadStateFromData (project.data(), static_cast<int> (project.size())));
+    CHECK (readScale (*current) == incomingScale);
+}
+
+TEST_CASE ("User scale presets round-trip independently of project data", "[plugin][persistence][scale]")
+{
+    const juce::TemporaryFile temporaryFolder ("-scales");
+    const auto folder = temporaryFolder.getFile();
+    const juce::ScopeGuard cleanup { [&] { folder.deleteRecursively(); } };
+    const ScalePresetLibrary library (folder);
+    auto storage = std::make_unique<PluginProcessor>();
+    auto& processor = *storage;
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 0 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 16, 127 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 4, 1, 127, 16 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 5, 0, 0, 1 }));
+    const auto saved = readScale (processor);
+    REQUIRE (saved[3].controller);
+    REQUIRE (library.saveAs ("Mixed outputs", saved).wasOk());
+    REQUIRE (library.files().size() == 1);
+
+    auto read = saved;
+    read[0].note = 77;
+    CHECK (library.saveAs ("Mixed outputs", read).failed());
+    CHECK (library.saveAs ("../other", read).failed());
+    REQUIRE (library.open (library.files().getFirst(), read).wasOk());
+    CHECK (read == saved);
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 64 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 4, 0, 3, 7 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_label", { 4, "Filter" }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 4, 1, 1, 81 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("scale_mapping", scaleRowsToJson (read)));
+    {
+        const auto loaded = processor.enginePlaybackSnapshot();
+        CHECK (captureScale (loaded.channels) == saved);
+        CHECK (loaded.channels[3].label == "Filter");
+        CHECK (loaded.sources[0][3][0].enabled);
+    }
+
+    auto corrupt = scaleRowsToJson (saved);
+    corrupt.back()[3] = 17;
+    CHECK_FALSE (processor.dispatchUiEngineCommand ("scale_mapping", corrupt));
+    CHECK (readScale (processor) == saved);
+    const auto damaged = folder.getChildFile ("Damaged.kshscale");
+    REQUIRE (damaged.replaceWithText (nlohmann::json { { "format", "ksh-scale" }, { "v", 1 }, { "rows", corrupt } }.dump()));
+    CHECK (library.open (damaged, read).failed());
+    CHECK (read == saved);
+}
+
+TEST_CASE ("Factory scales keep octave voicing and skip CC rows", "[plugin][scale]")
+{
+    const ScalePitches major { 0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26 };
+    ScaleMapping original;
+    for (size_t i = 0; i < original.size(); ++i)
+        original[i] = { Constants::defaultChannelNotes[i] + 72, false, 1, 1 };
+    original[2] = { 38, true, 91, 11 };
+
+    const auto shifted = applyFactoryScale (original, major, false, Constants::maxChannels);
+    for (size_t i = 0; i < shifted.size(); ++i)
+        CHECK (shifted[i].note == (i == 2 ? original[i].note : 96 + major[i]));
+    CHECK (shifted[2] == original[2]);
+
+    const ScalePitches ruismaker { 49, 51, 54, 56, 58, 61, 63, 66, -1, -1, -1, -1, -1, -1, -1, -1 };
+    const auto fixed = applyFactoryScale (original, ruismaker, true, Constants::maxChannels);
+    for (size_t i = 0; i < fixed.size(); ++i)
+        CHECK (fixed[i].note == (i == 2 || i >= 8 ? original[i].note : ruismaker[i]));
+    CHECK (fixed[2] == original[2]);
 }
 
 TEST_CASE ("Replacing a clean DAW project leaves all patterns recoverable", "[plugin][persistence][project-recovery]")

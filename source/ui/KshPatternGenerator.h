@@ -51,9 +51,10 @@ namespace ksh::ui
                        DrumFill { 5, 0.75, 0.5, 0.61f, 3, { 71, 31, 64 } } } }
     };
 
-    inline float drumPatternNoise (int channel, int step, int groove, int family)
+    inline float drumPatternNoise (int channel, int step, int groove, int family, uint32_t seed)
     {
         auto value = static_cast<juce::uint32> (channel * 193 + step * 977 + family * 7919 + groove * 104729 + 12345);
+        value ^= seed;
         value ^= value >> 16;
         value *= 0x7feb352dU;
         value ^= value >> 15;
@@ -65,6 +66,7 @@ namespace ksh::ui
         int groove;
         float density, variation;
         double beatsPerStep;
+        uint32_t seed = 0;
 
         using Steps = std::bitset<Constants::maxSteps>;
         static constexpr float chaosStart = 0.8f;
@@ -93,7 +95,7 @@ namespace ksh::ui
                     continue;
                 }
 
-                const auto noise = [=, this] (int family) { return drumPatternNoise (channel, step, groove, family); };
+                const auto noise = [=, this] (int family) { return drumPatternNoise (channel, step, groove, family, seed); };
                 if (channel >= generatorDrumRows)
                     cell.enabled = noise (101) < extraAmount * (0.06f + 0.86f * density);
                 else if (chaos > 0.0f && noise (103) <= chaos)
@@ -146,7 +148,7 @@ namespace ksh::ui
                     if (step >= juce::jmin (length, start + barSteps))
                         continue;
 
-                    const float priority = drumPatternNoise (channel, pulse + 16 * bar, groove, 0);
+                    const float priority = drumPatternNoise (channel, pulse + 16 * bar, groove, 0, seed);
                     const bool anchor = note == 'X';
                     const bool ghost = note == 'g';
                     const float threshold = ghost ? 0.43f - 0.30f * variation
@@ -241,7 +243,7 @@ namespace ksh::ui
                 auto& cell = row[index];
                 if (cell.enabled && !reserved[index])
                 {
-                    const auto noise = [=, this] (int family) { return drumPatternNoise (channel, step, groove, family); };
+                    const auto noise = [=, this] (int family) { return drumPatternNoise (channel, step, groove, family, seed); };
                     cell.nudge = juce::roundToInt (amount * (noise (307) - 0.5f) * 90.0f);
                     if (noise (401) <= amount)
                         cell.probability = 100 - juce::jmax (1, juce::roundToInt (amount * juce::jmap (noise (409), 5.0f, 45.0f)));
@@ -282,9 +284,11 @@ namespace ksh::ui
     {
     public:
         int rowLimit = 8;
+        bool inlineLayout = false;
         explicit PatternXYPad (EditorController& c) : controller (c)
         {
             setTitle ("Drum pattern density and variation");
+            setDescription ("Left to right adjusts density. Bottom to top adjusts variation.");
             setWantsKeyboardFocus (true);
             setMouseCursor (juce::MouseCursor::CrosshairCursor);
         }
@@ -299,11 +303,20 @@ namespace ksh::ui
         void selectGroove (int next)
         {
             groove = next;
+            regenerate ("Generate drum groove");
+        }
+        void reseed()
+        {
+            seed = static_cast<uint32_t> (juce::Random::getSystemRandom().nextInt());
+            regenerate ("Reseed drum groove");
+        }
+        void regenerate (const juce::String& action)
+        {
             if (controller.source() < 0)
                 return;
             cancelGesture();
             controller.commit();
-            controller.begin ("Generate drum groove");
+            controller.begin (action);
             controller.command ("mode", { "static" });
             generate();
             controller.commit();
@@ -322,12 +335,23 @@ namespace ksh::ui
             }
             g.drawRoundedRectangle (area.reduced (0.5f), 8, 1);
             const auto point = juce::Point<float> (area.getX() + density * area.getWidth(), area.getBottom() - variation * area.getHeight());
+            const float halo = inlineLayout ? 13.0f : 22.0f;
+            const float radius = inlineLayout ? 5.0f : 8.0f;
             g.setColour (Palette::accent.withAlpha (0.15f));
-            g.fillEllipse (point.x - 22, point.y - 22, 44, 44);
+            g.fillEllipse (point.x - halo, point.y - halo, 2 * halo, 2 * halo);
             g.setColour (Palette::accent);
-            g.fillEllipse (point.x - 8, point.y - 8, 16, 16);
+            g.fillEllipse (point.x - radius, point.y - radius, 2 * radius, 2 * radius);
             g.setColour (Palette::text);
-            g.drawEllipse (point.x - 8, point.y - 8, 16, 16, 1.5f);
+            g.drawEllipse (point.x - radius, point.y - radius, 2 * radius, 2 * radius, 1.5f);
+            if (inlineLayout)
+            {
+                auto labels = area.reduced (8.0f, 0.0f);
+                text (g, "Sparse", labels.removeFromLeft (50.0f), 11.0f, Palette::muted, false, juce::Justification::centredLeft);
+                text (g, "Dense", labels.removeFromRight (50.0f), 11.0f, Palette::muted, false, juce::Justification::centredRight);
+                text (g, "Chaotic", labels.removeFromTop (14.0f), 10.0f, Palette::muted);
+                text (g, "Basic", labels.removeFromBottom (14.0f), 10.0f, Palette::muted);
+                return;
+            }
             text (g, "Chaotic", { area.getX(), 0, area.getWidth(), 22 }, 14, Palette::muted);
             text (g, "Basic", { area.getX(), area.getBottom() + 4, area.getWidth(), 22 }, 14, Palette::muted);
             text (g, "Sparse", { area.getX() + 10, area.getBottom() - 28, 80, 22 }, 14, Palette::muted, false, juce::Justification::centredLeft);
@@ -371,7 +395,7 @@ namespace ksh::ui
         void generate()
         {
             const auto& pattern = controller.state.playback;
-            const DrumGenerator generator { groove, density, variation, pattern.beatsPerStep };
+            const DrumGenerator generator { groove, density, variation, pattern.beatsPerStep, seed };
             const int rows = juce::jmin (pattern.channelCount, rowLimit);
             DrumGenerator::Steps openHatSteps;
             const auto generateRow = [&] (int channel)
@@ -405,6 +429,8 @@ namespace ksh::ui
         }
         juce::Rectangle<float> padBounds() const
         {
+            if (inlineLayout)
+                return getLocalBounds().toFloat().reduced (5.0f, 5.0f);
             const auto bounds = getLocalBounds().toFloat().reduced (10, 26);
             const auto side = juce::jmin (bounds.getWidth(), bounds.getHeight());
             return bounds.withSizeKeepingCentre (side, side);
@@ -413,6 +439,7 @@ namespace ksh::ui
         bool dragging = false;
         int source = -1, groove = 0;
         uint64_t epoch = 0;
+        uint32_t seed = 0;
         float density = 0.4f, variation = 0.0f;
     };
 }

@@ -18,6 +18,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <readerwriterqueue.h>
+#include <span>
 #include <string_view>
 
 #if (MSVC)
@@ -64,6 +65,8 @@ public:
     [[nodiscard]] bool hasUnsupportedProjectVersion() const { return unsupportedProjectVersion.load (std::memory_order_acquire); }
     [[nodiscard]] bool canRestorePreviousProject() const;
     [[nodiscard]] bool restorePreviousProject();
+    [[nodiscard]] bool isScaleLocked() const { return scaleLocked.load (std::memory_order_relaxed); }
+    void setScaleLocked (bool);
 
     /** True after an in-app edit since the last load, save, or new project. */
     [[nodiscard]] bool isDocumentModified() const { return documentModified.load (std::memory_order_acquire); }
@@ -127,8 +130,7 @@ public:
     // Message-thread services supplied by the standalone wrapper, never used by processBlock.
     std::function<void (juce::Component&)> showStandaloneMidiOutputMenu;
     std::function<void()> showStandaloneAudioSettings;
-    std::function<void (juce::Component&)> showStandaloneLinkSettings;
-    std::function<ksh::StandaloneLinkStatus()> standaloneLinkStatus;
+    bool hasStandaloneSync() const { return standaloneSync != nullptr; }
     void setStandaloneSync (ksh::StandaloneSync*);
     bool isStandaloneLaunchPending() const { return standaloneLaunchPending.load (std::memory_order_relaxed); }
     std::function<juce::String()> standaloneMidiOutputName;
@@ -174,6 +176,8 @@ public:
     void captureStandaloneMidiInput (const juce::MidiMessage&);
     bool startJamCapture();
     bool pollJamCapture();
+    /** Message-thread view of the captured hits. Consume before polling or editing the take again. */
+    [[nodiscard]] std::span<const ksh::JamHit> getJamHitsForUi() const { return jamHits; }
     void cancelJamCapture();
     std::optional<ksh::JamTake> finishJamCapture (double endMs);
     bool applyJamTake (const ksh::JamTake&, int source, uint64_t documentEpoch);
@@ -378,6 +382,7 @@ private:
     uint64_t hostRateBaseline = 0; // engineStateMutex
     std::optional<int> restoredHostRate; // engineStateMutex
     std::atomic<bool> documentModified { false };
+    std::atomic<bool> scaleLocked { false };
     std::string previousProject; // engineStateMutex
     juce::MemoryBlock unsupportedProjectState; // engineStateMutex
     std::atomic<bool> unsupportedProjectVersion { false };

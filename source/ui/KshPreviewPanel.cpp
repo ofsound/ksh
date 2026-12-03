@@ -23,20 +23,8 @@ namespace ksh::ui
             return next;
         }
 
-        struct RandomLabLayout
-        {
-            RandomLabLayout (juce::Rectangle<int> bounds, int rightInset)
-            {
-                auto content = bounds.reduced (0, 12).withTrimmedLeft (Layout::outerGutter).withTrimmedRight (rightInset);
-                controls = content.removeFromRight (468);
-                preview = content.withTrimmedRight (16);
-            }
-
-            juce::Rectangle<int> preview, controls;
-        };
-
         const juce::Rectangle<float> wordmarkBounds { 24, 34.68f, 242.88f, 95.04f };
-        const juce::Rectangle<float> makerBounds { 24, 19, 170, 20 };
+        const juce::Rectangle<float> makerBounds { 24, 17, 170, 22 };
         juce::AffineTransform wordmarkTransform (juce::Rectangle<float> bounds, float artworkScale)
         {
             constexpr float margin = 16.0f;
@@ -51,16 +39,6 @@ namespace ksh::ui
             return inspector.toFloat().withX (0).withWidth (static_cast<float> (inspector.getX()));
         }
 
-        struct PhoneGeneratorLayout
-        {
-            explicit PhoneGeneratorLayout (juce::Rectangle<int> bounds)
-            {
-                controls = bounds.removeFromRight (bounds.getWidth() * 42 / 100);
-                preview = bounds.withTrimmedRight (12);
-            }
-
-            juce::Rectangle<int> preview, controls;
-        };
     }
 
     AccentWordmark::AccentWordmark (float scale)
@@ -89,16 +67,22 @@ namespace ksh::ui
             if (startingTone && (draggingBackdrop || event.getDistanceFromDragStart() >= 3) && onBackgroundToneEdited)
             {
                 constexpr float sensitivity = 0.7f;
-                const int brightness = -juce::roundToInt (static_cast<float> (event.getDistanceFromDragStartY()) * sensitivity);
-                const int tint = juce::roundToInt (static_cast<float> (event.getDistanceFromDragStartX()) * sensitivity);
+                constexpr int limit = Palette::backgroundToneLimit;
+                const int brightness = juce::jlimit (-limit, limit, startingTone->brightness
+                    - juce::roundToInt (static_cast<float> (event.getDistanceFromDragStartY()) * sensitivity));
+                const int tint = juce::jlimit (-limit, limit, startingTone->tint
+                    + juce::roundToInt (static_cast<float> (event.getDistanceFromDragStartX()) * sensitivity));
                 draggingBackdrop = true;
-                onBackgroundToneEdited ({ startingTone->brightness + brightness, startingTone->tint + tint });
+                setDragPosition (juce::Point<float> { static_cast<float> (tint + limit) / (2.0f * limit),
+                                                     static_cast<float> (limit - brightness) / (2.0f * limit) });
+                onBackgroundToneEdited ({ brightness, tint });
             }
         };
         backdrop.released = [this] (const juce::MouseEvent&)
         {
             const bool pressed = std::exchange (startingTone, std::nullopt).has_value();
             draggingBackdrop = false;
+            setDragPosition (std::nullopt);
             if (pressed && onThemeGesture)
                 onThemeGesture (false);
         };
@@ -106,6 +90,7 @@ namespace ksh::ui
         {
             startingTone.reset();
             draggingBackdrop = false;
+            setDragPosition (std::nullopt);
             if (onBackgroundToneEdited)
                 onBackgroundToneEdited ({ 0, 0 });
         };
@@ -138,15 +123,22 @@ namespace ksh::ui
         textBrightnessLogo.dragged = [this] (const juce::MouseEvent& event)
         {
             if (startingTextBrightness && onTextBrightnessEdited)
-                onTextBrightnessEdited (*startingTextBrightness - event.getDistanceFromDragStartY());
+            {
+                constexpr int minimum = Palette::minimumTextBrightness, maximum = Palette::maximumTextBrightness;
+                const int brightness = juce::jlimit (minimum, maximum, *startingTextBrightness - event.getDistanceFromDragStartY());
+                setDragPosition (juce::Point<float> { 0.5f, static_cast<float> (maximum - brightness) / (maximum - minimum) });
+                onTextBrightnessEdited (brightness);
+            }
         };
         textBrightnessLogo.released = [this] (const juce::MouseEvent&)
         {
+            setDragPosition (std::nullopt);
             if (std::exchange (startingTextBrightness, std::nullopt) && onThemeGesture)
                 onThemeGesture (false);
         };
         textBrightnessLogo.onDoubleClick = [this]
         {
+            setDragPosition (std::nullopt);
             if (onTextBrightnessEdited)
                 onTextBrightnessEdited (0);
         };
@@ -170,9 +162,14 @@ namespace ksh::ui
         {
             draggingAccent = true;
             setState (buttonNormal);
-            const float hue = startingColour->getHue() + static_cast<float> (event.getDistanceFromDragStartX()) / 200.0f;
+            const float hueOffset = juce::jlimit (-0.5f, 0.5f, static_cast<float> (event.getDistanceFromDragStartX()) / 200.0f);
+            const float hue = startingColour->getHue() + hueOffset;
             const float amount = juce::jlimit (-1.0f, 1.0f, static_cast<float> (delta) / 110.0f);
-            const auto lightness = juce::jmap (std::abs (amount), startingColour->getLightness(), amount > 0 ? 0.88f : 0.20f);
+            constexpr float darkest = 0.20f, lightest = 0.88f;
+            const float initialLightness = startingColour->getLightness();
+            const auto lightness = juce::jmap (std::abs (amount), initialLightness, amount > 0 ? lightest : darkest);
+            owner.setDragPosition (juce::Point<float> { 0.5f + hueOffset,
+                juce::jmap (lightness, std::min (initialLightness, darkest), std::max (initialLightness, lightest), 1.0f, 0.0f) });
             if (onColourEdited)
                 onColourEdited (juce::Colour::fromHSL (hue - std::floor (hue), startingColour->getSaturationHSL(), lightness, 1.0f));
         }
@@ -183,6 +180,7 @@ namespace ksh::ui
     void AccentWordmark::AccentLogoButton::mouseUp (const juce::MouseEvent& event)
     {
         const bool pressed = std::exchange (startingColour, std::nullopt).has_value();
+        owner.setDragPosition (std::nullopt);
         if (!std::exchange (draggingAccent, false))
             LogoButton::mouseUp (event);
         if (pressed && onThemeGesture)
@@ -195,6 +193,7 @@ namespace ksh::ui
             return;
         startingColour.reset();
         draggingAccent = false;
+        owner.setDragPosition (std::nullopt);
         onColourEdited (std::nullopt);
     }
 
@@ -217,9 +216,33 @@ namespace ksh::ui
         textBrightnessLogo.setBounds (orangeLogo.getBounds().withX (orangeLogo.getRight()).withRight (blueLogo.getX()));
     }
 
+    void AccentWordmark::setDragPosition (std::optional<juce::Point<float>> position)
+    {
+        if (std::exchange (dragPosition, position) != position)
+            repaint();
+    }
+
     void AccentWordmark::paint (juce::Graphics& g)
     {
-        paintBranding (g, artworkBounds.value_or (getLocalBounds().toFloat()), artworkScale);
+        const auto bounds = artworkBounds.value_or (getLocalBounds().toFloat());
+        paintBranding (g, bounds, artworkScale);
+        const auto guide = bounds.reduced (10.0f);
+        if (!dragPosition || guide.isEmpty())
+            return;
+
+        g.setColour (Palette::text.withAlpha (0.17f));
+        g.drawRoundedRectangle (guide, 4.0f, 0.8f);
+        const auto x = guide.getX() + dragPosition->x * guide.getWidth();
+        const auto y = guide.getY() + dragPosition->y * guide.getHeight();
+        juce::Path crosshair;
+        crosshair.startNewSubPath (x - 4.0f, y);
+        crosshair.lineTo (x + 4.0f, y);
+        crosshair.startNewSubPath (x, y - 4.0f);
+        crosshair.lineTo (x, y + 4.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.46f));
+        g.strokePath (crosshair, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (Palette::text.withAlpha (0.82f));
+        g.strokePath (crosshair, juce::PathStrokeType (1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     void AccentWordmark::paintBranding (juce::Graphics& g, juce::Rectangle<float> bounds, float scale)
@@ -228,11 +251,12 @@ namespace ksh::ui
         g.addTransform (wordmarkTransform (bounds, scale));
         // Outlined from the app icon so letter shapes and spacing never depend on UI fonts.
         static const auto artwork = juce::Drawable::createFromImageData (BinaryData::KshWordmark_svg, BinaryData::KshWordmark_svgSize);
-        text (g, "OFSOUND", makerBounds, 13, Palette::text, true, juce::Justification::centredLeft);
+        constexpr float makerFontHeight = 15.0f, versionFontHeight = 12.0f;
+        text (g, "OFSOUND", makerBounds, makerFontHeight, Palette::text, true, juce::Justification::centredLeft);
         static const auto version = "v" + juce::String (VERSION);
-        const auto makerWidth = juce::GlyphArrangement::getStringWidth (font (13, true), "OFSOUND");
+        const auto makerWidth = juce::GlyphArrangement::getStringWidth (font (makerFontHeight, true), "OFSOUND");
         text (g, version, makerBounds.withTrimmedLeft (makerWidth + 4.0f).translated (0, 1.0f),
-              10, Palette::text.withMultipliedAlpha (0.50f), false, juce::Justification::centredLeft);
+              versionFontHeight, Palette::text.withMultipliedAlpha (0.90f), false, juce::Justification::centredLeft);
         if (artwork == nullptr)
             return;
 
@@ -286,39 +310,42 @@ namespace ksh::ui
         else
             artwork->drawWithin (g, wordmarkBounds, juce::RectanglePlacement::centred, 1.0f);
     }
-    PreviewPanel::PreviewPanel (EditorController& c, bool randomSectionIn) : controller (c), randomSection (randomSectionIn), cycle (c)
+    GeneratorInspector::GeneratorInspector (EditorController& c) : controller (c)
+    {
+        setTitle ("Generate inspector");
+        xyPad.inlineLayout = true;
+        addAndMakeVisible (xyPad);
+        reseed.setTooltip ("Generate a new variation at the current density and variation settings.");
+        reseed.onClick = [this] { xyPad.reseed(); };
+        addAndMakeVisible (reseed);
+        for (size_t i = 0; i < grooveButtons.size(); ++i)
+        {
+            auto& button = grooveButtons[i];
+            addAndMakeVisible (button);
+            button.setButtonText (juce::String::charToString ('A' + static_cast<int> (i)));
+            button.setTitle ("Groove " + button.getButtonText() + ", " + drumGrooves[i].name);
+            button.setTooltip (drumGrooves[i].name);
+            button.setToggleState (i == 0, juce::dontSendNotification);
+            button.onClick = [this, i]
+            {
+                xyPad.selectGroove (static_cast<int> (i));
+                for (size_t index = 0; index < grooveButtons.size(); ++index)
+                    grooveButtons[index].setToggleState (index == i, juce::dontSendNotification);
+                repaint();
+            };
+        }
+    }
+
+    PreviewPanel::PreviewPanel (EditorController& c) : controller (c), cycle (c)
     {
         addMouseListener (&childHoverListener, true);
-        if (randomSection)
-        {
-            addAndMakeVisible (xyPad);
-            for (size_t i = 0; i < grooveButtons.size(); ++i)
-            {
-                auto& button = grooveButtons[i];
-                addAndMakeVisible (button);
-                button.setButtonText (juce::String::charToString ('A' + static_cast<int> (i)));
-                button.setTitle ("Groove " + button.getButtonText() + ", " + drumGrooves[i].name);
-                button.setTooltip (drumGrooves[i].name);
-                button.setToggleState (i == 0, juce::dontSendNotification);
-                button.onClick = [this, i]
-                {
-                    xyPad.selectGroove (static_cast<int> (i));
-                    for (size_t index = 0; index < grooveButtons.size(); ++index)
-                        grooveButtons[index].setToggleState (index == i, juce::dontSendNotification);
-                    repaint();
-                };
-            }
-        }
-        else
-        {
-            getProperties().set ("hideDisabledHelp", true);
-            addAndMakeVisible (wordmark);
-            wordmark.onAccentSelected = [this] (bool blue) { if (onAccentSelected) onAccentSelected (blue); };
-            wordmark.onThemeGesture = [this] (bool started) { if (onThemeGesture) onThemeGesture (started); };
-            wordmark.onAccentColourEdited = [this] (bool blue, std::optional<juce::Colour> colour) { if (onAccentColourEdited) onAccentColourEdited (blue, colour); };
-            wordmark.onBackgroundToneEdited = [this] (Palette::BackgroundTone tone) { if (onBackgroundToneEdited) onBackgroundToneEdited (tone); };
-            wordmark.onTextBrightnessEdited = [this] (int value) { if (onTextBrightnessEdited) onTextBrightnessEdited (value); };
-        }
+        getProperties().set ("hideDisabledHelp", true);
+        addAndMakeVisible (wordmark);
+        wordmark.onAccentSelected = [this] (bool blue) { if (onAccentSelected) onAccentSelected (blue); };
+        wordmark.onThemeGesture = [this] (bool started) { if (onThemeGesture) onThemeGesture (started); };
+        wordmark.onAccentColourEdited = [this] (bool blue, std::optional<juce::Colour> colour) { if (onAccentColourEdited) onAccentColourEdited (blue, colour); };
+        wordmark.onBackgroundToneEdited = [this] (Palette::BackgroundTone tone) { if (onBackgroundToneEdited) onBackgroundToneEdited (tone); };
+        wordmark.onTextBrightnessEdited = [this] (int value) { if (onTextBrightnessEdited) onTextBrightnessEdited (value); };
         addAndMakeVisible (velocity);
         addChildComponent (glide);
         glide.setTitle ("Glide to next");
@@ -473,29 +500,26 @@ namespace ksh::ui
         remove.setTooltip ("Delete key clears selected steps");
         remove.onClick = [this] { controller.deleteSelection(); };
         cycle.locations = [this] { return controller.selection (true); };
-        cycle.editAllSplits = !randomSection;
-        cycle.inlineLayout = !randomSection;
-        cycle.resetOnDoubleClickAnywhere = !randomSection;
+        cycle.editAllSplits = true;
+        cycle.inlineLayout = true;
+        cycle.resetOnDoubleClickAnywhere = true;
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
         {
             control->valueFontSize = 22;
             control->captionFontSize = 16;
             control->captionGap = 6;
         }
-        for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
-            control->setVisible (!randomSection);
-        remove.setVisible (!randomSection);
-        cycle.setVisible (!randomSection);
+        if (c.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3)
+            setCompact (false);
     }
     PreviewPanel::~PreviewPanel()
     {
         removeMouseListener (&childHoverListener);
-        if (!randomSection)
-            controller.inspectorHoverLayer.reset();
+        controller.inspectorHoverLayer.reset();
     }
     void PreviewPanel::setHoverLayer (std::optional<Layer> layer)
     {
-        if (randomSection || controller.inspectorHoverLayer == layer)
+        if (controller.inspectorHoverLayer == layer)
             return;
         controller.inspectorHoverLayer = layer;
         controller.notify();
@@ -580,18 +604,21 @@ namespace ksh::ui
         resized();
         repaint();
     }
-    void PreviewPanel::setDesktopRandomizerSize (int width, int height, int rightInset)
+    void PreviewPanel::setStepInspectorVisible (bool visible)
     {
-        const bool insetChanged = std::exchange (randomizerRightInset, rightInset) != rightInset;
-        if (getWidth() != width || getHeight() != height)
-            setSize (width, height);
-        else if (insetChanged)
+        if (std::exchange (stepInspectorVisible, visible) == visible)
+            return;
+        for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
+            control->setVisible (visible);
+        remove.setVisible (visible);
+        cycle.setVisible (visible);
+        if (!visible)
         {
-            resized();
-            repaint();
+            glide.setVisible (false);
+            setHoverLayer (std::nullopt);
         }
+        repaint();
     }
-
     void PreviewPanel::setCompact (bool enabled, bool usePhoneLayout, bool onPhone)
     {
         compact = enabled;
@@ -603,10 +630,14 @@ namespace ksh::ui
             control->captionGap = compact ? 2 : 6;
         }
         probability.caption = compact && !usePhoneLayout ? "Chance" : "Prob";
-        velocity.horizontalDragMultiplier = probability.horizontalDragMultiplier = onPhone ? 1.5f : 1.0f;
+        const bool auv3 = controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
+        velocity.horizontalAdjustment = probability.horizontalAdjustment = auv3;
+        velocity.horizontalDragMultiplier = probability.horizontalDragMultiplier = auv3 ? 2.0f : onPhone ? 1.5f : 1.0f;
+        nudge.horizontalDragMultiplier = auv3 ? 2.0f : 1.0f;
         velocity.alwaysShowHorizontalArrows = probability.alwaysShowHorizontalArrows = roll.alwaysShowHorizontalArrows = onPhone;
-        span.horizontalAdjustment = roll.horizontalAdjustment = onPhone;
-        span.sensitivity = roll.sensitivity = onPhone ? 24.0f : 4.0f;
+        span.horizontalAdjustment = roll.horizontalAdjustment = onPhone || auv3;
+        span.horizontalDragMultiplier = roll.horizontalDragMultiplier = auv3 ? 1.5f : 1.0f;
+        span.sensitivity = roll.sensitivity = onPhone ? (auv3 ? 16.0f : 24.0f) : 4.0f;
         constexpr int phoneCaptionPadding = 7;
         for (auto [control, compactCaptionWidth] : { std::pair { &velocity, 44 }, { &probability, 44 }, { &nudge, 40 }, { &span, 28 }, { &roll, 28 } })
         {
@@ -619,24 +650,11 @@ namespace ksh::ui
     }
     void PreviewPanel::cancelGesture()
     {
-        xyPad.cancelGesture();
         setHoverLayer (std::nullopt);
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
             control->cancelGesture();
         cycle.cancelGesture();
     }
-    void PreviewPanel::layoutXYPad (juce::Rectangle<int> bounds)
-    {
-        constexpr int buttonHeight = 42, gap = 5;
-        const auto buttons = bounds.removeFromBottom (buttonHeight);
-        constexpr int count = static_cast<int> (drumGrooves.size());
-        const int width = juce::jmax (0, juce::jmin (48, (buttons.getWidth() - gap * (count - 1)) / count));
-        const int start = buttons.getCentreX() - (width * count + gap * (count - 1)) / 2;
-        for (int i = 0; i < count; ++i)
-            grooveButtons[static_cast<size_t> (i)].setBounds (start + i * (width + gap), buttons.getY(), width, buttonHeight);
-        xyPad.setBounds (bounds.withTrimmedBottom (20));
-    }
-
     void PreviewPanel::GlideButton::paintButton (juce::Graphics& g, bool hover, bool down)
     {
         const auto face = getLocalBounds().toFloat().reduced (0.5f);
@@ -656,19 +674,29 @@ namespace ksh::ui
         }
     }
 
+    void GeneratorInspector::resized()
+    {
+        const bool compact = getHeight() <= Layout::compactInspectorHeight;
+        auto content = getLocalBounds().reduced (compact ? 8 : 18, compact ? 1 : 8);
+        const int buttonHeight = juce::jmin (content.getHeight(), compact ? 42 : 54);
+        auto controls = content.removeFromRight (compact ? 235 : 302);
+        controls = controls.withSizeKeepingCentre (controls.getWidth(), buttonHeight);
+        reseed.setBounds (controls.removeFromRight (compact ? 82 : 100));
+        controls.removeFromRight (12);
+        for (auto& button : grooveButtons)
+        {
+            button.setBounds (controls.removeFromLeft (compact ? 42 : 54));
+            controls.removeFromLeft (5);
+        }
+        content.removeFromRight (12);
+        xyPad.setBounds (content);
+    }
+
     void PreviewPanel::resized()
     {
-        wordmark.setVisible (!compact && !randomSection);
-        if (!compact && !randomSection)
+        wordmark.setVisible (!compact);
+        if (!compact)
             wordmark.setBounds (brandingBoundsForInspector (inspectorBounds).toNearestInt());
-        if (randomSection)
-        {
-            if (compact)
-                layoutXYPad (PhoneGeneratorLayout (getLocalBounds()).controls.reduced (0, 12));
-            else
-                layoutXYPad (RandomLabLayout (getLocalBounds(), randomizerRightInset).controls.reduced (22, 20));
-            return;
-        }
         if (compact)
         {
             constexpr int side = 42;
@@ -734,15 +762,23 @@ namespace ksh::ui
         cycle.captionHeight = captionHeight - 4;
         cycle.setBounds (inputX (inputCount), captionY, cycleWidth, inputHeight + 8 + cycle.captionHeight);
     }
+    void GeneratorInspector::sync()
+    {
+        const bool enabled = controller.source() >= 0;
+        xyPad.setEnabled (enabled);
+        reseed.setEnabled (enabled);
+        for (auto& button : grooveButtons)
+            button.setEnabled (enabled);
+    }
+
     void PreviewPanel::sync()
     {
-        const auto& p = controller.state.playback;
         const auto selected = controller.selection (true);
         const bool active = !selected.empty();
         const auto ccCount = std::ranges::count_if (selected, [this] (Location location) { return controller.isControllerRow (location.channel); });
         const bool ccOnly = active && ccCount == static_cast<ptrdiff_t> (selected.size());
         const bool mixedTypes = ccCount > 0 && !ccOnly;
-        const bool showGlide = ccCount > 0 && !randomSection;
+        const bool showGlide = ccCount > 0 && stepInspectorVisible;
         if (glide.isVisible() != showGlide)
         {
             glide.setVisible (showGlide);
@@ -763,7 +799,7 @@ namespace ksh::ui
         if (velocity.caption != valueCaption)
         {
             velocity.caption = valueCaption;
-            if (velocity.horizontalDragMultiplier > 1.0f)
+            if (velocity.alwaysShowHorizontalArrows)
                 velocity.captionWidth = juce::GlyphArrangement::getStringWidthInt (font (velocity.captionFontSize, true), valueCaption) + 7;
             resized();
             velocity.repaint();
@@ -781,7 +817,7 @@ namespace ksh::ui
         if (!active)
             setHoverLayer (std::nullopt);
         std::optional<juce::Colour> accent;
-        if (!randomSection && active)
+        if (active)
         {
             const int row = selected.front().channel;
             if (std::all_of (selected.begin(), selected.end(), [row] (Location location) { return location.channel == row; }))
@@ -832,188 +868,20 @@ namespace ksh::ui
             nudge.mixed = true;
         }
         cycle.sync();
-        Painted next;
-        next.reverseRows = reverseRows;
-        next.selectedCount = selected.size();
-        if (randomSection)
+        if (paintedSelectionCount != selected.size())
         {
-            next.source = controller.source();
-            next.channelCount = juce::jmin (p.channelCount, xyPad.rowLimit);
-            next.stepCount = p.stepCount;
-            next.drumColors = controller.drumColors;
-            for (int channel = 0; channel < next.channelCount; ++channel)
-            {
-                const auto ch = static_cast<size_t> (channel);
-                next.labels[ch] = p.channels[ch].label;
-                next.channelColours[ch] = Palette::channel (channel, next.drumColors);
-                if (next.source < 0)
-                    continue;
-
-                const auto& row = p.sources[static_cast<size_t> (next.source)][ch];
-                const auto loop = controller.loop (channel);
-                const int end = juce::jmin (next.stepCount, loop.loopStart + loop.loopLength);
-                for (int step = loop.loopStart; step < end; ++step)
-                {
-                    const auto index = static_cast<size_t> (step);
-                    const auto& cell = row[index];
-                    if (!cell.enabled)
-                        continue;
-
-                    const bool cc = p.channels[ch].controller;
-                    const bool fits = cell.span > 1 && step + cell.span <= end && rollSpanFits (row, loop, step, cell.span);
-                    auto& hit = next.hits[ch][index];
-                    hit = { static_cast<uint8_t> (cc ? juce::jmax (1, cell.controllerValue()) : cell.velocity),
-                            static_cast<uint8_t> (cell.roll), static_cast<uint8_t> (fits ? cell.span : 1) };
-                    if (cell.roll > 1)
-                        for (int part = 0; part < cell.roll; ++part)
-                        {
-                            const auto split = static_cast<size_t> (part);
-                            if (cell.splitGates[split].probability() > 0)
-                                hit.splitVelocities[split] = static_cast<uint8_t> (juce::jmax (1, splitValue (cell, part, cc)));
-                        }
-                }
-            }
-        }
-        if (painted != next)
-        {
-            painted = std::move (next);
+            paintedSelectionCount = selected.size();
             repaint();
         }
     }
-    void PreviewPanel::paintRandomizerGrid (juce::Graphics& g, juce::Rectangle<float> area,
-                                           float labelWidth, float labelSize) const
+    void GeneratorInspector::paint (juce::Graphics& g)
     {
-        if (!painted || painted->stepCount <= 0 || area.isEmpty())
-            return;
-
-        const auto labels = area.removeFromLeft (juce::jmin (labelWidth, area.getWidth() * 0.15f));
-        const auto ruler = area.removeFromTop (16.0f);
-        if (area.isEmpty())
-            return;
-
-        const int stepCount = painted->stepCount;
-        const int channelCount = painted->channelCount;
-        const float cellWidth = area.getWidth() / static_cast<float> (stepCount);
-        const float rowHeight = area.getHeight() / static_cast<float> (juce::jmax (Layout::defaultVisibleRows, channelCount));
-        const float firstY = area.getCentreY() - rowHeight * static_cast<float> (channelCount) * 0.5f;
-        const float insetX = juce::jmin (1.5f, cellWidth * 0.09f);
-        const float insetY = juce::jmin (1.5f, rowHeight * 0.08f);
-        const float radius = juce::jmin (4.0f, cellWidth * 0.20f, rowHeight * 0.20f);
-        const auto backdrop = gridBackdropColour();
-        const bool narrowCells = cellWidth < 12.0f;
-        const auto quietSlot = Palette::surface.interpolatedWith (backdrop, 0.62f);
-        const auto quietBeat = quietSlot.darker (0.24f);
-        const int rulerStride = cellWidth < 17.0f ? 8 : 4;
-        for (int step = 0; step < stepCount; ++step)
-        {
-            if (step == 0 || step == stepCount - 1
-                || (step % rulerStride == 0 && static_cast<float> (stepCount - 1 - step) * cellWidth >= 18.0f))
-            {
-                const float x = area.getX() + (static_cast<float> (step) + 0.5f) * cellWidth;
-                text (g, juce::String (step + 1), { x - 9.0f, firstY - ruler.getHeight(), 18.0f, ruler.getHeight() }, 10, Palette::muted);
-            }
-        }
-
-        for (int ch = 0; ch < channelCount; ++ch)
-        {
-            const auto channel = static_cast<size_t> (ch);
-            const int row = painted->reverseRows ? channelCount - 1 - ch : ch;
-            const float y = firstY + static_cast<float> (row) * rowHeight;
-            const auto colour = painted->channelColours[channel];
-            text (g, painted->labels[channel], labels.withTrimmedRight (8.0f).withY (y).withHeight (rowHeight),
-                  labelSize, painted->drumColors ? colour : Palette::muted, true, juce::Justification::centredLeft);
-            g.setColour (backdrop.overlaidWith (Palette::accent.withAlpha (0.05f)));
-            g.fillRoundedRectangle (area.withY (y).withHeight (rowHeight).reduced (0, insetY * 0.5f), radius);
-
-            const auto cellFace = [&] (int step, int spanLength)
-            {
-                return juce::Rectangle<float> (area.getX() + static_cast<float> (step) * cellWidth, y,
-                                               static_cast<float> (spanLength) * cellWidth, rowHeight).reduced (insetX, insetY);
-            };
-            for (int step = 0; step < stepCount; ++step)
-            {
-                const auto cell = cellFace (step, 1);
-                const bool beatStart = step % 4 == 0;
-                if (narrowCells)
-                {
-                    g.setColour (beatStart ? quietBeat : quietSlot);
-                    g.fillRoundedRectangle (cell, radius);
-                }
-                else
-                    paintGridSlot (g, cell, backdrop, beatStart, radius);
-            }
-
-            for (int step = 0; step < stepCount; ++step)
-            {
-                const auto index = static_cast<size_t> (step);
-                const auto& hit = painted->hits[channel][index];
-                if (hit.velocity == 0)
-                    continue;
-
-                const auto cell = cellFace (step, hit.span);
-                paintGridHitFill (g, cell, colour, hit.velocity, radius);
-                const float splitWidth = cell.getWidth() / static_cast<float> (hit.roll);
-                if (hit.roll > 1 && splitWidth >= 2.0f)
-                {
-                    const juce::Graphics::ScopedSaveState clip (g);
-                    juce::Path face;
-                    face.addRoundedRectangle (cell, radius);
-                    g.reduceClipRegion (face);
-                    for (size_t part = 0; part < hit.roll; ++part)
-                    {
-                        const auto split = cell.withX (cell.getX() + static_cast<float> (part) * splitWidth).withWidth (splitWidth);
-                        const auto value = hit.splitVelocities[part];
-                        if (value == 0)
-                        {
-                            g.setColour (quietSlot);
-                            g.fillRect (split);
-                        }
-                        else if (value != hit.velocity)
-                            paintGridHitFill (g, split, colour, value, 0.0f);
-                        if (part % 2 != 0)
-                        {
-                            g.setColour (Palette::app.withAlpha (0.18f));
-                            g.fillRect (split);
-                        }
-                    }
-                }
-                if (flashes[channel][index])
-                {
-                    g.setColour (colour.brighter (0.5f).withAlpha (0.55f));
-                    g.fillRoundedRectangle (cell, radius);
-                }
-                if (!narrowCells || hit.span > 1)
-                    paintGridHitEdge (g, cell, colour, radius);
-            }
-        }
+        surface (g, getLocalBounds().toFloat().reduced (1));
     }
 
     void PreviewPanel::paint (juce::Graphics& g)
     {
         g.fillAll (Palette::app);
-        if (randomSection)
-        {
-            const auto pattern = controller.source() < 0 ? juce::String ("Muted Pattern")
-                                                        : "Pattern " + juce::String (controller.source() + 1);
-            if (compact)
-            {
-                const PhoneGeneratorLayout phone (getLocalBounds());
-                phoneMenu::card (g, phone.preview.toFloat(), pattern);
-                phoneMenu::card (g, phone.controls.toFloat());
-                paintRandomizerGrid (g, phone.preview.toFloat().reduced (14, 12).withTrimmedTop (26), 36.0f, 11.0f);
-            }
-            else
-            {
-                const RandomLabLayout lab (getLocalBounds(), randomizerRightInset);
-                surface (g, lab.preview.toFloat());
-                surface (g, lab.controls.toFloat());
-                auto previewContent = lab.preview.toFloat().reduced (20, 16);
-                text (g, pattern, previewContent.removeFromTop (24), 16, Palette::text, true, juce::Justification::centredLeft);
-                previewContent.removeFromTop (12);
-                paintRandomizerGrid (g, previewContent, 52.0f, 15.0f);
-            }
-            return;
-        }
         if (compact)
         {
             surface (g, getLocalBounds().toFloat().reduced (1));
@@ -1027,6 +895,8 @@ namespace ksh::ui
         g.setGradientFill (juce::ColourGradient (rowAccent.value_or (Palette::accent).withAlpha (0.09f), 0, 180,
                                                 rowAccent.value_or (Palette::info).withAlpha (0.04f), static_cast<float> (getWidth()), 0, false));
         g.fillAll();
+        if (!stepInspectorVisible)
+            return;
         surface (g, inspectorBounds.toFloat());
         const auto selectedCount = controller.selection (true).size();
         const auto labelColour = Palette::text.withAlpha (selectedCount == 0 ? 0.25f : 1.0f);
@@ -1038,27 +908,5 @@ namespace ksh::ui
     void PreviewPanel::updatePlayback()
     {
         cycle.updatePlayback();
-        if (!randomSection)
-            return;
-        const auto now = juce::Time::getMillisecondCounterHiRes();
-        bool dirty = false;
-        for (int ch = 0; ch < Constants::maxChannels; ++ch)
-            for (int s = 0; s < Constants::maxSteps; ++s)
-            {
-                const bool next = controller.sourceFlashes[static_cast<size_t> (ch)][static_cast<size_t> (s)] > now;
-                auto& previous = flashes[static_cast<size_t> (ch)][static_cast<size_t> (s)];
-                if (next != previous)
-                {
-                    previous = next;
-                    dirty = true;
-                }
-            }
-        if (dirty)
-        {
-            if (compact)
-                repaint();
-            else
-                repaint (RandomLabLayout (getLocalBounds(), randomizerRightInset).preview);
-        }
     }
 }

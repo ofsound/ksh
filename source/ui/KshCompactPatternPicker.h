@@ -36,12 +36,15 @@ namespace ksh::ui
                     {
                         controller.copySource = -1;
                         controller.selectSource (i);
-                        dismiss();
+                        finishChoice();
                     }
                 };
             }
             for (auto* button : { &close, &duplicate, &mute })
                 addAndMakeVisible (*button);
+            addChildComponent (stayOpen);
+            stayOpen.setClickingTogglesState (true);
+            stayOpen.setTooltip ("Keep the pattern bank open after choosing a pattern");
             close.setTitle ("Close pattern picker");
             close.getProperties().set ("icon", "close");
             close.onClick = [this] { dismiss(); };
@@ -55,7 +58,7 @@ namespace ksh::ui
                     // Capture the source explicitly; the destination tap only previews this operation.
                     controller.selectSource (copySource, true);
                     controller.selectSource (destination);
-                    dismiss();
+                    finishChoice();
                 }
             };
             mute.setTitle ("Mute patterns");
@@ -69,7 +72,7 @@ namespace ksh::ui
                 }
                 controller.copySource = -1;
                 controller.selectSource (-1);
-                dismiss();
+                finishChoice();
             };
         }
         std::function<void()> onDismiss;
@@ -78,6 +81,7 @@ namespace ksh::ui
             fullView = useFullView;
             close.setVisible (!fullView);
             duplicate.setVisible (!fullView);
+            stayOpen.setVisible (fullView);
             mute.setTitle (fullView ? "Muted Pattern" : "Mute patterns");
             setOpaque (fullView);
             resized();
@@ -151,7 +155,8 @@ namespace ksh::ui
             }
             constexpr int columns = 8, rows = 2, gap = 8;
             auto content = getLocalBounds().reduced (12, 8);
-            content.removeFromTop (44);
+            auto heading = content.removeFromTop (44);
+            stayOpen.setBounds (heading.removeFromRight (126).reduced (0, 2));
             auto actions = content.removeFromBottom (44);
             mute.setBounds (actions.removeFromLeft (actions.getWidth() / 3));
             duplicate.setBounds (actions.withTrimmedLeft (gap).removeFromRight (mute.getWidth()));
@@ -187,7 +192,7 @@ namespace ksh::ui
                 return;
             }
             g.fillAll (Palette::shell);
-            const auto heading = juce::Rectangle<float> (14, 8, static_cast<float> (getWidth() - 72), 44);
+            const auto heading = juce::Rectangle<float> (14, 8, static_cast<float> (stayOpen.getX() - 26), 44);
             text (g, title, heading.withHeight (22), 18, Palette::text, true, juce::Justification::centredLeft);
             text (g, copySource >= 0 ? hint : "Hold a pattern to duplicate it.",
                   heading.withTrimmedTop (22), 12, Palette::muted, false, juce::Justification::centredLeft);
@@ -206,6 +211,17 @@ namespace ksh::ui
         }
 
     private:
+        void finishChoice()
+        {
+            if (fullView && stayOpen.getToggleState())
+            {
+                copySource = destination = -1;
+                sync();
+            }
+            else
+                dismiss();
+        }
+
         void beginDuplicate (int source)
         {
             if (source < 0)
@@ -298,7 +314,7 @@ namespace ksh::ui
         };
         EditorController& controller;
         std::array<Tile, 16> tiles;
-        juce::TextButton close, duplicate, mute;
+        juce::TextButton close, duplicate, mute, stayOpen { "Stay Open" };
         bool fullView = false;
         int copySource = -1, destination = -1;
         uint64_t epoch = 0;

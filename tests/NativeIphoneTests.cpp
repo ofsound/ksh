@@ -38,10 +38,10 @@ namespace
     }
 
     juce::MouseEvent phoneEvent (juce::Component& component, juce::Point<float> point, juce::Point<float> origin,
-                                int modifiers = juce::ModifierKeys::leftButtonModifier)
+                                int modifiers = juce::ModifierKeys::leftButtonModifier, int clicks = 1)
     {
         const auto now = juce::Time::getCurrentTime();
-        return { juce::Desktop::getInstance().getMainMouseSource(), point, juce::ModifierKeys (modifiers), 1, 0, 0, 0, 0, &component, &component, now, origin, now, 1, point.getDistanceFrom (origin) > 0 };
+        return { juce::Desktop::getInstance().getMainMouseSource(), point, juce::ModifierKeys (modifiers), 1, 0, 0, 0, 0, &component, &component, now, origin, now, clicks, point.getDistanceFrom (origin) > 0 };
     }
 
     void capturePhone (NativeEditor& editor, const juce::String& name)
@@ -57,6 +57,159 @@ namespace
         REQUIRE (stream->truncate().wasOk());
         REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds(), true, 2.0f), *stream));
     }
+}
+
+TEST_CASE ("The footer pager selects contiguous views without editing the pattern", "[native-ui][step-pager]")
+{
+    const bool tablet = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (tablet ? juce::AudioProcessor::wrapperType_AudioUnitv3
+                                                       : juce::AudioProcessor::wrapperType_Undefined);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    editor.layout.touchRows = tablet;
+    editor.setCompactViewport (false, 814, 409, !tablet);
+    editor.setSize (Layout::fullWidth, juce::roundToInt (editor.layout.height()));
+    const auto& grid = phoneGrid (editor);
+    auto* pager = dynamic_cast<StepPager*> (editor.findChildWithID ("stepPager"));
+    REQUIRE (pager != nullptr);
+    CHECK_FALSE (pager->isVisible());
+
+    editor.controller.command ("source_steps", { 1, 60 });
+    for (int row = 0; row < 7; ++row)
+    {
+        editor.controller.command ("channel_loop_length", { row + 1, 60, 1 });
+        for (int step = row; step < 60; step += 4 + row)
+            editor.controller.command ("cell", { 1, row + 1, step + 1, 1, 80 });
+    }
+    editor.setSize (Layout::fullWidth, juce::roundToInt (editor.layout.height()));
+    processor.markDocumentClean();
+    REQUIRE (pager->isVisible());
+    CHECK (pager->getNumChildComponents() == Layout::maxStepPages + 1);
+    auto* follow = dynamic_cast<juce::Button*> (pager->findChildWithID ("followPlayback"));
+    REQUIRE (follow != nullptr);
+    CHECK (follow->getHeight() == pager->getHeight());
+    const auto& settings = phoneButton (editor, "Settings");
+    CHECK (settings.getX() - pager->getRight() == 6);
+    CHECK (pager->getY() == settings.getY());
+    CHECK (grid.layout.visibleSteps() == 60);
+    const float initialWidth = grid.layout.cellWidth();
+    auto gesture = [&] (int start, int end, int clicks = 1)
+    {
+        const auto from = pager->getChildComponent (start)->getBounds().toFloat().getCentre();
+        const auto to = pager->getChildComponent (end)->getBounds().toFloat().getCentre();
+        pager->mouseDown (phoneEvent (*pager, from, from, juce::ModifierKeys::leftButtonModifier, clicks));
+        if (from != to)
+            pager->mouseDrag (phoneEvent (*pager, to, from));
+        pager->mouseUp (phoneEvent (*pager, to, from, 0, clicks));
+    };
+
+    gesture (3, 3);
+    CHECK (grid.layout.firstStep == 48);
+    CHECK (grid.layout.visibleSteps() == 12);
+    CHECK (grid.layout.cellWidth() > initialWidth);
+    CHECK (grid.layout.at (grid.layout.cell ({ 0, 59 }).getCentre()) == Location { 0, 59 });
+    CHECK (grid.loopHandleBounds (0, false).isEmpty());
+    CHECK_FALSE (grid.loopHandleBounds (0, true).isEmpty());
+    gesture (2, 1);
+    CHECK (grid.layout.firstStep == 16);
+    CHECK (grid.layout.visibleSteps() == 32);
+    CHECK (grid.loopHandleBounds (0, true).isEmpty());
+    capturePhone (editor, tablet ? "ipad-step-pager" : "desktop-step-pager");
+    follow->onClick();
+    CHECK (follow->getToggleState());
+    CHECK (grid.layout.firstStep == 16);
+    CHECK (grid.layout.visibleSteps() == 32);
+    gesture (2, 2);
+    gesture (2, 2, 2);
+    CHECK (grid.layout.firstStep == 32);
+    CHECK (grid.layout.visibleSteps() == 16);
+    CHECK (follow->getToggleState());
+    follow->onClick();
+    CHECK_FALSE (follow->getToggleState());
+    gesture (0, 3);
+    CHECK (grid.layout.firstStep == 0);
+    CHECK (grid.layout.visibleSteps() == 60);
+    CHECK_FALSE (processor.isDocumentModified());
+    editor.controller.command ("source_steps", { 1, 16 });
+    CHECK_FALSE (pager->isVisible());
+    CHECK (editor.layout.settingsInHeader == tablet);
+}
+
+TEST_CASE ("Page follow works with host playback and waits for an active grid edit", "[native-ui][step-pager]")
+{
+    const bool compact = GENERATE (false, true);
+    struct Transport final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override { return position; }
+        PositionInfo position;
+    } transport;
+    PluginProcessor processor;
+    processor.prepareToPlay (48000.0, 64);
+    processor.setPlayHead (&transport);
+    REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 48 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_loop_length", { 1, 48, 1 }));
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    if (compact)
+        editor.setCompactViewport (true, 814, 409);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    auto& grid = phoneGrid (editor);
+    const auto toggle = [&]
+    {
+        if (compact)
+        {
+            auto& page = dynamic_cast<SettingsButton&> (phoneButton (editor, "Switch step page"));
+            page.showSettings();
+        }
+        else
+        {
+            auto& pager = *editor.findChildWithID ("stepPager");
+            auto& showFirst = dynamic_cast<juce::Button&> (*pager.getChildComponent (0));
+            showFirst.onClick();
+            auto& follow = dynamic_cast<juce::Button&> (*pager.findChildWithID ("followPlayback"));
+            follow.onClick();
+        }
+    };
+    toggle();
+    transport.position.setBpm (120.0);
+    transport.position.setIsPlaying (true);
+    juce::AudioBuffer<float> audio (2, 64);
+    juce::MidiBuffer midi;
+    const auto playAt = [&] (int step)
+    {
+        transport.position.setPpqPosition (step * 0.25);
+        midi.clear();
+        processor.processBlock (audio, midi);
+        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 500.0;
+        while (editor.controller.playingStep != step + 1 && juce::Time::getMillisecondCounterHiRes() < deadline)
+        {
+            juce::Thread::sleep (10);
+            juce::Timer::callPendingTimersSynchronously();
+        }
+        REQUIRE (editor.controller.playingStep == step + 1);
+    };
+    playAt (16);
+    CHECK (grid.layout.firstStep == 16);
+    CHECK (grid.layout.visibleSteps() == 16);
+    const auto first = grid.layout.cell ({ 0, 16 }).getCentre();
+    const auto last = grid.layout.cell ({ 0, 18 }).getCentre();
+    grid.mouseDown (phoneEvent (grid, first, first));
+    grid.mouseDrag (phoneEvent (grid, last, first));
+    REQUIRE (grid.hasActiveGesture());
+    playAt (32);
+    CHECK (grid.layout.firstStep == 16);
+    grid.mouseUp (phoneEvent (grid, last, first, 0));
+    playAt (33);
+    CHECK (grid.layout.firstStep == 32);
+    playAt (0);
+    CHECK (grid.layout.firstStep == 0);
+    toggle();
+    playAt (16);
+    CHECK (grid.layout.firstStep == 0);
 }
 
 TEST_CASE ("An iPad AUv3 viewport transition preserves modal state and restores grid access", "[native-ui][auv3][resize]")
@@ -318,6 +471,25 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     CHECK_FALSE (patternBank.getToggleState());
     CHECK (grid.isVisible());
 
+    patternBank.onClick();
+    auto& stayOpen = phoneButton (editor, "Stay Open");
+    CHECK_FALSE (stayOpen.getToggleState());
+    stayOpen.setToggleState (true, juce::sendNotificationSync);
+    phoneButton (editor, "Choose pattern 5").onClick();
+    CHECK (editor.controller.source() == 4);
+    CHECK (phoneButton (editor, "Choose pattern 5").getToggleState());
+    CHECK_FALSE (grid.isVisible());
+    phoneButton (editor, "Muted Pattern").onClick();
+    CHECK (editor.controller.source() == -1);
+    CHECK (patternBank.getToggleState());
+    patternBank.onClick();
+    CHECK (grid.isVisible());
+    patternBank.onClick();
+    CHECK (stayOpen.getToggleState());
+    stayOpen.setToggleState (false, juce::sendNotificationSync);
+    phoneButton (editor, "Choose pattern 3").onClick();
+    CHECK (grid.isVisible());
+
     editor.setCompactViewport (false, 1338, 900);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     CHECK (phoneButton (editor, "NEW").isVisible());
@@ -341,6 +513,12 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     auto& generate = phoneButton (editor, "Generate");
     auto& jam = phoneButton (editor, "Jam");
     auto& pads = phoneButton (editor, "Show pads");
+    juce::Component* inputRoll = nullptr;
+    for (auto* child : editor.getChildren())
+        if (child->getTitle() == "Jam input roll")
+            inputRoll = child;
+    REQUIRE (inputRoll != nullptr);
+    CHECK_FALSE (inputRoll->isVisible());
     const auto waitPulse = [&jam] { return static_cast<float> (jam.getProperties()["jamWaitPulse"]); };
     CHECK (jam.isVisible());
     CHECK (jam.getButtonText().isEmpty());
@@ -398,6 +576,10 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     REQUIRE (editor.keyPressed (juce::KeyPress ('a', {}, 'a')));
     editor.sync();
     REQUIRE (finish->isVisible());
+    REQUIRE (inputRoll->isVisible());
+    CHECK (inputRoll->getBottom() == strip->getY());
+    REQUIRE (processor.getJamHitsForUi().size() == 1);
+    CHECK (processor.getJamHitsForUi().front().row == 0);
     CHECK (waitPulse() == Catch::Approx (0.0f));
     CHECK (jam.getTitle() == "Jam recording");
     CHECK (performanceBounds() == idleBounds);
@@ -432,6 +614,7 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     juce::Thread::sleep (850);
     finish->onClick();
     CHECK_FALSE (finish->isVisible());
+    CHECK_FALSE (inputRoll->isVisible());
     CHECK (performanceBounds() == idleBounds);
     CHECK (processor.isStandaloneTransportPlaying());
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);
@@ -521,22 +704,26 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     processor.showStandaloneMidiOutputMenu = [] (juce::Component&) {};
-    processor.showStandaloneLinkSettings = [] (juce::Component&) {};
     NativeEditor editor (processor);
     editor.layout.touchRows = touch;
+    editor.layout.reverseRows = touch;
     editor.setSize (Layout::fullWidth, Layout::fullHeight);
     editor.sync();
 
     juce::Component* help = nullptr;
+    juce::Component* inputRoll = nullptr;
     RowTriggerButton* finish = nullptr;
     for (auto* child : editor.getChildren())
     {
         if (child->getTitle() == "Control help")
             help = child;
+        if (child->getTitle() == "Jam input roll")
+            inputRoll = child;
         if (child->getTitle() == "Finish Jam")
             finish = dynamic_cast<RowTriggerButton*> (child);
     }
     REQUIRE (help != nullptr);
+    REQUIRE (inputRoll != nullptr);
     REQUIRE (finish != nullptr);
     const auto footer = help->getBounds();
     const auto& settings = phoneButton (editor, "Settings");
@@ -547,15 +734,32 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     jam.onClick();
     CHECK_FALSE (finish->isVisible());
     CHECK (static_cast<float> (jam.getProperties()["jamWaitPulse"]) > 0.0f);
+    const auto& grid = phoneGrid (editor);
+    REQUIRE (inputRoll->getBounds() == grid.getBounds());
+    const auto waiting = inputRoll->createComponentSnapshot (inputRoll->getLocalBounds());
+    CHECK (waiting.getPixelAt (0, waiting.getHeight() / 2).isTransparent());
+    CHECK (waiting.getPixelAt (waiting.getWidth() / 2, 0).isTransparent());
     REQUIRE (editor.keyPressed (juce::KeyPress ('a', {}, 'a')));
     editor.sync();
+    const auto running = inputRoll->createComponentSnapshot (inputRoll->getLocalBounds());
+    const auto hitArtwork = grid.layout.cellArtwork (grid.layout.cell ({ 0, grid.layout.firstStep }));
+    const int hitY = juce::roundToInt (hitArtwork.getCentreY());
+    const int adjacentY = juce::roundToInt (grid.layout.cell ({ 1, grid.layout.firstStep }).getCentreY());
+    int changedPixels = 0;
+    bool changedAdjacentRow = false;
+    for (int x = 0; x < running.getWidth(); ++x)
+    {
+        changedPixels += running.getPixelAt (x, hitY) != waiting.getPixelAt (x, hitY);
+        changedAdjacentRow |= running.getPixelAt (x, adjacentY) != waiting.getPixelAt (x, adjacentY);
+    }
+    CHECK (changedPixels == Catch::Approx (hitArtwork.getWidth()).margin (2.0));
+    CHECK_FALSE (changedAdjacentRow);
     REQUIRE (finish->isVisible());
     CHECK (static_cast<float> (jam.getProperties()["jamWaitPulse"]) == Catch::Approx (0.0f));
     CHECK_FALSE (help->isVisible());
     CHECK (finish->getBounds() == footer);
     CHECK (finish->getRight() < settings.getX());
-    CHECK (phoneButton (editor, "Ableton Link settings").isVisible());
-    CHECK (phoneButton (editor, "MIDI Out").isVisible());
+    CHECK (phoneButton (editor, "MIDI").isVisible());
     capturePhone (editor, touch ? "ipad-jam-footer" : "desktop-jam-footer");
     juce::Thread::sleep (850);
 
@@ -635,6 +839,69 @@ TEST_CASE ("Jam shortcuts take precedence over focused controls", "[native-ui][j
     REQUIRE (editor.getPeer()->handleKeyPress (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK_FALSE (processor.isStandaloneTransportPlaying());
     CHECK_FALSE (escaped);
+}
+
+TEST_CASE ("The header tempo keeps unchanged digits in place", "[native-ui][tempo]")
+{
+    LookAndFeel look;
+    juce::TextButton button;
+    button.setSize (64, GENERATE (32, 64));
+    button.getProperties().set ("transport", true);
+    button.getProperties().set ("tempoReadout", true);
+    const auto render = [&] (int bpm)
+    {
+        button.setButtonText (juce::String (bpm) + " BPM");
+        juce::Image image (juce::Image::ARGB, button.getWidth(), button.getHeight(), true);
+        juce::Graphics graphics (image);
+        look.drawButtonText (graphics, button, false, false);
+        return image;
+    };
+    const auto first = render (40);
+    bool leftDigitVisible = false;
+    for (int y = 0; y < first.getHeight() / 2; ++y)
+        for (int x = 0; x < first.getWidth() / 2; ++x)
+            leftDigitVisible |= first.getPixelAt (x, y).getAlpha() > 0;
+    REQUIRE (leftDigitVisible);
+    for (int bpm = 41; bpm <= 49; ++bpm)
+    {
+        CAPTURE (bpm);
+        const auto current = render (bpm);
+        bool leftDigitMoved = false;
+        for (int y = 0; y < current.getHeight(); ++y)
+            for (int x = 0; x < current.getWidth() / 2; ++x)
+                leftDigitMoved |= current.getPixelAt (x, y) != first.getPixelAt (x, y);
+        CHECK_FALSE (leftDigitMoved);
+    }
+}
+
+TEST_CASE ("Double-clicking the header tempo focuses and selects its input", "[native-ui][tempo]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    if (GENERATE (false, true))
+        editor.setCompactViewport (true, 814, 409);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    editor.setVisible (true);
+    auto& button = dynamic_cast<GestureButton&> (phoneButton (editor, "Set tempo"));
+    const auto point = button.getLocalBounds().toFloat().getCentre();
+    const auto click = [&] (int count)
+    {
+        button.mouseDown (phoneEvent (button, point, point, juce::ModifierKeys::leftButtonModifier, count));
+        button.mouseUp (phoneEvent (button, point, point, 0, count));
+    };
+    click (1);
+    CHECK (editor.getComponentAt (button.getBounds().getCentre()) == &button);
+    click (2);
+    auto* input = dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent());
+    REQUIRE (input != nullptr);
+    CHECK (input->getHighlightedRegion() == juce::Range<int> (0, input->getTotalNumChars()));
+    input->setText ("137", false);
+    input->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (25);
+    CHECK (processor.getStandaloneTempoBpm() == Catch::Approx (137));
 }
 
 TEST_CASE ("Desktop and iPad standalone share a tempo popup", "[native-ui][tempo][touch]")
@@ -1000,15 +1267,14 @@ TEST_CASE ("Holding an empty cell opens the rhythm menu and sliding releases ont
     const auto beganAt = juce::Time::getMillisecondCounterHiRes();
     grid.mouseDown (event (origin, pressed));
     CHECK (grid.openPresetMenu() == nullptr);
-    const auto deadline = beganAt + (phone ? 2000.0 : 1250.0);
+    const auto deadline = beganAt + (phone ? 2000.0 : 1750.0);
     while (grid.openPresetMenu() == nullptr && juce::Time::getMillisecondCounterHiRes() < deadline)
     {
         juce::Thread::sleep (10);
         juce::Timer::callPendingTimersSynchronously();
     }
     REQUIRE (grid.openPresetMenu() != nullptr);
-    if (phone)
-        CHECK (juce::Time::getMillisecondCounterHiRes() - beganAt >= 1500.0);
+    CHECK (juce::Time::getMillisecondCounterHiRes() - beganAt >= (phone ? 1500.0 : 1300.0));
     CHECK_FALSE (editor.controller.cell (cell).enabled);
     auto& preset = phoneButton (editor, "8th triplet");
     CHECK (preset.getHeight() == (phone ? 52 : Layout::touchTarget));
@@ -1153,6 +1419,19 @@ TEST_CASE ("iPad velocity anchor hold pulses outside the touch point and stays a
                                  juce::Time::getCurrentTime(), origin, time, 1, position != origin);
     };
     constexpr int pressed = juce::ModifierKeys::leftButtonModifier;
+    const auto insideEdge = origin.translated (1.0f, 0);
+    const auto tap = [&] (int modifiers)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (*source, insideEdge, juce::ModifierKeys (modifiers), 1, 0, 0, 0, 0, &grid, &grid,
+                                 now, insideEdge, now, 1, false);
+    };
+    grid.mouseDown (tap (pressed));
+    grid.mouseUp (tap (0));
+    REQUIRE_FALSE (editor.controller.cell ({ 0, firstStep }).enabled);
+    editor.controller.undo();
+    REQUIRE (editor.controller.cell ({ 0, firstStep }).enabled);
+
     const auto beganAt = juce::Time::getMillisecondCounterHiRes();
     grid.mouseDown (event (origin, pressed));
     CHECK_FALSE (editor.controller.editing());
@@ -1553,26 +1832,50 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     editor.layout.touchRows = true;
     editor.setCompactViewport (true, 814, 390, phone);
     editor.setSize (814, 390);
+    editor.setVisible (true);
 
     const bool usePhoneLayout = phone || !standalone;
+    const bool hasPatternRail = !phone && !standalone;
     CHECK (editor.layout.phoneRowControls == usePhoneLayout);
     CHECK (editor.layout.compactOnPhone == phone);
-    CHECK (phoneButton (editor, "Pattern bank").getButtonText() == (usePhoneLayout ? "1" : "Pattern 1  v"));
     CHECK (phoneButton (editor, "Select modifier").getTooltip() == (phone ? "Tap to toggle Select" : "Hold for temporary Select"));
     const auto visible = [&editor] (const juce::String& title)
     {
         const auto& children = editor.getChildren();
         return std::any_of (children.begin(), children.end(), [&title] (auto* child) { return child->isVisible() && child->getTitle() == title; });
     };
+    if (hasPatternRail)
+        CHECK_FALSE (visible ("Pattern bank"));
+    else
+        CHECK (phoneButton (editor, "Pattern bank").getButtonText() == (usePhoneLayout ? "1" : "Pattern 1  v"));
     CHECK (visible ("Play") == standalone);
-    const ValueControl* probability = nullptr;
+    ValueControl* probability = nullptr;
     for (auto* child : editor.getChildren())
         if (auto* inspector = dynamic_cast<PreviewPanel*> (child))
             for (auto* control : inspector->getChildren())
                 if (auto* value = dynamic_cast<ValueControl*> (control); value && value->caption == (usePhoneLayout ? "Prob" : "Chance"))
                     probability = value;
     REQUIRE (probability != nullptr);
-    CHECK (probability->horizontalDragMultiplier == Catch::Approx (phone ? 1.5f : 1.0f));
+    CHECK (probability->horizontalDragMultiplier == Catch::Approx (!standalone ? 2.0f : phone ? 1.5f : 1.0f));
+    CHECK (probability->horizontalAdjustment == !standalone);
+    if (!standalone)
+    {
+        auto& value = *probability;
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 100, 50 }));
+        editor.controller.refresh();
+        editor.controller.selected.set (0);
+        editor.controller.notify();
+        const auto start = value.valueFaceBounds().getCentre();
+        const auto end = start.translated (24.0f, 0.0f);
+        value.mouseDown (phoneEvent (value, start, start));
+        value.mouseDrag (phoneEvent (value, end, start));
+        value.mouseUp (phoneEvent (value, end, start, 0));
+        CHECK (editor.controller.cell ({ 0, 0 }).probability == 60);
+        editor.controller.undo();
+        CHECK (editor.controller.cell ({ 0, 0 }).probability == 50);
+        editor.controller.selected.reset();
+        editor.controller.notify();
+    }
 
     if (!usePhoneLayout)
     {
@@ -1585,13 +1888,15 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     auto& grid = phoneGrid (editor);
     const int headerY = standalone ? 0 : 4;
     CHECK (grid.getY() == Layout::compactHeaderHeight + headerY);
-    CHECK (phoneButton (editor, "Pattern bank").getX() == 0);
-    CHECK (phoneButton (editor, "Pattern bank").getY() == headerY);
-    CHECK (phoneButton (editor, "Pattern bank").getHeight() == Layout::compactHeaderHeight);
+    if (!hasPatternRail)
+    {
+        CHECK (phoneButton (editor, "Pattern bank").getX() == 0);
+        CHECK (phoneButton (editor, "Pattern bank").getY() == headerY);
+        CHECK (phoneButton (editor, "Pattern bank").getHeight() == Layout::compactHeaderHeight);
+    }
     CHECK (phoneButton (editor, "Open menu").getRight() == editor.getWidth());
     if (!standalone)
     {
-        const auto& bank = phoneButton (editor, "Pattern bank");
         const auto& velocity = phoneButton (editor, "Velocity editing layer");
         const auto& select = phoneButton (editor, "Select modifier");
         const auto& undo = phoneButton (editor, "undo");
@@ -1601,13 +1906,20 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         const auto& record = phoneButton (editor, "Arm Record");
         const auto& pattern = phoneButton (editor, "Open pattern settings");
         const auto& menu = phoneButton (editor, "Open menu");
-        const int gap = velocity.getX() - bank.getRight();
-        CHECK (gap == 10);
+        constexpr int gap = 10;
+        CHECK (velocity.getX() == (hasPatternRail ? 0 : phoneButton (editor, "Pattern bank").getRight() + gap));
         CHECK (undo.getX() - select.getRight() == gap);
         CHECK (redo.getX() == undo.getRight());
         CHECK (pads.getX() - generate.getRight() == gap);
         CHECK (record.getX() - pads.getRight() == gap);
-        CHECK (menu.getX() - pattern.getRight() == gap);
+        if (hasPatternRail)
+        {
+            const auto& mute = phoneButton (editor, "M");
+            CHECK (mute.getX() - pattern.getRight() == gap);
+            CHECK (menu.getX() - mute.getRight() == gap);
+        }
+        else
+            CHECK (menu.getX() - pattern.getRight() == gap);
         CHECK (pattern.getX() - record.getRight() == 2 * gap);
         CHECK (generate.getX() > redo.getRight());
     }
@@ -1616,14 +1928,39 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     CHECK (phoneButton (editor, "Close menu").getY() == headerY);
     CHECK_FALSE (grid.isVisible());
     phoneButton (editor, "Settings").onClick();
-    CHECK (visible ("Visible rows") == phone);
+    CHECK (visible ("Rows"));
+    CHECK (visible ("Row zoom"));
     if (!phone)
         capturePhone (editor, "ipad-auv3-compact-settings");
     phoneButton (editor, "Close menu").onClick();
     CHECK (grid.isVisible());
-    phoneButton (editor, "Pattern bank").onClick();
-    CHECK_FALSE (grid.isVisible());
-    phoneButton (editor, "Choose pattern 3").onClick();
+    if (hasPatternRail)
+    {
+        const auto first = phoneButton (editor, "Select pattern 1").getBounds();
+        const auto second = phoneButton (editor, "Select pattern 2").getBounds();
+        CHECK (first.getX() > grid.getRight());
+        CHECK (second.getX() > first.getRight());
+        CHECK (grid.layout.visibleSteps() == 16);
+        for (int i = 0; i < 16; ++i)
+        {
+            const auto& button = phoneButton (editor, "Select pattern " + juce::String (i + 1));
+            const auto bounds = button.getBounds();
+            CHECK (bounds.getX() == (i % 2 == 0 ? first.getX() : second.getX()));
+            CHECK (bounds.getY() == juce::roundToInt (grid.getY() + grid.layout.cellsY() + static_cast<float> (i / 2) * grid.layout.rowHeight()));
+            CHECK (bounds.getBottom() <= grid.getBottom());
+            CHECK (editor.getComponentAt (bounds.getCentre()) == &button);
+        }
+        phoneButton (editor, "M").onClick();
+        CHECK (editor.controller.source() == -1);
+        phoneButton (editor, "Select pattern 3").onClick();
+        CHECK (phoneButton (editor, "Select pattern 3").getToggleState());
+    }
+    else
+    {
+        phoneButton (editor, "Pattern bank").onClick();
+        CHECK_FALSE (grid.isVisible());
+        phoneButton (editor, "Choose pattern 3").onClick();
+    }
     CHECK (editor.controller.source() == 2);
     CHECK (grid.isVisible());
 
@@ -1632,6 +1969,14 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     padsToggle.setToggleState (true, juce::sendNotificationSync);
     const auto& performancePad = phoneButton (editor, "Trigger channel 1");
     REQUIRE (performancePad.isVisible());
+    if (hasPatternRail)
+    {
+        auto& nextPattern = phoneButton (editor, "Select pattern 4");
+        REQUIRE (performancePad.getParentComponent()->getRight() < nextPattern.getX());
+        nextPattern.onClick();
+        CHECK (editor.controller.source() == 3);
+        CHECK (performancePad.isVisible());
+    }
     generateToggle.onClick();
     CHECK (generateToggle.getToggleState());
     CHECK_FALSE (padsToggle.getToggleState());
@@ -1669,6 +2014,41 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     }
 }
 
+TEST_CASE ("iPad cycle taps commit before switching patterns", "[native-ui][ipad][auv3]")
+{
+    const bool compact = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnitv3);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 95 }));
+    NativeEditor editor (processor);
+    editor.layout.touchRows = true;
+    editor.setCompactViewport (compact, 814, 390, false);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.controller.selected.set (0);
+    editor.sync();
+
+    juce::Component* beat = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* inspector = dynamic_cast<PreviewPanel*> (child))
+            for (auto* control : inspector->getChildren())
+                if (auto* cycle = dynamic_cast<CycleEditor*> (control))
+                    for (auto* part : cycle->getChildren())
+                        if (auto* button = dynamic_cast<juce::TextButton*> (part); button && button->getButtonText() == "2")
+                            beat = button;
+    REQUIRE (beat != nullptr);
+    const auto centre = beat->getLocalBounds().getCentre().toFloat();
+    beat->mouseDown (phoneEvent (*beat, centre, centre));
+    beat->mouseUp (phoneEvent (*beat, centre, centre));
+    CHECK (editor.controller.cell ({ 0, 0 }).cycle == 2);
+    REQUIRE (editor.controller.canUndo());
+    phoneButton (editor, "Select pattern 2").onClick();
+    phoneButton (editor, "Select pattern 1").onClick();
+    CHECK (editor.controller.cell ({ 0, 0 }).cycle == 2);
+    editor.controller.undo();
+    CHECK (editor.controller.cell ({ 0, 0 }).cycle == 1);
+}
+
 TEST_CASE ("iPhone and compact AUv3 can edit a CC row through the note chooser", "[native-ui][iphone][auv3][cc][render]")
 {
     const bool phone = GENERATE (true, false);
@@ -1691,18 +2071,21 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC row through the note chooser",
     NoteInput* input = nullptr;
     NoteChooser* chooser = nullptr;
     PreviewPanel* inspector = nullptr;
+    ScaleInspector* scale = nullptr;
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> header;
     for (auto* child : editor.getChildren())
     {
         if (auto* choice = dynamic_cast<NoteInput*> (child)) input = choice;
         if (auto* overlay = dynamic_cast<NoteChooser*> (child)) chooser = overlay;
         if (auto* preview = dynamic_cast<PreviewPanel*> (child)) inspector = preview;
+        if (auto* panel = dynamic_cast<ScaleInspector*> (child)) scale = panel;
         if (child->isVisible() && !child->getBounds().isEmpty() && child->getBottom() <= editor.layout.compactHeaderBottom())
             header.emplace_back (child, child->getBounds());
     }
     REQUIRE (input != nullptr);
     REQUIRE (chooser != nullptr);
     REQUIRE (inspector != nullptr);
+    REQUIRE (scale != nullptr);
     REQUIRE (inspector->isVisible());
     REQUIRE_FALSE (header.empty());
     const auto inspectorBounds = inspector->getBounds();
@@ -1716,7 +2099,9 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC row through the note chooser",
     CHECK (editor.getComponentAt (openerBounds.getCentre()) == &opener);
     CHECK (input->getX() > openerBounds.getRight());
     CHECK (input->getBottom() < inspectorBounds.getY());
-    CHECK (inspector->isVisible());
+    CHECK_FALSE (inspector->isVisible());
+    CHECK (scale->isVisible());
+    CHECK (scale->getBounds() == inspectorBounds);
     for (const auto& [control, bounds] : header)
     {
         CHECK (control->isVisible());
@@ -1739,7 +2124,8 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC row through the note chooser",
     CHECK (editor.getComponentAt (inputBounds.getCentre()) == input);
     CHECK (editor.getComponentAt (openerBounds.getCentre()) == &opener);
     CHECK (grid.isVisible());
-    CHECK (inspector->isVisible());
+    CHECK_FALSE (inspector->isVisible());
+    CHECK (scale->isVisible());
     CHECK (inspector->getBounds() == inspectorBounds);
     CHECK (chooser->getY() > editor.layout.compactHeaderBottom());
     CHECK (chooser->getBottom() < inspectorBounds.getY());
@@ -1776,6 +2162,37 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC row through the note chooser",
     CHECK_FALSE (editor.controller.glidesToNext ({ 0, 0 }));
     CHECK (std::ranges::none_of (chooser->getChildren(), [] (auto* child) { return child->getTitle().containsIgnoreCase ("Glide"); }));
     capturePhone (editor, phone ? "iphone-cc-chooser" : "compact-auv3-cc-chooser");
+    const auto numberPoint = number->valueFaceBounds().getCentre();
+    number->mouseDoubleClick (phoneEvent (*number, numberPoint, numberPoint));
+    auto* numberField = dynamic_cast<juce::TextEditor*> (number->getChildComponent (0));
+    REQUIRE (numberField != nullptr);
+    REQUIRE_FALSE (numberField->isReadOnly());
+    numberField->setText ("84", false);
+    auto& nextRow = phoneButton (editor, "Settings channel 2");
+    const auto switchRow = [&] (juce::TextButton& button)
+    {
+        const auto point = button.getLocalBounds().getCentre();
+        REQUIRE (editor.getComponentAt (editor.getLocalPoint (&button, point)) == &button);
+        editor.mouseDown (phoneEvent (button, point.toFloat(), point.toFloat()));
+        CHECK (chooser->isVisible());
+        button.onClick();
+        CHECK (chooser->isVisible());
+        CHECK (scale->isVisible());
+        CHECK (button.getToggleState());
+    };
+    switchRow (nextRow);
+    CHECK_FALSE (opener.getToggleState());
+    CHECK (noteMode.getToggleState());
+    switchRow (opener);
+    CHECK_FALSE (nextRow.getToggleState());
+    CHECK (ccMode.getToggleState());
+    CHECK (numberField->isReadOnly());
+    CHECK (number->value == 74);
+    auto& transpose = phoneButton (editor, "Transpose all rows up an octave");
+    const auto transposePoint = transpose.getLocalBounds().getCentre().toFloat();
+    editor.mouseDown (phoneEvent (transpose, transposePoint, transposePoint));
+    CHECK (chooser->isVisible());
+    CHECK (scale->isVisible());
     input->onChoose();
     CHECK (chooser->isVisible());
     CHECK (input->isVisible());
@@ -1784,6 +2201,7 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC row through the note chooser",
     editor.mouseDown (phoneEvent (menu, menuPoint, menuPoint));
     CHECK_FALSE (chooser->isVisible());
     CHECK (inspector->isVisible());
+    CHECK_FALSE (scale->isVisible());
     REQUIRE (grid.isVisible());
 
     editor.controller.selected.set (0);
@@ -1902,7 +2320,7 @@ TEST_CASE ("iPhone pattern navigation ignores selection mode and closes when the
     CHECK (tile.getHeight() == 44);
 }
 
-TEST_CASE ("iPhone settings remember context and pattern clearing requires the same pattern twice", "[native-ui][iphone]")
+TEST_CASE ("iPhone settings remember context and pattern clearing requires the same pattern twice", "[native-ui][iphone][scale]")
 {
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 100 }));
@@ -1991,18 +2409,29 @@ TEST_CASE ("iPhone settings remember context and pattern clearing requires the s
     CHECK_FALSE (rowSettings.getToggleState());
     phoneButton (editor, "Open menu").onClick();
     CHECK (phoneButton (editor, "Feel").getToggleState());
+    phoneButton (editor, "Settings").onClick();
+    auto& lockScale = phoneButton (editor, "Lock Scale");
+    CHECK_FALSE (lockScale.getToggleState());
+    lockScale.onClick();
+    CHECK (lockScale.getToggleState());
+    CHECK (processor.isScaleLocked());
+    phoneButton (editor, "Close menu").onClick();
+    CHECK_FALSE (lockScale.isVisible());
 }
 
-TEST_CASE ("iPhone clears step selection without changing the mode controls' bounds", "[native-ui][iphone]")
+TEST_CASE ("Compact touch layouts clear selection without moving mode controls", "[native-ui][iphone][auv3]")
 {
+    const bool phone = GENERATE (false, true);
     const int steps = GENERATE (16, 32);
-    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (phone ? juce::AudioProcessor::wrapperType_Standalone
+                                                       : juce::AudioProcessor::wrapperType_AudioUnitv3);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, steps }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 3, 1, 100 }));
     NativeEditor editor (processor);
-    editor.setCompactViewport (true, 814, 390);
+    editor.layout.touchRows = true;
+    editor.setCompactViewport (true, 814, 390, phone);
     editor.setSize (814, 390);
 
     auto& grid = phoneGrid (editor);
@@ -2053,8 +2482,6 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     bool openedMidi = false;
     processor.showStandaloneMidiOutputMenu = [&openedMidi] (juce::Component&) { openedMidi = true; };
-    bool openedLink = false;
-    processor.showStandaloneLinkSettings = [&openedLink] (juce::Component&) { openedLink = true; };
     REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 32 }));
     NativeEditor editor (processor);
     editor.setCompactViewport (true, 814, 390);
@@ -2128,18 +2555,16 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
         }
         capturePhone (editor, "iphone-minimum-menu-" + juce::String (page).toLowerCase());
     }
-    auto& midiOutput = phoneButton (editor, "MIDI output destination");
+    auto& midiOutput = phoneButton (editor, "MIDI settings");
     CHECK (midiOutput.getY() == phoneButton (editor, "About").getY());
     midiOutput.onClick();
     CHECK (openedMidi);
     phoneButton (editor, "Close menu").onClick();
     generate.onClick();
-    juce::Viewport* generatorViewport = nullptr;
+    GeneratorInspector* generator = nullptr;
     for (auto* child : editor.getChildren())
-        if (auto* viewport = dynamic_cast<juce::Viewport*> (child); viewport != nullptr && viewport->isVisible())
-            generatorViewport = viewport;
-    REQUIRE (generatorViewport != nullptr);
-    auto* generator = dynamic_cast<PreviewPanel*> (generatorViewport->getViewedComponent());
+        if (child->getTitle() == "Generate inspector")
+            generator = dynamic_cast<GeneratorInspector*> (child);
     REQUIRE (generator != nullptr);
     PatternXYPad* pad = nullptr;
     for (auto* child : generator->getChildren())
@@ -2168,7 +2593,9 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     pattern.onClick();
     generate.onClick();
     REQUIRE (pad->isVisible());
-    CHECK (pad->getX() > generator->getWidth() / 2);
+    auto& stepGrid = phoneGrid (editor);
+    CHECK (stepGrid.isVisible());
+    CHECK (stepGrid.getBottom() == generator->getY());
     CHECK (generator->getLocalBounds().contains (pad->getBounds()));
     const auto centre = pad->getLocalBounds().getCentre().toFloat();
     REQUIRE_FALSE (editor.controller.cell ({ 0, 0 }).enabled);
@@ -2186,7 +2613,13 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
                                                  [] (juce::Component* child) { return child->getTitle().startsWith ("Groove "); });
     CHECK (grooveButtonCount == 3);
     CHECK (firstGroove.getToggleState());
-    CHECK (nextGroove.getY() - pad->getBottom() >= 16);
+    CHECK (nextGroove.getX() > pad->getRight());
+    auto& reseed = phoneButton (editor, "Reseed");
+    REQUIRE (reseed.isVisible());
+    reseed.onClick();
+    CHECK (editor.controller.state.playback.sources[0] != firstGroovePattern);
+    editor.controller.undo();
+    CHECK (editor.controller.state.playback.sources[0] == firstGroovePattern);
     capturePhone (editor, "iphone-generate");
     nextGroove.onClick();
     CHECK (nextGroove.getToggleState());
@@ -2207,31 +2640,25 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (metronome.getY() == metronomeSound.getY());
     metronome.setToggleState (true, juce::sendNotificationSync);
     CHECK (processor.isStandaloneMetronomeEnabled());
-    auto& link = phoneButton (editor, "Ableton Link settings");
     for (auto* child : editor.getChildren())
         if (child->getTitle() == "Switch accent")
             CHECK_FALSE (child->isVisible());
-    CHECK (link.isVisible());
     CHECK (midiOutput.isVisible());
-    CHECK (link.getY() >= midiOutput.getBottom());
-    link.onClick();
-    CHECK (openedLink);
+    CHECK (midiOutput.getBottom() <= metronome.getY());
     phoneButton (editor, "Close menu").onClick();
     editor.setCompactViewport (true, 850, 390);
     editor.setSize (850, 390);
     CHECK (record.getX() - pads.getRight() >= padGap);
 
-    // The iPad standalone has the same Link settings action in the full editor footer.
-    openedLink = false;
+    // The iPad standalone exposes the same MIDI menu in the full editor footer.
+    openedMidi = false;
     editor.layout.touchRows = true;
     editor.setCompactViewport (false, 0, 0);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
-    CHECK (link.isVisible());
     CHECK (midiOutput.isVisible());
-    CHECK (link.getRight() <= midiOutput.getX());
-    CHECK (link.getBounds().getCentreY() == midiOutput.getBounds().getCentreY());
-    link.onClick();
-    CHECK (openedLink);
+    CHECK (midiOutput.getButtonText() == "MIDI");
+    midiOutput.onClick();
+    CHECK (openedMidi);
 }
 
 TEST_CASE ("iOS performance pads replace the inspector independently of record arm", "[native-ui][iphone][ipad][row-trigger][render]")
@@ -2650,7 +3077,8 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("channels", { 8 }));
     REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 32 }));
-    NativeEditor editor (processor);
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
     editor.setCompactViewport (true, 814, 409);
     editor.setSize (814, 409);
     editor.layout.reverseRows = reversed;
@@ -2660,8 +3088,19 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     processor.markDocumentClean();
     phoneButton (editor, "Open menu").onClick();
     phoneButton (editor, "Settings").onClick();
-    auto& rowsButton = phoneButton (editor, "Visible rows");
-    CHECK (rowsButton.getButtonText() == "Rows: 8");
+    juce::Slider* rowZoom = nullptr;
+    juce::Slider* rows = nullptr;
+    for (auto* child : editor.getChildren())
+    {
+        if (child->getTitle() == "Row zoom") rowZoom = dynamic_cast<juce::Slider*> (child);
+        if (child->getTitle() == "Rows") rows = dynamic_cast<juce::Slider*> (child);
+    }
+    REQUIRE (rowZoom != nullptr);
+    REQUIRE (rows != nullptr);
+    CHECK (rowZoom->isVisible());
+    CHECK (rows->isVisible());
+    CHECK (rows->getValue() == Catch::Approx (8));
+    CHECK (rowZoom->getValue() == Catch::Approx (8));
     auto& shortcuts = phoneButton (editor, "Shift/Option shortcuts");
     const bool shortcutsEnabled = editor.controller.keyboardModifiersEnabled;
     CHECK (shortcuts.getToggleState() == shortcutsEnabled);
@@ -2671,7 +3110,7 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     CHECK (shortcuts.getToggleState() == !shortcutsEnabled);
     shortcuts.onClick();
     phoneButton (editor, "Close menu").onClick();
-    CHECK_FALSE (rowsButton.isVisible());
+    CHECK_FALSE (rowZoom->isVisible());
     CHECK_FALSE (shortcuts.isVisible());
     CHECK (grid.layout.cellsY() == 18.0f);
     juce::ScrollBar* scroll = nullptr;
@@ -2682,7 +3121,7 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     for (const int count : { 4, 5, 6, 7, 8 })
     {
         editor.setCompactVisibleRows (count);
-        CHECK (rowsButton.getButtonText() == "Rows: " + juce::String (count));
+        CHECK (rowZoom->getValue() == Catch::Approx (count));
         CHECK (scroll->isVisible() == (count < 8));
         CHECK (grid.getBottom() + Layout::compactInspectorHeight == editor.getHeight());
         CHECK (grid.layout.rowHeight() == Catch::Approx (fullHeight * 8.0f / static_cast<float> (count)));
@@ -2724,19 +3163,27 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     CHECK (editor.layout.firstRow == 0);
     CHECK_FALSE (scroll->isVisible());
     phoneButton (editor, "Open menu").onClick();
-    CHECK (rowsButton.isVisible());
-    CHECK (rowsButton.getButtonText() == "Rows: 4");
+    CHECK (rowZoom->isVisible());
+    CHECK (rowZoom->getValue() == Catch::Approx (4));
     phoneButton (editor, "Close menu").onClick();
-    CHECK_FALSE (rowsButton.isVisible());
+    CHECK_FALSE (rowZoom->isVisible());
     CHECK (grid.isVisible());
     phoneButton (editor, "Open menu").onClick();
-    CHECK (rowsButton.isVisible());
+    CHECK (rowZoom->isVisible());
     editor.setCompactViewport (true, 814, 409, false);
     editor.setCompactVisibleRows (2);
-    CHECK (editor.layout.compactVisibleRows == 8);
-    CHECK_FALSE (rowsButton.isVisible());
+    CHECK (editor.layout.compactVisibleRows == 4);
+    REQUIRE (processor.dispatchUiEngineCommand ("channels", { 16 }));
+    editor.controller.refresh();
+    rows->setValue (13, juce::sendNotificationSync);
+    CHECK (grid.layout.channels == 13);
+    CHECK (scroll->isVisible());
+    rowZoom->setValue (13, juce::sendNotificationSync);
+    CHECK (grid.layout.visibleRows() == 13);
+    CHECK_FALSE (scroll->isVisible());
+    CHECK_FALSE (rowZoom->isVisible());
     CHECK_FALSE (scroll->isVisible());
     editor.setCompactViewport (false, 1338, 900);
-    CHECK_FALSE (rowsButton.isVisible());
+    CHECK_FALSE (rowZoom->isVisible());
     CHECK (editor.layout.firstRow == 0);
 }

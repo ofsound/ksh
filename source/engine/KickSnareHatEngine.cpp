@@ -453,6 +453,23 @@ void KickSnareHatEngine::setChannelNote (int channel, int note)
     status ([&] { return "channel_note " + std::to_string (channel + 1) + " " + std::to_string (channels[static_cast<size_t> (channel)].note); });
 }
 
+void KickSnareHatEngine::setScaleMapping (const ScaleMapping& mapping)
+{
+    if (getScaleMapping() == mapping)
+        return;
+
+    for (size_t index = 0; index < channels.size(); ++index)
+    {
+        const auto& output = mapping[index];
+        auto& channel = channels[index];
+        channel.note = output.note;
+        channel.controller = output.controller;
+        channel.ccNumber = output.ccNumber;
+        channel.ccChannel = output.ccChannel;
+    }
+    ++playbackSnapshotVersion_;
+}
+
 void KickSnareHatEngine::setChannelLock (int channel, int lock)
 {
     channel = clampChannel (channel);

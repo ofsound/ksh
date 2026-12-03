@@ -32,6 +32,7 @@ namespace ksh::ui
         static constexpr int compactInspectorHeight = 48;
         static constexpr int compactInspectorGap = 7;
         static constexpr int compactStepsPerPage = 16;
+        static constexpr int maxStepPages = (Constants::maxSteps + compactStepsPerPage - 1) / compactStepsPerPage;
         static constexpr int compactRowClearWidth = 28;
         static constexpr int compactRowClearLeadingGap = 4;
         static constexpr int compactRowClearTrailingGap = 2;
@@ -46,6 +47,7 @@ namespace ksh::ui
         bool reverseRows = false;
         float compactWidth = 814.0f, compactHeight = 409.0f;
         int firstStep = 0;
+        int stepPageSpan = 0; // Zero fits the entire pattern in the full editor.
         bool phoneRowControls = false, compactOnPhone = false;
         int compactHeaderTopInset = 0;
         bool settingsInHeader = false;
@@ -54,7 +56,12 @@ namespace ksh::ui
         JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
         bool operator== (const Layout&) const = default;
         JUCE_END_IGNORE_WARNINGS_GCC_LIKE
-        int visibleSteps() const { return compact ? juce::jmin (compactStepsPerPage, steps - firstStep) : steps; }
+        int stepPageCount() const { return (steps + compactStepsPerPage - 1) / compactStepsPerPage; }
+        int visibleStepPages() const
+        {
+            return compact ? 1 : stepPageSpan == 0 ? stepPageCount() : juce::jmin (stepPageSpan, stepPageCount());
+        }
+        int visibleSteps() const { return juce::jmin (visibleStepPages() * compactStepsPerPage, steps - firstStep); }
         static int beatAccentStride (double beatsPerStep)
         {
             const int stepsPerBeat = gridSpanForBeats (1.0, beatsPerStep);
@@ -64,7 +71,12 @@ namespace ksh::ui
         float toolbarY() const { return compact ? 0.0f : static_cast<float> (headerHeight); }
         int compactHeaderBottom() const { return compactHeaderHeight + compactHeaderTopInset; }
         float gridY() const { return compact ? static_cast<float> (compactHeaderBottom()) : toolbarY() + 2 * toolbarPadding + toolbarCaptionSpace + touchTarget; }
-        float cellWidth() const { return gridWidth() / static_cast<float> (compact ? compactStepsPerPage : juce::jmax (16, steps)); }
+        float cellWidth() const
+        {
+            const int columns = !compact && visibleStepPages() == stepPageCount()
+                ? juce::jmax (compactStepsPerPage, steps) : visibleStepPages() * compactStepsPerPage;
+            return gridWidth() / static_cast<float> (columns);
+        }
         float cellInsetX() const { return compact ? cellInsetY : fullCellInsetX; }
         juce::Rectangle<float> cellArtwork (juce::Rectangle<float> bounds) const
         {
@@ -84,7 +96,7 @@ namespace ksh::ui
         bool clearInRowSettings() const { return compact && phoneRowControls && maxFirstRow() > 0; }
         int compactClearSpace() const
         {
-            return clearInRowSettings() ? compactRowClearTrailingGap : compactRowClearLeadingGap + compactRowClearWidth + compactRowClearTrailingGap;
+            return compactRowClearLeadingGap + compactRowClearTrailingGap + (clearInRowSettings() ? 0 : compactRowClearWidth);
         }
         // Make room for the right gutter while keeping the full grid's cell width and row height.
         int rowEndPadding() const
@@ -98,16 +110,19 @@ namespace ksh::ui
             return rowEndPadding() - (compact ? 0 : outerGutter);
         }
         int rowGridOffset() const { return rowClearOffset() / 2; }
+        int compactPatternRailWidth() const { return compact && phoneRowControls && !compactOnPhone ? 120 : 0; }
         float gridLeft() const
         {
             const float left = compact ? 104.0f : 288.0f - (loopEdgeSpace - rowEndHandleSpace);
+            if (compact && phoneRowControls)
+                return left;
             return left - static_cast<float> (rowEndPadding() - rowGridOffset());
         }
         float gridWidth() const
         {
             const int rowEndSpace = compact ? compactClearSpace()
                                             : loopEdgeSpace + rowClearWidth;
-            return width() - gridLeft() - static_cast<float> (rowEndSpace + rowEndPadding() - rowGridOffset());
+            return width() - gridLeft() - static_cast<float> (compactPatternRailWidth() + rowEndSpace + rowEndPadding() - rowGridOffset());
         }
         float width() const { return compact ? compactWidth : static_cast<float> (fullWidth); }
         float cellsY() const { return compact ? 18.0f : 30.0f; }
@@ -143,6 +158,18 @@ namespace ksh::ui
         {
             const float y = cellsY() + static_cast<float> (displayRow (p.channel) - firstRow) * rowHeight();
             return { gridLeft() + static_cast<float> (p.step - firstStep) * cellWidth(), y, cellWidth(), cellHeight() };
+        }
+        static juce::Rectangle<float> padPreviewTracks (juce::Rectangle<float> bounds)
+        {
+            return bounds.reduced (12.0f, 8.0f).withTrimmedLeft (22.0f);
+        }
+        juce::Rectangle<float> padPreviewCellArtwork (juce::Rectangle<float> tracks, Location p) const
+        {
+            const float width = tracks.getWidth() / static_cast<float> (steps);
+            const float height = tracks.getHeight() / static_cast<float> (channels);
+            return juce::Rectangle<float> (tracks.getX() + static_cast<float> (p.step) * width,
+                                           tracks.getY() + static_cast<float> (displayRow (p.channel)) * height,
+                                           width, height).reduced (1.0f);
         }
         Location at (juce::Point<float> point) const
         {

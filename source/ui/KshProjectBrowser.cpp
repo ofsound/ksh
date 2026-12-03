@@ -247,7 +247,7 @@ namespace ksh::ui
         previewDescription.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
         previewDescription.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
         addAndMakeVisible (status);
-        status.setFont (font (15));
+        status.setFont (font (projectDialogMessageSize));
         status.setColour (juce::Label::textColourId, Palette::text);
         status.setJustificationType (juce::Justification::centredLeft);
         status.setBorderSize ({});
@@ -548,7 +548,7 @@ namespace ksh::ui
             if (share.isVisible()) share.setBounds (actions.removeFromLeft (buttonWidth (share.getButtonText(), 76)));
            #endif
         }
-        const auto statusRow = content.removeFromBottom (compact ? 20 : 26);
+        const auto statusRow = content.removeFromBottom (compact ? 24 : 28);
         auto contents = content.removeFromLeft (content.getWidth() * (saving ? 50 : 54) / 100);
         content.removeFromLeft (gap);
         auto pathBar = contents.removeFromTop (target);

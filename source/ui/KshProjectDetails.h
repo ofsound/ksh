@@ -4,6 +4,8 @@
 
 namespace ksh::ui
 {
+    inline constexpr float projectDialogMessageSize = 19.0f;
+
     inline void paintProjectPane (juce::Graphics& g, juce::Rectangle<float> bounds)
     {
         g.setGradientFill (surfaceGradient (bounds, Palette::backgrounds, false, [] (juce::Colour colour) { return colour; }));
@@ -75,7 +77,7 @@ namespace ksh::ui
             const auto content = card.toFloat().reduced (24, 0);
             text (g, "Unsaved changes", content.withY (content.getY() + 20).withHeight (26), 20, Palette::text, true, juce::Justification::centredLeft);
             g.setColour (Palette::text);
-            g.setFont (font (labelFontSize));
+            g.setFont (font (projectDialogMessageSize));
             g.drawFittedText (message, content.withY (content.getY() + 60).withHeight (static_cast<float> (discard.getY() - card.getY() - 72)).toNearestInt(), juce::Justification::topLeft, 3, 1.0f);
         }
 

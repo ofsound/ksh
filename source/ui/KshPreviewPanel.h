@@ -32,7 +32,7 @@ namespace ksh::ui
         class AccentLogoButton : public LogoButton
         {
         public:
-            explicit AccentLogoButton (bool blue) : blueAccent (blue) { setTriggeredOnMouseDown (true); }
+            AccentLogoButton (AccentWordmark& wordmark, bool blue) : owner (wordmark), blueAccent (blue) { setTriggeredOnMouseDown (true); }
             std::function<void (bool)> onThemeGesture;
             std::function<void (std::optional<juce::Colour>)> onColourEdited;
             void mouseDown (const juce::MouseEvent&) override;
@@ -41,24 +41,44 @@ namespace ksh::ui
             void mouseDoubleClick (const juce::MouseEvent&) override;
 
         private:
+            AccentWordmark& owner;
             const bool blueAccent;
             std::optional<juce::Colour> startingColour;
             bool draggingAccent = false;
         };
         const float artworkScale;
         std::optional<juce::Rectangle<float>> artworkBounds;
+        void setDragPosition (std::optional<juce::Point<float>>);
+        std::optional<juce::Point<float>> dragPosition;
         LogoButton backdrop;
         std::optional<Palette::BackgroundTone> startingTone;
         bool draggingBackdrop = false;
-        AccentLogoButton orangeLogo { false }, blueLogo { true };
+        AccentLogoButton orangeLogo { *this, false }, blueLogo { *this, true };
         LogoButton textBrightnessLogo;
         std::optional<int> startingTextBrightness;
+    };
+
+    class GeneratorInspector : public juce::Component
+    {
+    public:
+        explicit GeneratorInspector (EditorController&);
+        void sync();
+        void cancelGesture() { xyPad.cancelGesture(); }
+        void setGeneratorRowLimit (int limit) { xyPad.rowLimit = limit; }
+        void paint (juce::Graphics&) override;
+        void resized() override;
+
+    private:
+        EditorController& controller;
+        PatternXYPad xyPad { controller };
+        std::array<juce::TextButton, drumGrooves.size()> grooveButtons;
+        juce::TextButton reseed { "Reseed" };
     };
 
     class PreviewPanel : public juce::Component
     {
     public:
-        explicit PreviewPanel (EditorController&, bool randomSection = false);
+        explicit PreviewPanel (EditorController&);
         ~PreviewPanel() override;
         std::function<void (int)> onTextBrightnessEdited;
         std::function<void (bool)> onAccentSelected;
@@ -74,13 +94,12 @@ namespace ksh::ui
         void paint (juce::Graphics&) override;
         void resized() override;
         void setInspectorBounds (juce::Rectangle<int>);
-        void setDesktopRandomizerSize (int width, int height, int rightInset);
+        void setStepInspectorVisible (bool);
         void setCompact (bool, bool usePhoneLayout = false, bool onPhone = false);
         void setDisplayedLayer (Layer);
         void cancelGesture();
-        void setGeneratorRowLimit (int limit) { xyPad.rowLimit = limit; }
+        void setImmediateCycleTaps (bool enabled) { cycle.setImmediateBeatTaps (enabled); }
         void commitPendingCycleEdit() { cycle.commitPendingBeatClick(); }
-        bool reverseRows = false;
 
     private:
         struct ChildHoverListener : juce::MouseListener
@@ -94,11 +113,8 @@ namespace ksh::ui
         AccentWordmark wordmark { 0.92f };
         ChildHoverListener childHoverListener { *this };
         EditorController& controller;
-        const bool randomSection;
         bool compact = false;
-        int randomizerRightInset = 0;
-        PatternXYPad xyPad { controller };
-        std::array<juce::TextButton, drumGrooves.size()> grooveButtons;
+        bool stepInspectorVisible = true;
         juce::Rectangle<int> inspectorBounds;
         juce::TextButton remove { juce::String::fromUTF8 ("×") };
         class GlideButton final : public juce::TextButton
@@ -115,31 +131,11 @@ namespace ksh::ui
         std::optional<juce::Colour> rowAccent;
         std::vector<std::pair<Location, Cell>> valueStarts;
         std::optional<Layer> previousLayer;
-        std::array<std::array<bool, Constants::maxSteps>, Constants::maxChannels> flashes {};
-        struct GridHit
-        {
-            uint8_t velocity = 0, roll = 1, span = 1;
-            std::array<uint8_t, Constants::maxRoll> splitVelocities {};
-            bool operator== (const GridHit&) const = default;
-        };
-        // Everything paint() reads from the controller; sync() repaints only when it changes.
-        struct Painted
-        {
-            size_t selectedCount = 0;
-            int channelCount = 0, stepCount = 0, source = -1;
-            bool reverseRows = false, drumColors = true;
-            std::array<juce::Colour, Constants::maxChannels> channelColours {};
-            std::array<std::string, Constants::maxChannels> labels {};
-            std::array<std::array<GridHit, Constants::maxSteps>, Constants::maxChannels> hits {};
-            bool operator== (const Painted&) const = default;
-        };
-        std::optional<Painted> painted;
+        size_t paintedSelectionCount = 0;
         void beginRelative (const juce::String&);
         void applyRelative (Layer, int);
         void resetSelectedValue (const juce::String&, int Cell::*, int);
         void updateHoverLayer (juce::Point<int>);
         void setHoverLayer (std::optional<Layer>);
-        void paintRandomizerGrid (juce::Graphics&, juce::Rectangle<float>, float labelWidth, float labelSize) const;
-        void layoutXYPad (juce::Rectangle<int>);
     };
 }

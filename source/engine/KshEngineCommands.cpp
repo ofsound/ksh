@@ -247,6 +247,16 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
         return true;
     }
 
+    if (selector == "scale_mapping")
+    {
+        if (const auto mapping = parseScaleRows (args))
+        {
+            engine.setScaleMapping (*mapping);
+            return true;
+        }
+        return false;
+    }
+
     if (selector == "channel_cc")
     {
         engine.setChannelController (zeroBased (argInt (args, 0, 1)), argInt (args, 1, 0) != 0,

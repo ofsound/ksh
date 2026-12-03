@@ -54,6 +54,7 @@ namespace ksh::ui
         juce::Point<float> hitPosition (Location, int rollIndex = 0) const;
         bool isCopyMode() const;
         bool isSelectMode() const { return controller.shiftDown (modifiers); }
+        bool selectAllCells();
 
     private:
         EditorController& controller;
@@ -75,6 +76,8 @@ namespace ksh::ui
         bool handleCellKey (Location, const juce::KeyPress&);
         void toggleCell (Location);
         void toggleCellsFromClick (Location, bool wholeSelection);
+        Selection selectableCells() const;
+        bool dismissSelectionOnClick = false;
         class AccessibleCell : public juce::Button
         {
         public:

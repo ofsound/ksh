@@ -2,6 +2,7 @@
 
 #include "KshTypes.h"
 #include "KshNativePlayback.h"
+#include "KshScale.h"
 
 #include <functional>
 #include <nlohmann/json.hpp>
@@ -134,6 +135,7 @@ public:
     [[nodiscard]] int getCurrentStep() const { return currentStep; }
     [[nodiscard]] int getPlayingStepOneBased() const { return playingStepOneBased; }
     [[nodiscard]] const Channel& channelAt (int channel) const;
+    [[nodiscard]] ScaleMapping getScaleMapping() const { return captureScale (channels); }
     [[nodiscard]] const Cell& sourceCellAt (int source, int channel, int step) const;
     [[nodiscard]] const Cell& generatedCellAt (int channel, int step) const;
     [[nodiscard]] bool sourceChannelMutedAt (int source, int channel) const;
@@ -203,6 +205,7 @@ public:
 
     void setChannelLabel (int channel, std::string_view label);
     void setChannelNote (int channel, int note);
+    void setScaleMapping (const ScaleMapping&);
     void setChannelController (int channel, bool enabled, int number, int midiChannel);
     void setChannelLock (int channel, int lock);
     void setChannelLoopLength (int channel, int loopLength, int loopStart = 0);

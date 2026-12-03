@@ -1,6 +1,5 @@
 #include "StandaloneLink.h"
 #include "StandaloneMidiClock.h"
-#include "../source/ui/KshFooterMenu.h"
 #include <mach/mach_time.h>
 
 #if JUCE_IOS
@@ -143,11 +142,6 @@ namespace
             return session.enabled() ? Session::tempo (session.appState()) : 0.0;
         }
 
-        StandaloneLinkStatus status() const override
-        {
-            return { session.enabled(), static_cast<int> (session.peers()) };
-        }
-
         StandaloneSyncBlock process (juce::Optional<juce::uint64> hostTimeNs, double sampleRate,
                                      int numSamples, double localTempo, bool localPlaying) override
         {
@@ -265,9 +259,49 @@ namespace
             return result;
         }
 
-        void showSettings (juce::Component& target) override
+        void addMidiMenuSection (juce::PopupMenu& menu, [[maybe_unused]] juce::Component& target) override
         {
+            const bool enabled = session.enabled();
+            const auto peers = session.peers();
+            const auto state = enabled ? juce::String (peers) + (peers == 1 ? " peer" : " peers") : "Disabled";
+            menu.addSeparator();
+            menu.addSectionHeader (juce::String::fromUTF8 ("Ableton Link · ") + state);
+            const juce::WeakReference<LinkClock> weak (this);
            #if JUCE_IOS
+            const juce::Component::SafePointer<juce::Component> anchor (&target);
+            menu.addItem (juce::String::fromUTF8 ("Link Settings…"), [weak, anchor]
+            {
+                if (auto* clock = weak.get(); clock != nullptr && anchor != nullptr && anchor->isShowing())
+                    clock->showSettings (*anchor);
+            });
+           #else
+            menu.addItem ("Enable Ableton Link", true, enabled, [weak]
+            {
+                if (auto* clock = weak.get())
+                {
+                    const bool enable = !clock->session.enabled();
+                    clock->session.link.enable (enable);
+                    if (clock->settings != nullptr)
+                        clock->settings->setValue ("linkEnabled", enable);
+                }
+            });
+            menu.addItem ("Start/Stop Sync", enabled, session.syncsTransport(), [weak]
+            {
+                if (auto* clock = weak.get())
+                {
+                    const bool sync = !clock->session.syncsTransport();
+                    clock->session.link.enableStartStopSync (sync);
+                    if (clock->settings != nullptr)
+                        clock->settings->setValue ("linkStartStopSync", sync);
+                }
+            });
+           #endif
+        }
+
+    private:
+       #if JUCE_IOS
+        void showSettings (juce::Component& target)
+        {
             auto* peer = target.getPeer();
             auto* view = peer != nullptr ? (__bridge UIView*) peer->getNativeHandle() : nil;
             auto* presenter = view.window.rootViewController;
@@ -286,47 +320,12 @@ namespace
             navigation.modalPresentationStyle = UIModalPresentationFormSheet;
             settingsView = navigation;
             [presenter presentViewController:navigation animated:YES completion:nil];
-           #else
-            juce::PopupMenu menu;
-            menu.setLookAndFeel (&target.getLookAndFeel());
-            const auto [enabled, peers] = status();
-            const auto heading = juce::String::fromUTF8 ("Ableton Link · ");
-            menu.addSectionHeader (heading + (enabled ? juce::String (peers) + (peers == 1 ? " peer" : " peers") : "Disabled"));
-            menu.addItem (1, "Enable Ableton Link", true, enabled);
-            menu.addItem (2, "Start/Stop Sync", enabled, session.syncsTransport());
-            const juce::WeakReference<LinkClock> weak (this);
-            ui::showAnchoredPopup (menu, ui::footerMenuOptions (target), [weak] (int item)
-            {
-                if (auto* clock = weak.get())
-                    clock->selectSetting (item);
-            });
-           #endif
         }
-
-    private:
-       #if !JUCE_IOS
-        void selectSetting (int item)
-        {
-            if (item == 1)
-            {
-                const bool enabled = !session.enabled();
-                session.link.enable (enabled);
-                if (settings != nullptr)
-                    settings->setValue ("linkEnabled", enabled);
-            }
-            if (item == 2)
-            {
-                const bool sync = !session.syncsTransport();
-                session.link.enableStartStopSync (sync);
-                if (settings != nullptr)
-                    settings->setValue ("linkStartStopSync", sync);
-            }
-        }
-        juce::PropertySet* settings;
-        JUCE_DECLARE_WEAK_REFERENCEABLE (LinkClock)
-       #else
         __weak UINavigationController* settingsView = nil;
+       #else
+        juce::PropertySet* settings;
        #endif
+        JUCE_DECLARE_WEAK_REFERENCEABLE (LinkClock)
         Session session;
         mach_timebase_info_data_t timebase { 1, 1 };
         std::atomic<juce::uint64> outputLatencyNs { 0 };

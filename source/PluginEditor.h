@@ -58,7 +58,6 @@ private:
     PluginProcessor& processorRef;
     const bool fitViewport;
     bool updatingNativeSize = false;
-    bool windowTallMode = false;
     bool zenMode = false, zenFullscreenSeen = false, zenExitRequested = false;
     juce::Component::SafePointer<juce::DocumentWindow> zenWindow;
     juce::Rectangle<int> windowBoundsBeforeZen;
@@ -66,6 +65,9 @@ private:
     bool nativeTitleBarBeforeZen = false;
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+   #if JUCE_MAC
+    void parentSizeChanged() override;
+   #endif
     void finishZenExit();
 
     void confirmDiscardingChanges (std::function<void()> proceed);

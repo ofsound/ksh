@@ -232,7 +232,6 @@ void PluginEditor::finishZenExit()
     // Restoring native chrome resizes the editor. Keep the centered viewport
     // active until that is finished so it cannot overwrite the chosen zoom.
     zenWindow = nullptr;
-    windowTallMode = nativeView->layout.tallMode;
     updateNativeSize();
     if (window != nullptr)
         window->setTopLeftPosition (windowBoundsBeforeZen.getPosition());
@@ -328,23 +327,39 @@ void PluginEditor::updateNativeSize()
     using ksh::ui::UiScale;
     float scale = UiScale::factor (processorRef.getProjectUiScalePercent());
    #if !JUCE_IOS
-    if (!processorRef.hasStandaloneTransport() && processorRef.getUserUiScalePercent() == 0)
+    const bool tall = layout.tallMode && layout.visibleRows() > ksh::ui::Layout::defaultVisibleRows;
+    const bool usePluginDefault = !processorRef.hasStandaloneTransport() && processorRef.getUserUiScalePercent() == 0;
+    if (tall || usePluginDefault)
     {
         const auto& displays = juce::Desktop::getInstance().getDisplays();
         const auto* display = getPeer() != nullptr ? displays.getDisplayForRect (getScreenBounds()) : displays.getPrimaryDisplay();
         if (display != nullptr)
-            scale = UiScale::pluginDefaultFactor (layout.width(), layout.height(), display->userBounds.getWidth(), display->userBounds.getHeight());
+        {
+            const auto work = display->userBounds;
+            scale = tall ? UiScale::fitToDesktop (scale, layout.width(), layout.height(), work.getWidth(), work.getHeight())
+                         : UiScale::pluginDefaultFactor (layout.width(), layout.height(), work.getWidth(), work.getHeight());
+        }
     }
    #endif
-    const bool tallModeChanged = std::exchange (windowTallMode, layout.tallMode) != layout.tallMode;
-    if (tallModeChanged && getWidth() > 0)
-        scale = static_cast<float> (getWidth()) / layout.width();
+    const auto sizeAtScale = [&layout] (float factor)
+    {
+        return juce::Rectangle<int> (juce::jmax (1, juce::roundToInt (layout.width() * factor)),
+                                     juce::jmax (1, juce::roundToInt (layout.height() * factor)));
+    };
     const juce::ScopedValueSetter<bool> updating (updatingNativeSize, true);
-    setResizeLimits (juce::roundToInt (layout.width() * ksh::ui::UiScale::factor (ksh::ui::UiScale::minimumPercent)), juce::roundToInt (layout.height() * ksh::ui::UiScale::factor (ksh::ui::UiScale::minimumPercent)), juce::roundToInt (layout.width() * ksh::ui::UiScale::factor (ksh::ui::UiScale::maximumPercent)), juce::roundToInt (layout.height() * ksh::ui::UiScale::factor (ksh::ui::UiScale::maximumPercent)));
     if (auto* limits = getConstrainer())
-        limits->setFixedAspectRatio (static_cast<double> (layout.width() / layout.height()));
-    setSize (juce::roundToInt (layout.width() * scale), juce::roundToInt (layout.height() * scale));
-    resized();
+    {
+        const auto minimum = sizeAtScale (juce::jmin (scale, UiScale::factor (UiScale::minimumPercent)));
+        const auto maximum = sizeAtScale (UiScale::factor (UiScale::maximumPercent));
+        // setResizeLimits would constrain the old bounds and could notify the host before the final size is ready.
+        limits->setSizeLimits (minimum.getWidth(), minimum.getHeight(), maximum.getWidth(), maximum.getHeight());
+        limits->setFixedAspectRatio (static_cast<double> (layout.width()) / layout.height());
+    }
+    const auto bounds = sizeAtScale (scale);
+    if (bounds != getLocalBounds())
+        setSize (bounds.getWidth(), bounds.getHeight());
+    else
+        resized();
 }
 void PluginEditor::paint (juce::Graphics& g) { g.fillAll (zenMode || zenWindow != nullptr ? zenBackdrop : ksh::ui::Palette::app); }
 void PluginEditor::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -687,9 +702,26 @@ void PluginEditor::resized()
    #if JUCE_IOS
     updateViewport (ksh::iosSafeArea (*this));
    #else
-    updateViewport (getLocalBounds().toFloat());
+    auto available = getLocalBounds().toFloat();
+   #if JUCE_MAC
+    if (nativeView != nullptr && nativeView->layout.tallMode && !processorRef.hasStandaloneTransport())
+        if (auto* parent = getParentComponent(); parent != nullptr && !parent->getLocalBounds().isEmpty())
+            available = available.getIntersection (getLocalArea (parent, parent->getLocalBounds().toFloat()));
+   #endif
+    updateViewport (available);
    #endif
 }
+
+#if JUCE_MAC
+void PluginEditor::parentSizeChanged()
+{
+    if (nativeView != nullptr && nativeView->layout.tallMode && !processorRef.hasStandaloneTransport())
+    {
+        const juce::ScopedValueSetter<bool> updating (updatingNativeSize, true);
+        resized();
+    }
+}
+#endif
 
 void PluginEditor::updateViewport (juce::Rectangle<float> available)
 {
@@ -718,7 +750,7 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
    #endif
     constexpr int compactMinWidth = 814, compactMinHeight = 390, compactMaxHeight = 500;
     const bool shortLandscape = available.getWidth() >= available.getHeight()
-        && available.getHeight() <= compactMaxHeight && available.getWidth() <= 1100.0f;
+        && available.getHeight() <= compactMaxHeight && (hostedTablet || available.getWidth() <= 1100.0f);
     // Below half the full layout width, compact keeps controls larger in tall AUv3 panes.
     const bool narrowTablet = hostedTablet && available.getWidth() < ksh::ui::Layout::fullWidth / 2.0f;
     const bool compact = mobile && (shortLandscape || narrowTablet);
@@ -731,9 +763,16 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
         if (halfHeight > 0.0f)
             available = available.withY (centreY - halfHeight).withHeight (2.0f * halfHeight);
     }
-    nativeView->setCompactViewport (compact, juce::jmax (compactMinWidth, juce::roundToInt (available.getWidth())),
-                                    juce::jlimit (compactMinHeight, compactMaxHeight, juce::roundToInt (available.getHeight())),
-                                    onPhone);
+    int compactWidth = juce::jmax (compactMinWidth, juce::roundToInt (available.getWidth()));
+    const int compactHeight = juce::jlimit (compactMinHeight, compactMaxHeight, juce::roundToInt (available.getHeight()));
+    if (compact && hostedTablet)
+    {
+        // Give the grid the full host width at the same scale as the controls.
+        const float compactScale = juce::jmin (available.getWidth() / static_cast<float> (compactWidth),
+                                               available.getHeight() / static_cast<float> (compactHeight));
+        compactWidth = juce::roundToInt (available.getWidth() / compactScale);
+    }
+    nativeView->setCompactViewport (compact, compactWidth, compactHeight, onPhone);
     const auto& layout = nativeView->layout;
     const int nativeWidth = juce::roundToInt (layout.width()), nativeHeight = juce::roundToInt (layout.height());
     const float width = static_cast<float> (nativeWidth), height = static_cast<float> (nativeHeight);
@@ -743,9 +782,10 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
     if (zenMode)
         nativeView->setZenScaleLimit (static_cast<int> (std::floor (fitScale / ksh::ui::UiScale::baseline * 100.0f)));
     const int percent = juce::jlimit (ksh::ui::UiScale::minimumPercent, ksh::ui::UiScale::maximumPercent, juce::roundToInt (scale / ksh::ui::UiScale::baseline * 100));
-    if (!centered && !mobile && !updatingNativeSize && percent != processorRef.getUserUiScalePercent())
+    if (!centered && !mobile && !updatingNativeSize && available == getLocalBounds().toFloat()
+        && percent != processorRef.getUserUiScalePercent())
         processorRef.setProjectUiScalePercent (percent);
-    const auto offset = (centered || mobile) ? available.getCentre() - juce::Point<float> (width * scale, height * scale) * 0.5f : juce::Point<float>();
+    const auto offset = (centered || mobile) ? available.getCentre() - juce::Point<float> (width * scale, height * scale) * 0.5f : available.getPosition();
     nativeView->setTransform (juce::AffineTransform::scale (scale).translated (offset));
     nativeView->setBounds (0, 0, nativeWidth, nativeHeight);
 }

@@ -185,11 +185,7 @@ private:
             plugin->setTimestampedStandaloneMidiInput (true);
            #if defined (KSH_STANDALONE_LINK)
             if (link != nullptr)
-            {
                 plugin->setStandaloneSync (link.get());
-                plugin->standaloneLinkStatus = [this] { return link->status(); };
-                plugin->showStandaloneLinkSettings = [this] (Component& target) { link->showSettings (target); };
-            }
            #endif
            #if JUCE_IOS || defined (KSH_STANDALONE_LINK)
             updateMidiOutput();
@@ -212,8 +208,6 @@ private:
         {
             plugin->setStandaloneMidiOutput (nullptr);
             plugin->setStandaloneSync (nullptr);
-            plugin->showStandaloneLinkSettings = {};
-            plugin->standaloneLinkStatus = {};
             plugin->showStandaloneMidiOutputMenu = {};
             plugin->showStandaloneAudioSettings = {};
             plugin->standaloneMidiOutputName = {};
@@ -253,6 +247,10 @@ private:
                       BluetoothMidiDevicePairingDialogue::isAvailable());
         const Component::SafePointer<Component> menuTarget (&target);
        #endif
+       #if defined (KSH_STANDALONE_LINK)
+        if (link != nullptr)
+            link->addMidiMenuSection (menu, target);
+       #endif
         const WeakReference<KshStandalonePluginHolder> weak (this);
        #if JUCE_IOS
         constexpr bool consumeOutsideClick = true;
@@ -265,7 +263,7 @@ private:
                                      #endif
                                       ] (int result)
         {
-            if (weak == nullptr || result == 0)
+            if (weak == nullptr || result <= 0)
                 return;
             if (result == midiThruMenuId)
             {

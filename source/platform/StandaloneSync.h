@@ -4,12 +4,6 @@
 
 namespace ksh
 {
-    struct StandaloneLinkStatus
-    {
-        bool enabled = false;
-        int peers = 0;
-    };
-
     struct StandaloneSyncBlock
     {
         juce::Optional<juce::uint64> presentationTimeNs;

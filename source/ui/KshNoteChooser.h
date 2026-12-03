@@ -24,10 +24,8 @@ namespace ksh::ui
 
             const auto face = valueFaceBounds().reduced (0.5f);
             controlSurface (g, face, false, isEnabled() && (isMouseOver() || hasKeyboardFocus (false)));
-            auto labels = face.withSizeKeepingCentre (face.getWidth(), std::min (28.0f, face.getHeight()));
-            const auto title = labels.removeFromTop (labels.getHeight() * 0.40f);
-            text (g, "CC", title, 9.5f, isEnabled() ? Palette::muted : Palette::faint, true);
-            text (g, juce::String (value), labels, 14.0f, isEnabled() ? Palette::text : Palette::faint, true);
+            drawCcNumber (g, juce::String (value), face, isEnabled() ? Palette::muted : Palette::faint,
+                          isEnabled() ? Palette::text : Palette::faint);
         }
         juce::MouseCursor getMouseCursor() override { return juce::MouseCursor::NormalCursor; }
         void mouseDown (const juce::MouseEvent& e) override { armed = isEnabled() && e.mods.isLeftButtonDown(); }
@@ -78,20 +76,6 @@ namespace ksh::ui
             next.getProperties().set ("icon", "keyboardNext");
             previous.onClick = [this] { scroll (-notesPerOctave); };
             next.onClick = [this] { scroll (notesPerOctave); };
-            constexpr std::array labels { "−12", "−1", "+1", "+12" };
-            constexpr std::array titles { "Transpose all rows down an octave", "Transpose all rows down a semitone",
-                                          "Transpose all rows up a semitone", "Transpose all rows up an octave" };
-            for (size_t i = 0; i < transposeButtons.size(); ++i)
-            {
-                auto& button = transposeButtons[i];
-                addAndMakeVisible (button);
-                button.setButtonText (juce::String::fromUTF8 (labels[i]));
-                button.setTitle (titles[i]);
-                button.onClick = [this, i] { if (onTransposeAll) onTransposeAll (transposeOffsets[i]); };
-            }
-            addAndMakeVisible (scalePresets);
-            scalePresets.getProperties().set ("dropdown", true);
-            scalePresets.onClick = [this] { showScalePresets(); };
             for (auto* button : { &noteMode, &ccMode })
             {
                 addAndMakeVisible (*button);
@@ -152,30 +136,12 @@ namespace ksh::ui
         std::function<void (int)> onChoose, onNavigate;
         std::function<void (bool, int, int)> onControllerChange;
         std::function<void()> onDismiss;
-        using RowNotes = std::array<int, Constants::maxChannels>;
-        enum class PresetOctave { current, fixed };
-        std::function<void (int)> onTransposeAll;
-        std::function<void (RowNotes, PresetOctave)> onPresetAll;
-
         void setAccent (juce::Colour colour)
         {
             if (isColourSpecified (juce::TextButton::buttonOnColourId) && findColour (juce::TextButton::buttonOnColourId) == colour)
                 return;
             setColour (juce::TextButton::buttonOnColourId, colour);
-            scalePresets.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             repaint();
-        }
-
-        void setTransposeRange (int lowest, int highest)
-        {
-            for (size_t i = 0; i < transposeButtons.size(); ++i)
-                transposeButtons[i].setEnabled (lowest + transposeOffsets[i] >= 0 && highest + transposeOffsets[i] <= 127);
-        }
-
-        void setAssignedNote (int note)
-        {
-            setCandidate (assignedNote = note);
-            revealCandidate();
         }
 
         void setRowOutput (const Channel& row)
@@ -187,13 +153,16 @@ namespace ksh::ui
             ccNumber.setValue (row.ccNumber);
             ccChannel.setValue (row.ccChannel);
             for (auto* component : { static_cast<juce::Component*> (&keyboard), static_cast<juce::Component*> (&previous),
-                                     static_cast<juce::Component*> (&next), static_cast<juce::Component*> (&scalePresets) })
+                                     static_cast<juce::Component*> (&next) })
                 component->setVisible (!row.controller);
-            for (auto& button : transposeButtons)
-                button.setVisible (!row.controller);
             ccNumber.setVisible (row.controller);
             ccChannel.setVisible (row.controller);
             repaint();
+        }
+        void setAssignedNote (int note)
+        {
+            setCandidate (assignedNote = note);
+            revealCandidate();
         }
         void setGridCells (juce::Rectangle<float> bounds, juce::Rectangle<float> dimBounds)
         {
@@ -210,7 +179,6 @@ namespace ksh::ui
             if (std::exchange (menuPage, enabled) == enabled)
                 return;
             setAlwaysOnTop (!enabled);
-            scalePresets.getProperties().set ("dropdownInsetReduction", enabled ? phoneDropdownInsetReduction : 0);
             resized();
             resetKeyboard();
             repaint();
@@ -218,11 +186,13 @@ namespace ksh::ui
 
         void setMenuArea (juce::Rectangle<int> area) { setBounds (area); }
 
-        void open (const juce::String& rowName, int note, juce::Component* input)
+        void open (const juce::String& rowName, const Channel& row, juce::Component* input)
         {
+            cancelControllerGestures();
             returnFocus = input;
             setDescription ("Editing track " + rowName + ". Up and Down switch tracks.");
-            setCandidate (assignedNote = juce::jlimit (0, 127, note));
+            setRowOutput (row);
+            setCandidate (assignedNote = juce::jlimit (0, 127, row.note));
             resetKeyboard();
             setVisible (true);
             toFront (false);
@@ -232,11 +202,11 @@ namespace ksh::ui
         }
         void dismiss()
         {
-            const bool wasVisible = isVisible();
-            ccNumber.cancelGesture();
-            ccChannel.cancelGesture();
+            if (!isVisible())
+                return;
+            cancelControllerGestures();
             setVisible (false);
-            if (wasVisible && onDismiss)
+            if (onDismiss)
                 onDismiss();
             if (returnFocus != nullptr && returnFocus->isShowing())
                 returnFocus->grabKeyboardFocus();
@@ -310,7 +280,7 @@ namespace ksh::ui
             {
                 const auto area = gridCells.isEmpty() ? getLocalBounds().toFloat() : gridCells;
                 const int width = juce::jlimit (0, 1000, juce::roundToInt (area.getWidth()) - 24);
-                constexpr int noteHeight = 244 + allRowsHeight, modeGap = 8, overlayMargin = 4;
+                constexpr int noteHeight = 244, modeGap = 8, overlayMargin = 4;
                 const auto room = getLocalBounds().withTrimmedTop (overlayMargin + modeHeight + modeGap).withTrimmedBottom (overlayMargin);
                 const int height = std::min (room.getHeight(), juce::jlimit (noteHeight - 32, noteHeight, juce::roundToInt (area.getHeight()) - 12));
                 panel = area.withSizeKeepingCentre (static_cast<float> (width), static_cast<float> (height)).toNearestInt().constrainedWithin (room);
@@ -318,15 +288,8 @@ namespace ksh::ui
                 modeBounds = { panel.getX(), panel.getY() - modeGap - modeHeight, std::min (modeWidth, panel.getWidth()), modeHeight };
             }
             const auto content = panel.reduced (menuPage ? menuInset : contentInset, 0);
-            auto toolbar = content.withY (panel.getY() + (menuPage ? 0 : allRowsPadding))
-                                  .withHeight (menuPage ? 42 : Layout::touchTarget);
             if (menuPage)
-            {
-                modeBounds = toolbar.withWidth (126);
-                const int presetsWidth = dropdownWidth (scalePresets.getButtonText()) - 2 * phoneDropdownInsetReduction + 2;
-                scalePresets.setBounds (toolbar.withRight (content.getRight()).removeFromRight (presetsWidth));
-                toolbar = toolbar.translated (0, toolbar.getHeight() + 5);
-            }
+                modeBounds = content.withWidth (126).withHeight (42);
             const int segmentWidth = modeBounds.getWidth() / 2;
             noteMode.setBounds (modeBounds.withWidth (std::min (modeBounds.getWidth(), segmentWidth + 1)));
             ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth));
@@ -335,27 +298,9 @@ namespace ksh::ui
                                      : content.withSizeKeepingCentre (controlsWidth, 77);
             ccNumber.setBounds (controls.removeFromLeft (controls.getWidth() / 2).reduced (5, 0));
             ccChannel.setBounds (controls.reduced (5, 0));
-            const int controlGap = menuPage ? 4 : 8;
-            constexpr int buttonCount = static_cast<int> (transposeOffsets.size());
-            const int gapWidth = (buttonCount - 1) * controlGap;
-            const int labelGap = menuPage ? 8 : 12;
-            const int labelWidth = juce::GlyphArrangement::getStringWidthInt (font (menuPage ? 16 : 19, true), transposeLabel);
-            allRowsLabelBounds = toolbar.removeFromLeft (menuPage ? 66 : 96);
-            if (!menuPage)
-                scalePresets.setBounds (toolbar.removeFromRight (156));
-            const int fixedWidth = labelWidth + labelGap + gapWidth;
-            const int buttonWidth = juce::jlimit (0, Layout::touchTarget, (toolbar.getWidth() - fixedWidth) / buttonCount);
-            auto transposeGroup = toolbar.withSizeKeepingCentre (buttonCount * buttonWidth + fixedWidth, toolbar.getHeight());
-            transposeLabelBounds = transposeGroup.removeFromLeft (labelWidth);
-            transposeGroup.removeFromLeft (labelGap);
-            for (auto& button : transposeButtons)
-            {
-                button.setBounds (transposeGroup.removeFromLeft (buttonWidth));
-                transposeGroup.removeFromLeft (controlGap);
-            }
             constexpr int octaveButtonSize = 42;
             constexpr int octaveButtonGap = 8;
-            const int keyY = menuPage ? toolbar.getBottom() + 6 + octaveButtonSize + octaveButtonGap
+            const int keyY = menuPage ? modeBounds.getBottom() + 12 + octaveButtonSize + octaveButtonGap
                                       : panel.getBottom() - contentInset - whiteKeyHeight;
             const int keyHeight = menuPage ? juce::jmax (0, panel.getBottom() - menuInset - keyY) : whiteKeyHeight;
             const int octaveButtonY = keyY - octaveButtonGap - octaveButtonSize;
@@ -392,17 +337,14 @@ namespace ksh::ui
             const auto r = panel.toFloat();
             if (!menuPage)
                 paintPopupPanel (g, panelOutline, accent, panelGlow);
-            if (!controllerMode || menuPage)
+            if (menuPage)
             {
-                const int dividerY = menuPage ? modeBounds.getBottom() + 2 : panel.getY() + allRowsHeight;
+                const int dividerY = modeBounds.getBottom() + 2;
                 g.setColour (Palette::muted.withAlpha (0.40f));
                 g.fillRect (r.reduced (menuPage ? menuInset : contentInset, 0.0f).withY (static_cast<float> (dividerY)).withHeight (1.5f));
             }
             if (controllerMode)
                 return;
-            const float labelSize = menuPage ? 16.0f : 19.0f;
-            text (g, "All rows:", allRowsLabelBounds.toFloat(), labelSize, Palette::muted, true, juce::Justification::centredLeft);
-            text (g, transposeLabel, transposeLabelBounds.toFloat(), labelSize, Palette::muted, true, juce::Justification::centredLeft);
             const auto noteName = juce::MidiMessage::getMidiNoteName (candidate, true, true, 4);
             const auto midiNumber = juce::String (candidate);
             const auto labelFont = font (36, true);
@@ -509,21 +451,15 @@ namespace ksh::ui
         static constexpr double scrollDurationMs = 150.0;
         static constexpr int contentInset = 20, menuInset = 14;
         static constexpr int whiteKeyHeight = 116;
-        static constexpr int allRowsPadding = 8;
-        static constexpr int allRowsHeight = Layout::touchTarget + 2 * allRowsPadding;
-        static constexpr std::array transposeOffsets { -12, -1, 1, 12 };
-        static constexpr auto transposeLabel = "Transpose";
         juce::Component keyboard, keyStrip;
         std::array<PianoKey, keyCount> keys;
-        std::array<juce::TextButton, transposeOffsets.size()> transposeButtons;
-        juce::TextButton scalePresets { "Scale presets" };
         juce::TextButton previous { "<" }, next { ">" };
         ModeButton noteMode { "NOTE", true }, ccMode { "CC", false };
         ValueControl ccNumber, ccChannel;
         bool controllerMode = false;
         bool menuPage = false;
         juce::Rectangle<float> gridCells, gridDimmingBounds;
-        juce::Rectangle<int> panel, modeBounds, allRowsLabelBounds, transposeLabelBounds;
+        juce::Rectangle<int> panel, modeBounds;
         juce::Path panelOutline;
         melatonin::DropShadow panelGlow { juce::Colours::transparentBlack, 10, {}, 1 };
         melatonin::DropShadow anchorGlow { juce::Colours::transparentBlack, 6, {}, 1 };
@@ -532,50 +468,18 @@ namespace ksh::ui
         float displayedOctave = 2.0f, scrollStartOctave = 2.0f;
         double scrollStarted = 0.0;
 
+        void cancelControllerGestures()
+        {
+            ccNumber.cancelGesture();
+            ccChannel.cancelGesture();
+        }
+
         void updateController (bool enabled, int number, int channel)
         {
             if (onControllerChange)
                 onControllerChange (enabled, number, channel);
         }
 
-        void showScalePresets()
-        {
-            struct Preset
-            {
-                const char* label;
-                RowNotes pitches;
-                PresetOctave octave = PresetOctave::current;
-            };
-            static constexpr std::array presets {
-                Preset { "Chromatic", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } },
-                Preset { "Ruismaker", { 49, 51, 54, 56, 58, 61, 63, 66, -1, -1, -1, -1, -1, -1, -1, -1 }, PresetOctave::fixed },
-                Preset { "Major", { 0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26 } },
-                Preset { "Natural minor", { 0, 2, 3, 5, 7, 8, 10, 12, 14, 15, 17, 19, 20, 22, 24, 26 } },
-                Preset { "Dorian", { 0, 2, 3, 5, 7, 9, 10, 12, 14, 15, 17, 19, 21, 22, 24, 26 } },
-                Preset { "Mixolydian", { 0, 2, 4, 5, 7, 9, 10, 12, 14, 16, 17, 19, 21, 22, 24, 26 } },
-                Preset { "Major pentatonic", { 0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33, 36 } },
-                Preset { "Minor pentatonic", { 0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24, 27, 29, 31, 34, 36 } },
-                Preset { "Whole tone", { 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30 } },
-            };
-            juce::PopupMenu menu;
-            menu.setLookAndFeel (&getLookAndFeel());
-            for (size_t i = 0; i < presets.size(); ++i)
-                menu.addItem (static_cast<int> (i) + 1, presets[i].label);
-            const juce::Component::SafePointer<NoteChooser> safe (this);
-            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scalePresets).withParentComponent (this).withStandardItemHeight (44),
-                [safe] (int result)
-                {
-                    if (safe == nullptr || !safe->isVisible() || !safe->onPresetAll
-                        || !juce::isPositiveAndBelow (result - 1, static_cast<int> (presets.size())))
-                        return;
-                    const auto& preset = presets[static_cast<size_t> (result - 1)];
-                    auto notes = preset.pitches;
-                    if (preset.octave == PresetOctave::current)
-                        for (auto& note : notes)
-                            note += Constants::defaultChannelNotes.front();
-                    safe->onPresetAll (notes, preset.octave);
-                });
-        }
         void setCandidate (int note)
         {
             if (candidate == note)

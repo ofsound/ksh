@@ -1570,6 +1570,8 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
             return;
         }
         state = persistenceStateLocked (!hasStandaloneTransport());
+        if (isScaleLocked())
+            state["scaleLocked"] = true;
         if (hasStandaloneTransport() && isDocumentModified())
             state["standaloneDocumentModified"] = true;
     }
@@ -1609,6 +1611,12 @@ void PluginProcessor::clearUnsupportedProjectStateLocked()
 {
     unsupportedProjectState.reset();
     unsupportedProjectVersion.store (false, std::memory_order_release);
+}
+
+void PluginProcessor::setScaleLocked (bool locked)
+{
+    if (scaleLocked.exchange (locked, std::memory_order_relaxed) != locked)
+        uiBridge.invalidate();
 }
 
 bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInBytes, ProjectLoad load, uint64_t recoveryEpoch)
@@ -1674,6 +1682,8 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         if (recovering && (previousProject.empty() || recoveryEpoch != uiBridge.getDocumentEpoch()))
             return false;
         const bool replacingProject = load == ProjectLoad::project || load == ProjectLoad::importedProject;
+        const auto lockedScale = replacingProject && isScaleLocked()
+            ? std::optional { engine.getScaleMapping() } : std::nullopt;
         const bool checkpoint = replacingProject && unsupportedProjectState.isEmpty();
         const auto previousState = checkpoint ? persistenceStateLocked (!hasStandaloneTransport()) : engine.serializeForPersistence();
         auto previousProjectText = checkpoint ? previousState.dump() : std::string {};
@@ -1685,6 +1695,8 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
             restored = engine.deserializeForPersistence (*payload);
             if (restored && engine.getChannelCount() < ksh::Constants::defaultChannelCount)
                 engine.setChannelCount (ksh::Constants::defaultChannelCount);
+            if (restored && lockedScale)
+                engine.setScaleMapping (*lockedScale);
         }
         catch (...)
         {
@@ -1710,6 +1722,11 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         if (! restored)
             return false;
 
+        if (isHostState)
+        {
+            const auto locked = payload->find ("scaleLocked");
+            scaleLocked.store (locked != payload->end() && locked->is_boolean() && locked->get<bool>(), std::memory_order_relaxed);
+        }
         patternRecordingQuantizeStrength.store (payload->value ("patternRecordQuantizeStrength", 100), std::memory_order_release);
         patternRecordingOffsetMs.store (payload->value ("patternRecordOffsetMs", 0), std::memory_order_release);
         acknowledgeHostMacrosLocked();
@@ -2335,12 +2352,14 @@ void PluginProcessor::resetProject()
     {
         std::scoped_lock lock { engineStateMutex };
         auto checkpoint = unsupportedProjectState.isEmpty() ? persistenceStateLocked (!hasStandaloneTransport()).dump() : std::string {};
+        const auto lockedScale = isScaleLocked() ? std::optional { engine.getScaleMapping() } : std::nullopt;
         const auto previousSuppression = suppressEngineCallbacks.exchange (true, std::memory_order_acq_rel);
 
         try
         {
             const auto resetOk = engine.deserializeForPersistence (makeDefaultPersistenceState());
-            juce::ignoreUnused (resetOk);
+            if (resetOk && lockedScale)
+                engine.setScaleMapping (*lockedScale);
         }
         catch (...)
         {

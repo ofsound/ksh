@@ -365,7 +365,7 @@ namespace ksh::ui
        #if JUCE_MAC
           allowTallMode (windowCanGrow),
        #endif
-          grid (controller), preview (controller), randomPanel (controller, true), projectBrowser (*uiPreferences, processor)
+          grid (controller), preview (controller), randomPanel (controller), projectBrowser (*uiPreferences, processor)
     {
        #if JUCE_IOS
         layout.touchRows = true;
@@ -389,7 +389,7 @@ namespace ksh::ui
         controller.keyboardModifiersEnabled = uiPreferences->getBoolValue ("keyboardModifiersEnabled", true);
         addChildComponent (modifierToggle);
         addChildComponent (midiOutput);
-        midiOutput.setTitle ("MIDI output destination");
+        midiOutput.setTitle ("MIDI settings");
         midiOutput.getProperties().set ("footerControl", true);
         lastMidiActivity = processor.getStandaloneMidiActivity();
         midiOutput.onClick = [this]
@@ -413,14 +413,24 @@ namespace ksh::ui
         };
         addChildComponent (rowOrder);
         addChildComponent (show16Rows);
-        show16Rows.setTitle ("16 Tracks");
+        show16Rows.setTitle (show16Rows.getButtonText());
         show16Rows.setToggleable (true);
-        show16Rows.setTooltip ("Show 16 tracks and pads and generate on all 16 tracks");
+        show16Rows.setTooltip ("Show 16 rows and pads and generate on all 16 rows");
         show16Rows.onClick = [this]
         {
             uiPreferences->setValue (show16RowsPreference, layout.rowLimit != Constants::maxChannels);
             uiPreferences->saveIfNeeded();
             sync();
+        };
+        addChildComponent (lockScale);
+        lockScale.setTitle (lockScale.getButtonText());
+        lockScale.setToggleable (true);
+        lockScale.setTooltip ("Keep the current row assignments when opening or creating a project");
+        lockScale.onClick = [this]
+        {
+            auto& target = controller.processor;
+            target.setScaleLocked (!target.isScaleLocked());
+            lockScale.setToggleState (target.isScaleLocked(), juce::dontSendNotification);
         };
         rowOrder.setTitle ("Reverse row order");
         rowOrder.onClick = [this]
@@ -438,6 +448,10 @@ namespace ksh::ui
             repaint();
         };
         addAndMakeVisible (footerHelp);
+        addChildComponent (stepPager);
+        followStepPages = uiPreferences->getBoolValue ("followStepPages", false);
+        stepPager.onRangeChanged = [this] (int first, int span) { setStepPageRange (first, span); };
+        stepPager.onFollowToggled = [this] { toggleStepFollow(); };
         setLookAndFeel (&look);
         setOpaque (true);
         setWantsKeyboardFocus (true);
@@ -495,9 +509,9 @@ namespace ksh::ui
             {
                 if (panel == Panel::channel)
                     panel = Panel::none;
-                sync();
-                repaint();
             }
+            sync();
+            repaint();
         };
         noteChooser.onChoose = [this] (int note)
         {
@@ -546,52 +560,23 @@ namespace ksh::ui
             else
                 showNoteChooser (channel, grid.rowNoteInput (channel));
         };
-        noteChooser.onTransposeAll = [this] (int offset)
-        {
-            controller.refresh();
-            NoteChooser::RowNotes notes;
-            const auto& channels = controller.state.playback.channels;
-            std::transform (channels.begin(), channels.end(), notes.begin(), [offset] (const auto& channel) { return channel.note + offset; });
-            applyNoteChooserPreset (notes, "Transpose all row notes");
-        };
-        noteChooser.onPresetAll = [this] (NoteChooser::RowNotes notes, NoteChooser::PresetOctave octave)
-        {
-            controller.refresh();
-            if (octave == NoteChooser::PresetOctave::current)
-            {
-                constexpr int octaveSize = 12;
-                const auto& playback = controller.state.playback;
-                int totalDifference = 0, noteRows = 0;
-                for (int row = 0; row < playback.channelCount; ++row)
-                {
-                    const auto index = static_cast<size_t> (row);
-                    if (!playback.channels[index].controller)
-                    {
-                        totalDifference += playback.channels[index].note - notes[index];
-                        ++noteRows;
-                    }
-                }
-                // One shared shift keeps the preset voicing intact while minimizing pitch movement across visible rows.
-                const auto [lowest, highest] = std::minmax_element (notes.begin(), notes.end());
-                const auto nearestOctave = std::lround (static_cast<double> (totalDifference) / (juce::jmax (1, noteRows) * octaveSize));
-                const int shift = juce::jlimit (-(*lowest / octaveSize), (127 - *highest) / octaveSize,
-                                               static_cast<int> (nearestOctave)) * octaveSize;
-                for (auto& note : notes)
-                    note += shift;
-            }
-            else
-            {
-                const auto& channels = controller.state.playback.channels;
-                for (size_t row = 0; row < notes.size(); ++row)
-                    if (notes[row] < 0)
-                        notes[row] = channels[row].note;
-            }
-            applyNoteChooserPreset (notes, "Apply scale preset");
-        };
         addAndMakeVisible (preview);
-        addChildComponent (aboutViewport);
-        aboutViewport.setViewedComponent (&randomPanel, false);
-        aboutViewport.setScrollBarsShown (true, false);
+        addChildComponent (scaleInspector);
+        scaleInspector.onDone = [this] { noteChooser.dismiss(); };
+        scaleInspector.onApply = [this] (const ScaleMapping& mapping, const juce::String& action)
+        {
+            if (!noteChooserMatches())
+                return;
+            const juce::ScopedValueSetter<bool> editing (noteChooserEditing, true);
+            controller.commit();
+            controller.command ("scale_mapping", scaleRowsToJson (mapping), action);
+            const auto& row = controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)];
+            if (row.note != noteChooserOriginal.note)
+                noteChooser.setAssignedNote (row.note);
+            noteChooserOriginal = row;
+            noteChooser.setRowOutput (row);
+        };
+        addChildComponent (randomPanel);
         preview.onTextBrightnessEdited = [this] (int value)
         {
             auto theme = currentTheme();
@@ -731,6 +716,7 @@ namespace ksh::ui
         jamButton.setClickingTogglesState (false);
         jamButton.setTriggeredOnMouseDown (true);
         jamButton.onClick = [this] { toggleJam(); };
+        addChildComponent (jamInputRoll);
         recordingStrip.addChildComponent (finishJamButton);
         finishJamButton.setTitle ("Finish Jam");
         finishJamButton.setTooltip ("Tap on the next downbeat to close the loop");
@@ -747,6 +733,7 @@ namespace ksh::ui
         showPads.setTitle ("Show pads");
         showPads.onClick = [this]
         {
+            noteChooser.dismiss();
             preview.cancelGesture();
             if (layout.compact && panel == Panel::generate)
             {
@@ -788,19 +775,44 @@ namespace ksh::ui
             auto& b = patterns[static_cast<size_t> (i)];
             addAndMakeVisible (b);
             b.setButtonText (juce::String (i + 1));
+            b.setTitle ("Select pattern " + b.getButtonText());
             b.getProperties().set ("patternNumber", true);
             b.onStateChange = [this, &b]
             {
                 if (b.copyDestination)
                     repaint (b.getBounds().expanded (patternGlowExtent));
             };
-            b.setTooltip ("Shift-click to copy, then pick a slot");
+            b.setTooltip (layout.touchRows ? "Hold to copy, then tap a destination twice" : "Shift-click to copy, then pick a slot");
+            b.onHold = [this, i]
+            {
+                if (isProjectDialogOpen() || jamTarget)
+                    return;
+                controller.selectSource (i, true);
+                touchCopyDestination = -1;
+                updatePatternButtons();
+            };
             b.onClick = [this, i]
             {
                 if (controller.selectHeld)
                     controller.selectUsed = true;
-                controller.selectSource (i, controller.keyboardModifiersEnabled
-                                             && juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown());
+                const bool shiftCopy = controller.keyboardModifiersEnabled && juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown();
+                if (!shiftCopy && touchCopyDestination && controller.copySource >= 0)
+                {
+                    if (i == controller.copySource)
+                    {
+                        controller.copySource = -1;
+                        controller.notify();
+                        return;
+                    }
+                    if (i != *touchCopyDestination)
+                    {
+                        touchCopyDestination = i;
+                        updatePatternButtons();
+                        return;
+                    }
+                }
+                touchCopyDestination.reset();
+                controller.selectSource (i, shiftCopy);
             };
            #if !JUCE_IOS && !JUCE_ANDROID
             b.setTooltip (b.getTooltip() + ". Drag to DAW to export.");
@@ -819,7 +831,12 @@ namespace ksh::ui
         }
         for (auto* button : { &record, &left, &right, &clear })
             button->getProperties().set ("outlinedIcon", true);
-        mutePattern.onClick = [this] { controller.selectSource (-1); };
+        mutePattern.onClick = [this]
+        {
+            if (touchCopyDestination)
+                controller.copySource = -1;
+            controller.selectSource (-1);
+        };
         mutePattern.getProperties().set ("patternNumberFont", true);
         mutePattern.setTooltip ("Mute pattern playback");
         for (juce::TextButton* button : { &velocityLayer, static_cast<juce::TextButton*> (&chanceLayer) })
@@ -953,14 +970,6 @@ namespace ksh::ui
         scale.resetValue = 100;
         scale.suffix = "%";
         scale.valueFontSize = 18;
-        addChildComponent (linkSettings);
-        linkSettings.getProperties().set ("footerControl", true);
-        linkSettings.setTitle ("Ableton Link settings");
-        linkSettings.onClick = [this]
-        {
-            if (controller.processor.showStandaloneLinkSettings)
-                controller.processor.showStandaloneLinkSettings (linkSettings);
-        };
         addAndMakeVisible (settings);
         settings.setTitle ("Settings");
         settings.setTooltip ("Settings");
@@ -1119,15 +1128,10 @@ namespace ksh::ui
         noteChooserChannel = ch;
         noteChooserOriginal = channel;
         noteChooserEpoch = controller.processor.getUiBridge().getDocumentEpoch();
-        noteChooser.setRowOutput (channel);
-        noteChooser.open (juce::String (ch + 1), channel.note, &input);
+        noteChooser.open (juce::String (ch + 1), channel, &input);
         grid.setRowOutlinesVisible (false);
-        syncNoteChooserControls();
-        if (showingPhoneNoteChooser())
-        {
-            sync();
-            repaint();
-        }
+        sync();
+        repaint();
     }
     void NativeEditor::syncNoteChooserGrid()
     {
@@ -1159,44 +1163,14 @@ namespace ksh::ui
         noteChooser.setAccent (accent);
         if (layout.phoneRowControls)
             channelNote.setHighlightAccent (accent);
-        const auto& channels = controller.state.playback.channels;
-        int lowest = 127, highest = 0;
-        for (const auto& row : channels)
-            if (!row.controller)
-            {
-                lowest = juce::jmin (lowest, row.note);
-                highest = juce::jmax (highest, row.note);
-            }
-        noteChooser.setTransposeRange (lowest, highest);
     }
     bool NativeEditor::noteChooserMatches() const
     {
         if (!noteChooser.isVisible() || noteChooserEpoch != controller.processor.getUiBridge().getDocumentEpoch()
             || !juce::isPositiveAndBelow (noteChooserChannel, controller.state.playback.channelCount))
             return false;
-        const auto output = [] (const Channel& row)
-        {
-            return std::tie (row.note, row.controller, row.ccNumber, row.ccChannel);
-        };
-        return output (controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)]) == output (noteChooserOriginal);
-    }
-    void NativeEditor::applyNoteChooserPreset (const NoteChooser::RowNotes& notes, const juce::String& undoLabel)
-    {
-        if (!noteChooserMatches() || noteChooserOriginal.controller)
-            return;
-
-        auto noteAssignments = notes;
-        const auto& channels = controller.state.playback.channels;
-        for (size_t row = 0; row < channels.size(); ++row)
-            if (channels[row].controller)
-                noteAssignments[row] = channels[row].note;
-        if (std::ranges::any_of (noteAssignments, [] (int note) { return !juce::isPositiveAndBelow (note, 128); }))
-            return;
-        const juce::ScopedValueSetter<bool> editing (noteChooserEditing, true);
-        controller.command ("channel_notes", noteAssignments, undoLabel);
-        noteChooserOriginal.note = controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)].note;
-        noteChooser.setAssignedNote (noteChooserOriginal.note);
-        syncNoteChooserControls();
+        return RowOutput::from (controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)])
+            == RowOutput::from (noteChooserOriginal);
     }
     void NativeEditor::configureValue (ValueControl& control, const juce::String& caption, int minimum, int maximum, const std::string& command)
     {
@@ -1211,6 +1185,47 @@ namespace ksh::ui
         control.onEnd = [this] { controller.commit(); };
         control.onCancel = [this] { controller.cancel(); };
     }
+    void NativeEditor::setStepPageRange (int firstPage, int pageSpan)
+    {
+        grid.cancelGesture();
+        layout.firstStep = firstPage * Layout::compactStepsPerPage;
+        if (!layout.compact)
+            layout.stepPageSpan = pageSpan;
+        const int step = controller.playingStep - 1;
+        manualPlaybackPage = step < 0 ? -1 : step / Layout::compactStepsPerPage;
+        sync();
+    }
+
+    void NativeEditor::toggleStepFollow()
+    {
+        followStepPages = !followStepPages;
+        manualPlaybackPage = -1;
+        uiPreferences->setValue ("followStepPages", followStepPages);
+        uiPreferences->saveIfNeeded();
+        if (followStepPages)
+            updateStepFollow();
+        sync();
+    }
+
+    void NativeEditor::updateStepFollow()
+    {
+        const int step = controller.playingStep - 1;
+        const int playingPage = step < 0 ? -1 : step / Layout::compactStepsPerPage;
+        if (manualPlaybackPage != playingPage)
+            manualPlaybackPage = -1;
+        if (!followStepPages || manualPlaybackPage == playingPage || !juce::isPositiveAndBelow (step, layout.steps)
+            || layout.stepVisible (step) || controller.source() < 0 || !grid.isVisible()
+            || jamTarget || isProjectDialogOpen() || noteChooser.isVisible() || tempoOpen
+            || (layout.compact && (panel != Panel::none || patternPicker.isVisible()))
+            || grid.hasActiveGesture() || controller.editing() || stepPager.isInteracting() || page.isDown())
+            return;
+
+        const int span = layout.visibleStepPages();
+        const int first = juce::jmin ((playingPage / span) * span, layout.stepPageCount() - span);
+        layout.firstStep = first * Layout::compactStepsPerPage;
+        sync();
+    }
+
     void NativeEditor::sync()
     {
         if (syncing)
@@ -1221,8 +1236,8 @@ namespace ksh::ui
         const int requestedScale = controller.processor.getUserUiScalePercent();
         const bool scaleChanged = previousScale != requestedScale;
         previousScale = requestedScale;
-        const bool expandedRows = uiPreferences->getBoolValue (show16RowsPreference);
-        const int rowLimit = expandedRows ? Constants::maxChannels : Layout::defaultVisibleRows;
+        const bool expandedRows = uiPreferences->getBoolValue (show16RowsPreference, false);
+        const int rowLimit = layout.compact ? preferredCompactRows : expandedRows ? Constants::maxChannels : Layout::defaultVisibleRows;
         const bool rowLimitChanged = rowLimit != layout.rowLimit;
         if (rowLimitChanged)
         {
@@ -1233,9 +1248,20 @@ namespace ksh::ui
         }
         layout.rowLimit = rowLimit;
         layout.channels = juce::jmin (p.channelCount, rowLimit);
+        if (layout.compact)
+            layout.compactVisibleRows = juce::jmin (preferredCompactZoom, juce::jmax (4, layout.channels));
         layout.steps = p.stepCount;
+        layout.settingsInHeader = fullTabletPlugin && layout.stepPageCount() == 1;
         if (layout.firstStep >= layout.steps)
             layout.firstStep = 0;
+        const int lastFirstStep = (layout.stepPageCount() - layout.visibleStepPages()) * Layout::compactStepsPerPage;
+        layout.firstStep = juce::jmin (lastFirstStep, layout.firstStep);
+        stepPager.setVisible (!layout.compact && layout.stepPageCount() > 1);
+        if (stepPager.isVisible())
+        {
+            stepPager.sync (layout, followStepPages);
+            stepPager.updatePlayback (controller.playingStep);
+        }
         layout.standalone = controller.processor.hasStandaloneTransport();
        #if JUCE_MAC
         const bool tall = tallModeAvailable() && uiPreferences->getBoolValue ("tallMode");
@@ -1268,17 +1294,18 @@ namespace ksh::ui
         record.setToggleState (controller.processor.isPatternRecordingEnabled(), juce::dontSendNotification);
         syncMidiOutput();
         midiOutput.setVisible (layout.standalone && controller.processor.showStandaloneMidiOutputMenu && !layout.compact);
-        linkSettings.setVisible (layout.standalone && controller.processor.showStandaloneLinkSettings && !layout.compact);
         settings.setVisible (!layout.compact);
         if (!layout.compact)
             for (auto* button : { &dc, &cellDisplay, &rowOrder })
                 button->setVisible (false);
         layout.firstRow = juce::jlimit (0, layout.maxFirstRow(), layout.firstRow);
         grid.layout = layout;
-        visibleRows.setButtonText ("Rows: " + juce::String (layout.compactVisibleRows));
+        compactRows.setValue (preferredCompactRows, juce::dontSendNotification);
+        rowZoom.setRange (4, juce::jmax (5, layout.channels), 1);
+        rowZoom.setEnabled (layout.channels > 4);
+        rowZoom.setValue (layout.compactVisibleRows, juce::dontSendNotification);
         rowScroll.setRangeLimits (0, layout.channels, juce::dontSendNotification);
         rowScroll.setCurrentRange (layout.firstRow, layout.visibleRows(), juce::dontSendNotification);
-        preview.reverseRows = randomPanel.reverseRows = layout.reverseRows;
         const int source = controller.source();
         const auto slot = juce::String (source + 1);
         const auto patternLabel = layout.phoneRowControls
@@ -1298,10 +1325,14 @@ namespace ksh::ui
         if (patternPicker.isVisible())
             patternPicker.sync();
         const int pageIndex = layout.firstStep / Layout::compactStepsPerPage;
-        const int pageCount = (layout.steps + Layout::compactStepsPerPage - 1) / Layout::compactStepsPerPage;
+        const int pageCount = layout.stepPageCount();
         page.setButtonText (juce::String (pageIndex + 1) + ":" + juce::String (pageCount));
         page.setDescription ("Showing steps " + juce::String (layout.firstStep + 1) + " to "
-                             + juce::String (layout.firstStep + layout.visibleSteps()));
+                             + juce::String (layout.firstStep + layout.visibleSteps())
+                             + (followStepPages ? ". Following playback." : ". Playback follow is off."));
+        page.setToggleState (followStepPages, juce::dontSendNotification);
+        page.setTooltip (followStepPages ? "Show the next step page. Hold to turn off playback follow."
+                                         : "Show the next step page. Hold to follow playback.");
         duplicate.setToggleState (grid.isCopyMode(), juce::dontSendNotification);
         for (size_t i = 0; i < patterns.size(); ++i)
         {
@@ -1355,12 +1386,6 @@ namespace ksh::ui
         metronome.setToggleState (controller.processor.isStandaloneMetronomeEnabled(), juce::dontSendNotification);
         play.setToggleState (playing, juce::dontSendNotification);
         stop.setToggleState (!playing, juce::dontSendNotification);
-        if (!layout.phoneRowControls)
-        {
-            const bool padsVisible = showingRecordingPads();
-            recordingStrip.setVisible (!layout.compact && padsVisible);
-            preview.setVisible (layout.compact || !padsVisible);
-        }
         syncRecordingPads();
         const int recordStrength = controller.processor.getPatternRecordingQuantizeStrength();
         recordQuantize.setToggleState (recordStrength == 100, juce::dontSendNotification);
@@ -1371,6 +1396,7 @@ namespace ksh::ui
         cellDisplay.setToggleState (!controller.graphicalCellValues, juce::dontSendNotification);
         modifierToggle.setToggleState (controller.keyboardModifiersEnabled, juce::dontSendNotification);
         rowOrder.setToggleState (layout.reverseRows, juce::dontSendNotification);
+        lockScale.setToggleState (controller.processor.isScaleLocked(), juce::dontSendNotification);
         projectHeader.setProjectName (controller.processor.hasUnsupportedProjectVersion() ? juce::String ("Unsupported project version")
                                                                                          : controller.processor.getProjectName());
         projectBrowser.refreshCurrentProject();
@@ -1381,8 +1407,27 @@ namespace ksh::ui
             else
             {
                 syncNoteChooserControls();
-                noteChooser.toFront (false);
+                if (!layout.phoneRowControls)
+                    noteChooser.toBehind (&scaleInspector);
             }
+        }
+        const bool choosingRow = noteChooser.isVisible();
+        if (scaleInspector.isVisible() && !choosingRow)
+            scaleInspector.reset();
+        scaleInspector.setVisible (choosingRow);
+        if (choosingRow)
+            scaleInspector.sync();
+        const bool generating = layout.randomVisible && !choosingRow;
+        preview.setStepInspectorVisible (!choosingRow && !generating);
+        if (!layout.compact)
+        {
+            const bool padsVisible = showingRecordingPads() && !choosingRow && !generating;
+            recordingStrip.setVisible (padsVisible);
+            preview.setVisible (!padsVisible);
+            randomPanel.setVisible (generating);
+            grid.setVisible (true);
+            jamInputRoll.setVisible (jamTarget.has_value());
+            rowScroll.setVisible (layout.maxFirstRow() > 0);
         }
         grid.sync();
         preview.sync();
@@ -1412,6 +1457,7 @@ namespace ksh::ui
     void NativeEditor::resized()
     {
         laidOut = { layout, getLocalBounds() };
+        preview.setImmediateCycleTaps (layout.touchRows && !layout.compactOnPhone);
         if (!layout.phoneRowControls)
             noteChooser.setBounds (getLocalBounds());
         const float projectTop = layout.compact ? layout.gridY() : layout.toolbarY();
@@ -1437,8 +1483,7 @@ namespace ksh::ui
             value->valueFontSize = layout.compact && !phoneMenu ? 12.0f : 18.0f;
             value->captionInset = 3;
         }
-        for (auto* button : { &midiOutput, &linkSettings })
-            button->getProperties().set ("insetFooterArtwork", !layout.compact);
+        midiOutput.getProperties().set ("insetFooterArtwork", !layout.compact);
         settings.getProperties().set ("footerControl", !layout.settingsInHeader);
         settings.getProperties().set ("insetFooterArtwork", !layout.compact && !layout.settingsInHeader);
         scale.getProperties().set ("insetFooterArtwork", !layout.compact);
@@ -1450,7 +1495,6 @@ namespace ksh::ui
             resizedCompact();
             return;
         }
-        linkSettings.setButtonText ("Link");
         const int rightEdge = getWidth() - Layout::outerGutter;
         constexpr int headerTop = Layout::headerPadding;
         constexpr int secondRowY = headerTop + target + Layout::headerRowGap;
@@ -1519,22 +1563,17 @@ namespace ksh::ui
         showPads.setBounds (record.getX() - actionGap - target, inputY, target, target);
         jamButton.setBounds (showPads.getX() - actionGap - target, inputY, target, target);
         generate.setBounds ((layout.standalone ? jamButton : showPads).getX() - actionGap - target, inputY, target, target);
-        const int randomY = juce::roundToInt (layout.gridY());
-        const int aboutHeight = juce::roundToInt (layout.previewY()) - randomY;
-        constexpr int minRandomizerHeight = 540;
-        const int scrollWidth = aboutHeight < minRandomizerHeight ? Layout::outerGutter : 0;
-        aboutViewport.setScrollBarThickness (Layout::outerGutter);
-        aboutViewport.setBounds (0, randomY, getWidth(), aboutHeight);
-        randomPanel.setDesktopRandomizerSize (getWidth() - scrollWidth, juce::jmax (minRandomizerHeight, aboutHeight),
-                                              Layout::outerGutter - scrollWidth);
         grid.setBounds (0, juce::roundToInt (layout.gridY()), getWidth(), juce::roundToInt (layout.gridHeight()));
+        jamInputRoll.setBounds (grid.getBounds());
         layoutRowScroll();
-        rowScroll.setVisible (layout.maxFirstRow() > 0 && !layout.randomVisible);
+        rowScroll.setVisible (layout.maxFirstRow() > 0);
         syncNoteChooserGrid();
         preview.setBounds (0, juce::roundToInt (layout.previewY()), getWidth(), Layout::previewHeight);
         const int inspectorLeft = juce::roundToInt (layout.gridLeft()) - Layout::loopEdgeSpace;
-        const int inspectorRight = juce::roundToInt (layout.gridLeft() + layout.gridWidth()) + Layout::loopEdgeSpace;
-        preview.setInspectorBounds ({ inspectorLeft, 8, inspectorRight - inspectorLeft, Layout::previewHeight - 16 });
+        const juce::Rectangle<int> stepInspector (inspectorLeft, 8, rightEdge - inspectorLeft, Layout::previewHeight - 16);
+        preview.setInspectorBounds (stepInspector);
+        randomPanel.setBounds (getLocalArea (&preview, stepInspector));
+        scaleInspector.setAreas (getLocalArea (&preview, stepInspector));
         recordingStrip.setBounds (preview.getBounds());
         layoutRecordingPads();
         if (layout.settingsInHeader)
@@ -1551,10 +1590,13 @@ namespace ksh::ui
             placeFooter (scale, 88);
         if (layout.standalone && controller.processor.showStandaloneMidiOutputMenu)
             placeFooter (midiOutput, 104);
-        if (linkSettings.isVisible())
-            placeFooter (linkSettings);
         placeFooter (settings);
-        footerHelp.setBounds (Layout::outerGutter, footerControlY, settings.getX() - 2 * Layout::outerGutter, target);
+        if (stepPager.isVisible())
+        {
+            footerRight -= 6;
+            placeFooter (stepPager, StepPager::widthForPages (layout.stepPageCount()));
+        }
+        footerHelp.setBounds (Layout::outerGutter, footerControlY, footerRight - 2 * Layout::outerGutter, target);
         footerJamPad.setBounds (footerHelp.getBounds());
     }
     void NativeEditor::showProjectSaved()
@@ -1600,6 +1642,12 @@ namespace ksh::ui
                 return;
             if (showingCompactPadPreview())
                 paintCompactPadPreview (g);
+            if (layout.compactPatternRailWidth() != 0 && patterns.front().isVisible())
+            {
+                const auto rail = patterns.front().getBounds().getUnion (patterns.back().getBounds());
+                text (g, "Patterns", rail.withY (layout.compactHeaderBottom()).withHeight (juce::roundToInt (layout.cellsY())).toFloat(),
+                      11.0f, Palette::muted, true);
+            }
             if (layout.phoneRowControls && panel >= Panel::project && panel <= Panel::help)
             {
                 paintPhoneMenu (g);
@@ -1726,9 +1774,12 @@ namespace ksh::ui
         {
             const auto* clicked = event.originalComponent;
             const std::array<const juce::Component*, 9> settingsControls {
-                &channelOverlay, &grid.rowSettingsButton (selectedChannel), &channelNote, &loopStart, &loopLength, &channelDirection, &channelSolo, &channelClear, &noteChooser
+                &channelOverlay, &channelNote, &loopStart, &loopLength, &channelDirection, &channelSolo, &channelClear, &noteChooser, &scaleInspector
             };
-            if (std::ranges::none_of (settingsControls, [clicked] (const auto* control) { return control == clicked || control->isParentOf (clicked); }))
+            bool inside = std::ranges::any_of (settingsControls, [clicked] (const auto* control) { return control == clicked || control->isParentOf (clicked); });
+            for (int row = layout.firstRow; !inside && row <= layout.lastVisibleRow(); ++row)
+                inside = clicked == &grid.rowSettingsButton (layout.channelForRow (row));
+            if (!inside)
                 showPanel (Panel::none);
         }
         if (event.originalComponent == &grid && event.mods.isLeftButtonDown())
@@ -1743,7 +1794,7 @@ namespace ksh::ui
         // Child listeners receive clicks on nested labels and editors too.
         // Keep selection available to every control that can act on it.
         for (auto* component = event.originalComponent; component != nullptr && component != this && isParentOf (component); component = component->getParentComponent())
-            if (component == &grid || dynamic_cast<juce::Button*> (component) != nullptr
+            if (component == &grid || component == &stepPager || dynamic_cast<juce::Button*> (component) != nullptr
                 || dynamic_cast<ValueControl*> (component) != nullptr
                 || dynamic_cast<juce::TextEditor*> (component) != nullptr
                 || dynamic_cast<juce::Slider*> (component) != nullptr
@@ -1792,13 +1843,7 @@ namespace ksh::ui
         grid.cancelGesture();
         layout.randomVisible = visible;
         generate.setToggleState (visible, juce::dontSendNotification);
-        aboutViewport.setVisible (layout.randomVisible);
-        rowScroll.setVisible (layout.maxFirstRow() > 0 && !layout.randomVisible);
-        if (layout.randomVisible)
-        {
-            aboutViewport.setViewPosition (0, 0);
-            aboutViewport.toFront (false);
-        }
+        sync();
         if (isShowing())
             grabKeyboardFocus();
         repaint();
@@ -1826,6 +1871,7 @@ namespace ksh::ui
     void NativeEditor::confirmDiscardingChanges (std::function<void()> proceed)
     {
         cancelCompactGestures();
+        noteChooser.dismiss();
         discardEpoch = controller.processor.getUiBridge().getDocumentEpoch();
         discardChanges.open (controller.processor.getProjectName(), std::move (proceed));
         if (layout.compact)
@@ -1841,8 +1887,6 @@ namespace ksh::ui
             return projectBrowser.keyPressed (key);
         if (patternPicker.isVisible())
             return patternPicker.keyPressed (key);
-        if (noteChooser.isVisible())
-            return noteChooser.keyPressed (key);
         if (discardChanges.isVisible())
             return discardChanges.keyPressed (key);
         if (textFocused())
@@ -1856,6 +1900,10 @@ namespace ksh::ui
                 controller.undo();
             return true;
         }
+        if (noteChooser.isVisible())
+            return noteChooser.keyPressed (key);
+        if (key.getModifiers().isCommandDown() && key.isKeyCode ('A') && grid.isVisible() && !jamTarget && !tempoOpen)
+            return grid.selectAllCells();
         if (key == juce::KeyPress::escapeKey)
         {
             if (tempoOpen)
@@ -1873,7 +1921,7 @@ namespace ksh::ui
             const bool exitZen = zenMode && zenModeChanged;
             const bool closeCompactPanel = layout.compact && panel != Panel::none;
             const bool handled = exitZen || closeCompactPanel || layout.randomVisible
-                || controller.selectHeld || controller.selectLatched || controller.copySource >= 0
+                || controller.selected.any() || controller.selectHeld || controller.selectLatched || controller.copySource >= 0
                 || grid.hasActiveGesture() || controller.editing();
             if (!handled)
                 return false;
@@ -1881,6 +1929,8 @@ namespace ksh::ui
                 zenModeChanged (false);
             if (layout.compact)
                 closePanel.onClick();
+            controller.selected.reset();
+            grid.copySelection = false;
             controller.cancelSelect();
             controller.copySource = -1;
             if (layout.randomVisible)
@@ -1912,7 +1962,7 @@ namespace ksh::ui
                 return true;
             }
         }
-        return !layout.randomVisible && grid.isVisible() && hasKeyboardFocus (false) && grid.keyPressed (key);
+        return grid.isVisible() && hasKeyboardFocus (false) && grid.keyPressed (key);
     }
     bool NativeEditor::keyStateChanged (bool down)
     {
@@ -1943,6 +1993,8 @@ namespace ksh::ui
     }
     void NativeEditor::updatePatternButtons()
     {
+        if (controller.copySource < 0)
+            touchCopyDestination.reset();
         const bool muted = controller.source() < 0;
         if (mutePattern.getToggleState() != muted)
             repaint (mutePattern.getBounds().expanded (patternGlowExtent));
@@ -1953,12 +2005,17 @@ namespace ksh::ui
         for (int i = 0; i < 16; ++i)
         {
             auto& button = patterns[static_cast<size_t> (i)];
+            button.holdEnabled = layout.touchRows && (!layout.compact || layout.compactPatternRailWidth() != 0);
             const bool active = controller.copySource == i || controller.source() == i;
             const bool copyDestination = controller.copySource >= 0 && controller.copySource != i;
             const bool copyDestinationChanged = std::exchange (button.copyDestination, copyDestination) != copyDestination;
+            const bool confirming = touchCopyDestination == i;
+            const bool confirmationChanged = std::exchange (button.confirmingCopy, confirming) != confirming;
             const float alpha = controller.copySource == i ? copyAlpha : 1.0f;
-            if (copyDestinationChanged || button.getToggleState() != active || !juce::approximatelyEqual (button.getAlpha(), alpha))
+            if (copyDestinationChanged || confirmationChanged || button.getToggleState() != active || !juce::approximatelyEqual (button.getAlpha(), alpha))
                 repaint (button.getBounds().expanded (patternGlowExtent));
+            if (confirmationChanged)
+                button.repaint();
             button.setToggleState (active, juce::dontSendNotification);
             button.setAlpha (alpha);
         }
@@ -2102,10 +2159,11 @@ namespace ksh::ui
                 first = item;
         };
         addToggle (&NativeEditor::rowOrder, rowOrder.getTitle(), layout.reverseRows);
-        addToggle (&NativeEditor::show16Rows, show16Rows.getTitle(), show16Rows.getToggleState());
         addToggle (&NativeEditor::cellDisplay, cellDisplay.getTitle(), !controller.graphicalCellValues);
         addToggle (&NativeEditor::dc, dc.getTitle(), controller.drumColors);
         addToggle (&NativeEditor::modifierToggle, modifierToggle.getButtonText(), controller.keyboardModifiersEnabled);
+        addToggle (&NativeEditor::lockScale, lockScale.getTitle(), controller.processor.isScaleLocked());
+        addToggle (&NativeEditor::show16Rows, show16Rows.getTitle(), show16Rows.getToggleState());
        #if JUCE_MAC
         if (tallModeAvailable())
             addRow (tall, "Tall Mode", layout.tallMode);
@@ -2211,7 +2269,7 @@ namespace ksh::ui
     {
         if (broadcaster == uiPreferences.get())
         {
-            if (uiPreferences->getBoolValue (show16RowsPreference) != show16Rows.getToggleState())
+            if (uiPreferences->getBoolValue (show16RowsPreference, false) != show16Rows.getToggleState())
                 sync();
             return;
         }
@@ -2226,6 +2284,8 @@ namespace ksh::ui
         compactAccent.setButtonText (Palette::accentOverride (blue) ? (blue ? "Accent: H" : "Accent: K")
                                                                    : (blue ? "Accent: Blue" : "Accent: Orange"));
         grid.refreshAccent();
+        if (stepPager.isVisible())
+            stepPager.sync (layout, followStepPages);
         preview.sync();
         randomPanel.sync();
         syncRecordingPads();
@@ -2345,6 +2405,78 @@ namespace ksh::ui
         }
     }
 
+    NativeEditor::JamInputRoll::JamInputRoll (const NativeEditor& owner) : editor (owner)
+    {
+        setTitle ("Jam input roll");
+    }
+
+    bool NativeEditor::JamInputRoll::hitTest (int x, int)
+    {
+        const auto& geometry = editor.layout;
+        return !editor.showingCompactPadPreview() && x >= geometry.gridLeft() && x < geometry.gridLeft() + geometry.gridWidth();
+    }
+
+    void NativeEditor::JamInputRoll::paint (juce::Graphics& g)
+    {
+        const auto& geometry = editor.layout;
+        const auto& state = editor.controller;
+        const bool mini = editor.showingCompactPadPreview();
+        const int firstRow = mini ? 0 : geometry.firstRow;
+        const int lastRow = mini ? geometry.channels - 1 : geometry.lastVisibleRow();
+        const int firstStep = mini ? 0 : geometry.firstStep;
+        const int stepCount = mini ? geometry.steps : geometry.visibleSteps();
+        if (lastRow < firstRow || stepCount <= 0)
+            return;
+
+        const int lastStep = firstStep + stepCount - 1;
+        const auto tracks = mini ? Layout::padPreviewTracks (getLocalBounds().toFloat())
+                                 : geometry.cell ({ geometry.channelForRow (firstRow), firstStep })
+                                       .getUnion (geometry.cell ({ geometry.channelForRow (lastRow), lastStep }));
+        if (tracks.isEmpty())
+            return;
+        const auto cellArtwork = [&] (Location p)
+        {
+            return mini ? geometry.padPreviewCellArtwork (tracks, p) : geometry.cellArtwork (geometry.cell (p));
+        };
+        const float radius = mini ? 1.0f : 5.0f;
+        const auto backdrop = gridBackdropColour();
+        juce::Path clip;
+        clip.addRectangle (tracks);
+        g.reduceClipRegion (clip);
+        g.setColour (backdrop);
+        g.fillRect (tracks);
+        for (int row = firstRow; row <= lastRow; ++row)
+        {
+            const int channel = geometry.channelForRow (row);
+            const auto band = cellArtwork ({ channel, firstStep }).getUnion (cellArtwork ({ channel, lastStep }));
+            g.setColour (Palette::channel (channel, state.drumColors).withAlpha (0.055f));
+            g.fillRoundedRectangle (band, radius);
+        }
+
+        const auto hits = state.processor.getJamHitsForUi();
+        if (hits.empty())
+        {
+            text (g, "Waiting for first hit", tracks, mini ? 12.0f : 17.0f, Palette::text.withAlpha (0.68f), true);
+            return;
+        }
+
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        constexpr double trailMs = 4400.0;
+        for (const auto& hit : hits)
+        {
+            if (!juce::isPositiveAndBelow (hit.row, geometry.channels) || (!mini && !geometry.channelVisible (hit.row))
+                || now - hit.timestampMs >= trailMs)
+                continue;
+
+            const float age = static_cast<float> (std::max (0.0, now - hit.timestampMs) / trailMs);
+            const auto step = cellArtwork ({ hit.row, lastStep });
+            const auto moving = step.withX (juce::jmap (age, step.getX(), tracks.getX() - step.getWidth()));
+            const auto colour = Palette::channel (hit.row, state.drumColors).interpolatedWith (backdrop, age * age);
+            paintGridHitFill (g, moving, colour, hit.velocity, radius);
+            paintGridHitEdge (g, moving, colour, radius);
+        }
+    }
+
     void NativeEditor::toggleJam()
     {
         auto& processor = controller.processor;
@@ -2374,6 +2506,7 @@ namespace ksh::ui
 
         if (controller.source() < 0 || !processor.hasStandaloneTransport())
             return;
+        noteChooser.dismiss();
         cancelCompactGestures();
         controller.commit();
         if (layout.compact && panel != Panel::none)
@@ -2459,7 +2592,7 @@ namespace ksh::ui
         if (layout.phoneRowControls)
         {
             constexpr int gap = 8, switchWidth = 56, controlWidth = 68;
-            const int columns = count / 2;
+            const int columns = (count + 1) / 2;
             const auto bounds = recordingStrip.getLocalBounds().reduced (12, 6);
             const int widthLimitedSide = (bounds.getWidth() - columns * gap - controlWidth) / columns;
             const int side = juce::jmax (0, juce::jmin (widthLimitedSide, (bounds.getHeight() - gap) / 2));
@@ -2498,7 +2631,7 @@ namespace ksh::ui
     void NativeEditor::syncMidiOutput()
     {
         const auto outputName = controller.processor.standaloneMidiOutputName ? controller.processor.standaloneMidiOutputName() : juce::String();
-        midiOutput.setButtonText (layout.compact ? "MIDI Output: " + outputName : "MIDI Out");
+        midiOutput.setButtonText (layout.compact ? "MIDI Output: " + outputName : "MIDI");
         midiOutput.setTooltip ("MIDI out: " + outputName);
     }
 
@@ -2518,22 +2651,12 @@ namespace ksh::ui
             syncJamButton();
         footerHelp.refresh();
         syncMidiOutput();
-        if (controller.processor.standaloneLinkStatus)
+        if (controller.processor.hasStandaloneSync())
         {
             if (lastStandalonePlaying != controller.processor.isStandaloneTransportPlaying()
                 || lastStandaloneLaunchPending != controller.processor.isStandaloneLaunchPending())
                 sync();
 
-            if (linkSettings.isVisible())
-            {
-                const auto [enabled, peers] = controller.processor.standaloneLinkStatus();
-                const auto separator = juce::String::fromUTF8 (" · ");
-                const auto state = "Ableton Link" + separator + (enabled ? "Enabled" : "Disabled");
-                linkSettings.setTooltip (enabled ? state + separator + juce::String (peers) + (peers == 1 ? " peer" : " peers") : state);
-                if (layout.compact)
-                    linkSettings.setButtonText (state);
-                linkSettings.setToggleState (enabled, juce::dontSendNotification);
-            }
             syncTempo();
             if (lastStandaloneLaunchPending && stop.isVisible())
                 stop.repaint();
@@ -2568,6 +2691,9 @@ namespace ksh::ui
         // or an additional frame of delay between the processor and editor timers.
         controller.processor.emitPendingNoteHitsForUi();
         controller.poll();
+        updateStepFollow();
+        if (stepPager.isVisible())
+            stepPager.updatePlayback (controller.playingStep);
         updatePatternButtons();
         if (record.getToggleState())
         {
@@ -2575,7 +2701,9 @@ namespace ksh::ui
             record.repaint();
         }
         modifierKeysChanged (juce::ModifierKeys::getCurrentModifiersRealtime());
-        if (showingCompactPadPreview())
+        if (jamInputRoll.isVisible())
+            jamInputRoll.repaint();
+        else if (showingCompactPadPreview())
             repaint (compactPadPreviewBounds());
         else if (grid.isVisible())
             grid.updatePlayback();
@@ -2586,8 +2714,6 @@ namespace ksh::ui
                 pad.updateFlash (now);
         }
         preview.updatePlayback();
-        if (layout.randomVisible || (layout.compact && panel == Panel::generate))
-            randomPanel.updatePlayback();
         keyStateChanged (false);
     }
 }

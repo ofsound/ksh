@@ -2,6 +2,7 @@
 #include "KshEditorController.h"
 #include "KshStyle.h"
 #include "KshLayout.h"
+#include "KshFooterMenu.h"
 namespace ksh::ui
 {
     class CycleEditor : public juce::Component, private juce::Timer
@@ -32,6 +33,15 @@ namespace ksh::ui
         bool resetOnDoubleClickAnywhere = false;
         bool editAllSplits = false;
         int captionHeight = 0;
+        void setImmediateBeatTaps (bool enabled)
+        {
+            if (std::exchange (immediateBeatTaps, enabled) == enabled)
+                return;
+            handle.setTooltip (enabled ? "Drag for cycle length. Tap for Reset Cycle." : "Drag or use arrow keys to set cycle length");
+            for (auto& bit : bits)
+                bit.setTooltip (enabled ? "Tap to change a beat. Drag active beats to move them."
+                                        : "Drag active beats to move them. Double-click to reset the cycle.");
+        }
         void setBeatAccent (std::optional<juce::Colour> colour)
         {
             if (beatAccent == colour)
@@ -147,7 +157,7 @@ namespace ksh::ui
         }
         void mouseDoubleClick (const juce::MouseEvent& event) override
         {
-            if (!resetOnDoubleClickAnywhere || !isEnabled() || !event.mods.isLeftButtonDown() || event.mods.isPopupMenu()
+            if (immediateBeatTaps || !resetOnDoubleClickAnywhere || !isEnabled() || !event.mods.isLeftButtonDown() || event.mods.isPopupMenu()
                 || event.mouseWasDraggedSinceMouseDown() || !getLocalBounds().contains (event.getEventRelativeTo (this).getPosition())
                 || controller.editing())
                 return;
@@ -164,6 +174,7 @@ namespace ksh::ui
         static constexpr int beatPadding = 10;
         static constexpr int beatGap = 4;
         EditorController& controller;
+        bool immediateBeatTaps = false;
         std::optional<juce::Colour> beatAccent;
         juce::Colour accent() const { return beatAccent.value_or (Palette::accent); }
         int dragFrom = -1, dragTo = -1, dragSource = -1;
@@ -272,6 +283,29 @@ namespace ksh::ui
             endEdit();
             sync();
         }
+        void showResetMenu (juce::Component& anchor)
+        {
+            const auto list = locations();
+            if (list.empty())
+                return;
+            const auto source = controller.source();
+            const auto epoch = controller.processor.getUiBridge().getDocumentEpoch();
+            const auto split = selectedSplit();
+            const juce::Component::SafePointer<CycleEditor> safe (this);
+            juce::PopupMenu menu;
+            menu.setLookAndFeel (&getLookAndFeel());
+            menu.addItem (1, "Reset Cycle");
+            showAnchoredPopup (menu, footerMenuOptions (anchor), [safe, list, source, epoch, split] (int choice)
+            {
+                if (choice != 1 || safe == nullptr || !safe->isShowing())
+                    return;
+                safe->controller.refresh();
+                if (!safe->controller.editing() && safe->controller.source() == source
+                    && safe->controller.processor.getUiBridge().getDocumentEpoch() == epoch
+                    && safe->locations() == list && safe->selectedSplit() == split)
+                    safe->resetCycle (list);
+            }, true);
+        }
         void timerCallback() override { finishPendingClick (false); }
         void cancelBitDrag()
         {
@@ -290,7 +324,7 @@ namespace ksh::ui
                 return;
             const auto first = cycleFor (controller.cell (list.front()));
             const bool canMove = index < first.cycle && (first.cycleMask & (1 << index)) != 0;
-            if (!canMove && !resetOnDoubleClickAnywhere)
+            if (!canMove && (!resetOnDoubleClickAnywhere || immediateBeatTaps))
                 return;
             if (canMove)
                 dragFrom = dragTo = index;
@@ -416,7 +450,7 @@ namespace ksh::ui
                 const float width = static_cast<float> (owner.cellStride);
                 apply (juce::jlimit (1, 8, dragStartLength + juce::roundToInt ((x - dragStartX) / width)));
             }
-            void mouseUp (const juce::MouseEvent&) override
+            void mouseUp (const juce::MouseEvent& e) override
             {
                 if (!isEnabled() || owner.locations() != targets || owner.selectedSplit() != split)
                 {
@@ -428,6 +462,9 @@ namespace ksh::ui
                     dragging = false;
                     repaint();
                     owner.endEdit();
+                    if (owner.immediateBeatTaps && !e.mouseWasDraggedSinceMouseDown()
+                        && e.getDistanceFromDragStart() < 4 && getLocalBounds().contains (e.getPosition()))
+                        owner.showResetMenu (*this);
                 }
             }
             void mouseDoubleClick (const juce::MouseEvent& event) override { owner.mouseDoubleClick (event); }
@@ -435,6 +472,11 @@ namespace ksh::ui
             {
                 if (!isEnabled())
                     return false;
+                if (owner.immediateBeatTaps && !dragging && (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey))
+                {
+                    owner.showResetMenu (*this);
+                    return true;
+                }
                 if (key == juce::KeyPress::escapeKey && dragging)
                 {
                     cancel();
@@ -526,6 +568,11 @@ namespace ksh::ui
                         owner->updateBitDrag (e);
                     setState (juce::Button::buttonNormal);
                     owner->finishBitDrag();
+                }
+                else if (owner->immediateBeatTaps)
+                {
+                    owner->cancelBitDrag();
+                    juce::TextButton::mouseUp (e);
                 }
                 else
                 {

@@ -1,0 +1,48 @@
+#pragma once
+
+#include "KshLayout.h"
+#include "KshStyle.h"
+#include "../platform/KshScalePresetLibrary.h"
+
+namespace ksh::ui
+{
+    class ScaleInspector : public juce::Component
+    {
+    public:
+        explicit ScaleInspector (EditorController&);
+
+        std::function<void()> onDone;
+        std::function<void (const ScaleMapping&, const juce::String&)> onApply;
+        void reset();
+        void sync();
+        void setAreas (juce::Rectangle<int> inspectorBounds, juce::Rectangle<int> compactFormBounds = {});
+        void resized() override;
+        void paint (juce::Graphics&) override;
+        bool keyPressed (const juce::KeyPress&) override;
+
+    private:
+        void showFactoryPresets();
+        void showUserPresets();
+        void showMenu (juce::PopupMenu&, juce::TextButton&, std::function<void (int)>);
+        void setSaving (bool);
+        void savePreset();
+        void transpose (int);
+        void apply (const ScaleMapping&, const juce::String& action);
+        void setStatus (const juce::String&, bool error = false);
+
+        EditorController& controller;
+        ScalePresetLibrary library;
+        static constexpr std::array offsets { -12, -1, 1, 12 };
+        std::array<juce::TextButton, offsets.size()> transposes;
+        juce::TextButton factory { "Custom" }, open { "Open" }, saveAs { "Save As" },
+                         done { "Done" }, save { "Save" }, cancel { "Cancel" };
+        juce::TextEditor name;
+        juce::Label status;
+        juce::TimedCallback saveFlash { [this] { saveFlash.stopTimer(); saveAs.setButtonText ("Save As"); } };
+        juce::Rectangle<int> inspectorArea, compactFormArea, caption, transposeCaption;
+        bool saving = false;
+        uint64_t saveEpoch = 0, menuGeneration = 0;
+        uint64_t namedScaleEpoch = 0;
+        std::optional<std::pair<juce::String, ScaleMapping>> namedScale;
+    };
+}

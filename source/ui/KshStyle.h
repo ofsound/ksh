@@ -49,7 +49,6 @@ namespace ksh::ui
             juce::Colour (0xff223036), juce::Colour (0xff38535c)
         };
         static constexpr float controlToneStrength = 0.30f;
-        static constexpr int minimumTextBrightness = -40;
         static constexpr float darkestTextMultiplier = 0.685f;
         static inline const juce::Colour defaultWhite { 0xffffffff }, defaultText { 0xfff4fafb }, defaultMuted { 0xff95b4bb };
         static inline const juce::Colour dimWhite { 0xffc7c7c7 },
@@ -57,6 +56,8 @@ namespace ksh::ui
             dimMuted = defaultMuted.interpolatedWith (juce::Colour (0xff000000), 0.10f);
 
     public:
+        static constexpr int minimumTextBrightness = -40, maximumTextBrightness = 100;
+        static constexpr int backgroundToneLimit = 100;
         struct BackgroundTone
         {
             int brightness;
@@ -81,7 +82,7 @@ namespace ksh::ui
         static int textBrightness() { return brightness; }
         static void setTextBrightness (int value)
         {
-            value = juce::jlimit (minimumTextBrightness, 100, value);
+            value = juce::jlimit (minimumTextBrightness, maximumTextBrightness, value);
             if (brightness == value)
                 return;
             brightness = value;
@@ -92,7 +93,7 @@ namespace ksh::ui
                     const float position = static_cast<float> (value) / static_cast<float> (minimumTextBrightness);
                     return dim.interpolatedWith (juce::Colours::black, position * (1.0f - darkestTextMultiplier));
                 }
-                return dim.interpolatedWith (bright, static_cast<float> (value) / 100.0f);
+                return dim.interpolatedWith (bright, static_cast<float> (value) / static_cast<float> (maximumTextBrightness));
             };
             white = adjust (dimWhite, defaultWhite);
             text = adjust (dimText, defaultText);
@@ -121,8 +122,8 @@ namespace ksh::ui
         static juce::Colour shadeControl (juce::Colour base) { return shadeBackground (base, controlToneStrength); }
         static void setBackgroundTone (BackgroundTone tone)
         {
-            tone.brightness = juce::jlimit (-100, 100, tone.brightness);
-            tone.tint = juce::jlimit (-100, 100, tone.tint);
+            tone.brightness = juce::jlimit (-backgroundToneLimit, backgroundToneLimit, tone.brightness);
+            tone.tint = juce::jlimit (-backgroundToneLimit, backgroundToneLimit, tone.tint);
             if (backdropTone == tone)
                 return;
             backdropTone = tone;
@@ -247,10 +248,18 @@ namespace ksh::ui
         g.setFont (font (size, bold));
         g.drawText (value, bounds, align, true);
     }
-    inline void drawGridHeaderValue (juce::Graphics& g, const juce::Component& control, const juce::String& value,
-                                     juce::Rectangle<float> bounds, float size, juce::Colour ink, bool centred)
+    inline void drawCcNumber (juce::Graphics& g, const juce::String& number, juce::Rectangle<float> bounds,
+                              juce::Colour labelInk, juce::Colour numberInk)
     {
-        const auto type = font (size, true);
+        auto labels = bounds.withSizeKeepingCentre (bounds.getWidth(), juce::jmin (28.0f, bounds.getHeight()));
+        const auto title = labels.removeFromTop (labels.getHeight() * 0.40f);
+        text (g, "CC", title, 9.5f, labelInk, true);
+        text (g, number, labels, 14.0f, numberInk, true);
+    }
+    inline void drawGridHeaderValue (juce::Graphics& g, const juce::Component& control, const juce::String& value,
+                                     juce::Rectangle<float> bounds, float size, juce::Colour ink, bool centred, float widthScale = 1.0f)
+    {
+        const auto type = font (size, true).withHorizontalScale (widthScale);
         juce::GlyphArrangement glyphs;
         glyphs.addCurtailedLineOfText (type, value, 0.0f, 0.0f, bounds.getWidth(), true);
         const auto line = glyphs.getBoundingBox (0, -1, true);
@@ -456,7 +465,7 @@ namespace ksh::ui
     namespace phoneMenu
     {
         enum Icon { none, folder, grid, timing, dice, gear, info, add, save, saveAs, previous, next,
-                    trash, clock, lock, eye, palette, values, rows, keyboard, metronome, midi, link, xy, twoNotes };
+                    trash, clock, lock, eye, palette, values, rows, keyboard, metronome, midi, xy, twoNotes };
 
         inline void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> bounds, juce::Colour ink)
         {
@@ -541,8 +550,6 @@ namespace ksh::ui
                 case midi:
                     p.addEllipse (3, 3, 18, 18); dot (6.5f, 11); dot (9, 7.5f); dot (12, 7); dot (15, 7.5f); dot (17.5f, 11);
                     line ({ { 10, 17 }, { 14, 17 } }); break;
-                case link:
-                    p.addRoundedRectangle (2, 8, 12, 8, 4); p.addRoundedRectangle (10, 8, 12, 8, 4); break;
                 case xy:
                     p.addRoundedRectangle (3, 3, 18, 18, 2);
                     line ({ { 8, 6 }, { 8, 16 }, { 18, 16 } });
@@ -624,14 +631,20 @@ namespace ksh::ui
             return isFooterMenu (options) || (anchor != nullptr && anchor->getProperties().contains ("mutedMenuHeader"));
         }
 
+        static float tempoDigitWidth (float size, float widthScale = 1.0f)
+        {
+            const auto valueFont = font (size, true).withHorizontalScale (widthScale);
+            float digitWidth = 0;
+            for (const auto digit : juce::String ("0123456789"))
+                digitWidth = juce::jmax (digitWidth, juce::GlyphArrangement::getStringWidth (valueFont, juce::String::charToString (digit)));
+            return digitWidth;
+        }
+
         static void drawTempoReadout (juce::Graphics& g, const juce::String& label, juce::Rectangle<float> bounds,
                                       float valueSize, float unitSize, float gap, float unitOffset, juce::Colour ink)
         {
             const auto value = label.upToFirstOccurrenceOf (" ", false, false);
-            const auto valueFont = font (valueSize, true);
-            float digitWidth = 0;
-            for (const auto digit : juce::String ("0123456789"))
-                digitWidth = juce::jmax (digitWidth, juce::GlyphArrangement::getStringWidth (valueFont, juce::String::charToString (digit)));
+            const float digitWidth = tempoDigitWidth (valueSize);
             const float unitWidth = juce::GlyphArrangement::getStringWidth (font (unitSize, true), "BPM") + 2.0f;
             auto readout = bounds.withSizeKeepingCentre (3.0f * digitWidth + gap + unitWidth, bounds.getHeight());
             auto digits = readout.removeFromLeft (3.0f * digitWidth);
@@ -696,6 +709,8 @@ namespace ksh::ui
         juce::Label* createSliderTextBox (juce::Slider& slider) override
         {
             auto* label = juce::LookAndFeel_V4::createSliderTextBox (slider);
+            if (slider.getProperties().contains ("rowCountStepper"))
+                label->getProperties().set ("rowCountStepper", true);
             if (static_cast<bool> (slider.getProperties()["tempoReadout"]))
                 label->getProperties().set ("tempoReadout", true);
             if (static_cast<bool> (slider.getProperties()["wideTempoFader"]))
@@ -712,8 +727,22 @@ namespace ksh::ui
             }
             return label;
         }
+        juce::Button* createSliderButton (juce::Slider& slider, bool increment) override
+        {
+            auto* button = juce::LookAndFeel_V4::createSliderButton (slider, increment);
+            if (slider.getProperties().contains ("rowCountStepper"))
+                button->getProperties().set ("tempoStepper", true);
+            return button;
+        }
         void drawLabel (juce::Graphics& g, juce::Label& label) override
         {
+            if (label.getProperties().contains ("rowCountStepper"))
+            {
+                const auto bounds = label.getLocalBounds().toFloat().reduced (0.5f);
+                controlSurface (g, bounds);
+                text (g, label.getText(), bounds, 13.0f, label.isEnabled() ? Palette::text : Palette::faint, true);
+                return;
+            }
             if (!label.getProperties().contains ("tempoReadout") || label.isBeingEdited())
             {
                 juce::LookAndFeel_V4::drawLabel (g, label);
@@ -881,6 +910,8 @@ namespace ksh::ui
             hover = hover && b.isEnabled();
             down = down && b.isEnabled();
             auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+            if (static_cast<bool> (b.getProperties()["squareRowClear"]))
+                r = r.withSizeKeepingCentre (r.getWidth(), r.getWidth());
             if (openAnchoredPopup (b) != nullptr || static_cast<bool> (b.getProperties()["tempoPopupOpen"]))
             {
                 const auto face = static_cast<bool> (b.getProperties()["insetFooterArtwork"]) ? footerArtworkBounds (r) : r.reduced (3.5f);
@@ -1343,7 +1374,20 @@ namespace ksh::ui
             {
                 const auto ink = b.isEnabled() ? (down ? Palette::accent : Palette::text) : Palette::faint;
                 if (b.getProperties().contains ("tempoReadout"))
-                    drawTempoReadout (g, b.getButtonText(), b.getLocalBounds().toFloat(), 12.0f, 10.0f, 3.0f, 0.75f, ink);
+                {
+                    const auto bounds = b.getLocalBounds().toFloat().reduced (3.0f, 2.0f);
+                    const float valueSize = juce::jmin (23.0f, bounds.getHeight() * 0.54f);
+                    const float unitSize = juce::jmin (11.0f, bounds.getHeight() * 0.32f);
+                    auto readout = bounds.withSizeKeepingCentre (bounds.getWidth(), valueSize + unitSize);
+                    const auto value = b.getButtonText().upToFirstOccurrenceOf (" ", false, false);
+                    const auto number = readout.removeFromTop (valueSize);
+                    constexpr float widthScale = 0.88f;
+                    const float digitWidth = std::ceil (tempoDigitWidth (valueSize, widthScale));
+                    auto digits = number.withSizeKeepingCentre (digitWidth * static_cast<float> (value.length()), valueSize);
+                    for (const auto digit : value)
+                        drawGridHeaderValue (g, b, juce::String::charToString (digit), digits.removeFromLeft (digitWidth), valueSize, ink, true, widthScale);
+                    text (g, "BPM", readout, unitSize, Palette::muted, true);
+                }
                 else
                     text (g, b.getButtonText(), b.getLocalBounds().toFloat(), 12.0f, ink, true);
                 return;
@@ -1368,9 +1412,20 @@ namespace ksh::ui
                 return;
             }
             const auto bounds = b.getLocalBounds().toFloat();
+            if (static_cast<bool> (b.getProperties()["gridToolbarAction"]))
+            {
+                text (g, b.getButtonText(), bounds, 16.0f, footerInk (down || b.getToggleState(), b.isEnabled()), true);
+                return;
+            }
+            const auto ink = !b.isEnabled() ? Palette::faint : (b.getToggleState() || down ? Palette::controls.app : Palette::text);
+            if (static_cast<bool> (b.getProperties()["rowCcNumber"]))
+            {
+                drawCcNumber (g, b.getButtonText().fromFirstOccurrenceOf (" ", false, false), bounds,
+                              ink == Palette::text ? Palette::muted : ink, ink);
+                return;
+            }
             const float fontSize = b.getButtonText() == "M" ? 30.0f : b.getHeight() >= 60 ? 18.0f : b.getWidth() < 32 ? 10.0f : 12.0f;
-            text (g, b.getButtonText(), bounds, fontSize,
-                  !b.isEnabled() ? Palette::faint : (b.getToggleState() || down ? Palette::controls.app : Palette::text), true);
+            text (g, b.getButtonText(), bounds, fontSize, ink, true);
         }
     };
 
