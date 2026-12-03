@@ -1039,13 +1039,16 @@ namespace ksh::ui
             if (railWidth != 0 && !projectDialog && !rowSettings && !phoneChooser)
             {
                 constexpr int columns = 2, gap = 4, leftInset = 8, rightInset = 6;
+                const int railRows = static_cast<int> (patterns.size()) / columns;
                 const int buttonWidth = (railWidth - leftInset - rightInset - gap) / columns;
                 const float firstRowTop = layout.gridY() + layout.cellsY();
+                const float railHeight = layout.gridHeight() - layout.cellsY() - Layout::compactInspectorGap;
+                const float railRowHeight = railHeight / static_cast<float> (railRows);
                 for (int i = 0; i < static_cast<int> (patterns.size()); ++i)
                 {
                     const int row = i / columns;
-                    const int top = juce::roundToInt (firstRowTop + static_cast<float> (row) * layout.rowHeight());
-                    const int bottom = juce::roundToInt (firstRowTop + static_cast<float> (row + 1) * layout.rowHeight());
+                    const int top = juce::roundToInt (firstRowTop + static_cast<float> (row) * railRowHeight);
+                    const int bottom = juce::roundToInt (firstRowTop + static_cast<float> (row + 1) * railRowHeight);
                     const int x = gridAreaWidth + leftInset + (i % columns) * (buttonWidth + gap);
                     place (patterns[static_cast<size_t> (i)], x, top, buttonWidth, bottom - top - gap);
                 }

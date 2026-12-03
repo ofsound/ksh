@@ -879,12 +879,15 @@ TEST_CASE ("Double-clicking the header tempo focuses and selects its input", "[n
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
-    NativeEditor editor (processor);
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
     if (GENERATE (false, true))
         editor.setCompactViewport (true, 814, 409);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
     editor.setVisible (true);
+    auto* messages = juce::MessageManager::getInstance();
+    messages->runDispatchLoopUntil (25);
     auto& button = dynamic_cast<GestureButton&> (phoneButton (editor, "Set tempo"));
     const auto point = button.getLocalBounds().toFloat().getCentre();
     const auto click = [&] (int count)
@@ -897,10 +900,14 @@ TEST_CASE ("Double-clicking the header tempo focuses and selects its input", "[n
     click (2);
     auto* input = dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent());
     REQUIRE (input != nullptr);
+    REQUIRE (editor.isParentOf (input));
     CHECK (input->getHighlightedRegion() == juce::Range<int> (0, input->getTotalNumChars()));
     input->setText ("137", false);
-    input->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (25);
+    REQUIRE (input->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 1000.0;
+    while (!juce::approximatelyEqual (processor.getStandaloneTempoBpm(), 137.0)
+           && juce::Time::getMillisecondCounterHiRes() < deadline)
+        messages->runDispatchLoopUntil (25);
     CHECK (processor.getStandaloneTempoBpm() == Catch::Approx (137));
 }
 
@@ -1636,7 +1643,8 @@ TEST_CASE ("Grid arrow keys reveal pages and rows and Return toggles the focused
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("channels", { 8 }));
     REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 32 }));
-    NativeEditor editor (processor);
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
     editor.setCompactViewport (true, 814, 409);
     editor.setSize (814, 409);
     editor.setCompactVisibleRows (4);
@@ -1828,7 +1836,8 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
                                                            : juce::AudioProcessor::wrapperType_AudioUnitv3);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
-    NativeEditor editor (processor);
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
     editor.layout.touchRows = true;
     editor.setCompactViewport (true, 814, 390, phone);
     editor.setSize (814, 390);
@@ -1936,19 +1945,25 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     CHECK (grid.isVisible());
     if (hasPatternRail)
     {
-        const auto first = phoneButton (editor, "Select pattern 1").getBounds();
-        const auto second = phoneButton (editor, "Select pattern 2").getBounds();
-        CHECK (first.getX() > grid.getRight());
-        CHECK (second.getX() > first.getRight());
         CHECK (grid.layout.visibleSteps() == 16);
-        for (int i = 0; i < 16; ++i)
+        for (const int zoom : { 4, 8 })
         {
-            const auto& button = phoneButton (editor, "Select pattern " + juce::String (i + 1));
-            const auto bounds = button.getBounds();
-            CHECK (bounds.getX() == (i % 2 == 0 ? first.getX() : second.getX()));
-            CHECK (bounds.getY() == juce::roundToInt (grid.getY() + grid.layout.cellsY() + static_cast<float> (i / 2) * grid.layout.rowHeight()));
-            CHECK (bounds.getBottom() <= grid.getBottom());
-            CHECK (editor.getComponentAt (bounds.getCentre()) == &button);
+            CAPTURE (zoom);
+            editor.setCompactVisibleRows (zoom);
+            const auto first = phoneButton (editor, "Select pattern 1").getBounds();
+            const auto second = phoneButton (editor, "Select pattern 2").getBounds();
+            CHECK (first.getX() > grid.getRight());
+            CHECK (second.getX() > first.getRight());
+            for (int i = 0; i < 16; ++i)
+            {
+                const auto& button = phoneButton (editor, "Select pattern " + juce::String (i + 1));
+                const auto bounds = button.getBounds();
+                CHECK (bounds.getX() == (i % 2 == 0 ? first.getX() : second.getX()));
+                if (zoom == 8)
+                    CHECK (bounds.getY() == juce::roundToInt (grid.getY() + grid.layout.cellsY() + static_cast<float> (i / 2) * grid.layout.rowHeight()));
+                CHECK (bounds.getBottom() <= grid.getBottom());
+                CHECK (editor.getComponentAt (bounds.getCentre()) == &button);
+            }
         }
         phoneButton (editor, "M").onClick();
         CHECK (editor.controller.source() == -1);
