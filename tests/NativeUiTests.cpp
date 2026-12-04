@@ -2813,6 +2813,7 @@ TEST_CASE ("Velocity edge hints require a neighboring hit and two active steps i
     const bool rightActive = GENERATE (false, true);
     const bool loopStartsHere = GENERATE (false, true);
     const bool distantActive = GENERATE (false, true);
+    CAPTURE (leftActive, rightActive, loopStartsHere, distantActive);
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, leftActive ? 1 : 0, 90 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 2, rightActive ? 1 : 0, 90 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 6, distantActive ? 1 : 0, 90 }));
@@ -2826,49 +2827,48 @@ TEST_CASE ("Velocity edge hints require a neighboring hit and two active steps i
     grid.sync();
     const auto bounds = grid.layout.cell ({ 0, 1 });
     const auto edge = juce::Point<float> (loopStartsHere ? grid.loopHandleBounds (0, false).getRight() + 3.0f : bounds.getX(), bounds.getCentreY());
-    const auto hidden = grid.createComponentSnapshot (grid.getLocalBounds());
-    grid.mouseMove (gridEvent (grid, edge.translated (loopStartsHere ? -2.0f : -8.0f, 0), edge, 0));
-    // Drain callbacks while waiting so JUCE's timer thread can keep advancing.
-    for (int i = 0; i < 70; ++i)
-    {
-        juce::Thread::sleep (10);
-        juce::Timer::callPendingTimersSynchronously();
-    }
-    const auto visible = grid.createComponentSnapshot (grid.getLocalBounds());
     const auto marker = juce::Point<float> (bounds.getX(), edge.y);
-    const auto region = juce::Rectangle<float> (8.0f, 8.0f).withCentre (marker).getSmallestIntegerContainer();
-    bool changed = false;
-    for (int y = region.getY(); y < region.getBottom(); ++y)
-        for (int x = region.getX(); x < region.getRight(); ++x)
-            changed = changed || hidden.getPixelAt (x, y) != visible.getPixelAt (x, y);
+    const auto rippleRegion = juce::Rectangle<float> (68.0f, 68.0f).withCentre (marker).getSmallestIntegerContainer()
+                                  .getIntersection (grid.getLocalBounds());
+    const auto markerRegion = juce::Rectangle<float> (8.0f, 8.0f).withCentre (marker).getSmallestIntegerContainer()
+                                  .translated (-rippleRegion.getX(), -rippleRegion.getY());
+    const auto snapshot = [&] { return grid.createComponentSnapshot (rippleRegion); };
+    const auto pixelsDiffer = [] (const juce::Image& first, const juce::Image& second, juce::Rectangle<int> area)
+    {
+        for (int y = area.getY(); y < area.getBottom(); ++y)
+            for (int x = area.getX(); x < area.getRight(); ++x)
+                if (first.getPixelAt (x, y) != second.getPixelAt (x, y))
+                    return true;
+        return false;
+    };
+    const auto hidden = snapshot();
+    grid.mouseMove (gridEvent (grid, edge.translated (loopStartsHere ? -2.0f : -8.0f, 0), edge, 0));
+    // Paint uses the elapsed hover time directly. Allow the 65 ms hover delay to pass before sampling.
+    juce::Thread::sleep (100);
+    const auto visible = snapshot();
+    const bool changed = pixelsDiffer (hidden, visible, markerRegion);
     const bool activeLeftInLoop = leftActive && !loopStartsHere;
     const int activeSteps = static_cast<int> (activeLeftInLoop) + static_cast<int> (rightActive) + static_cast<int> (distantActive);
     REQUIRE (changed == (activeSteps >= 2 && (activeLeftInLoop || rightActive)));
     if (changed)
     {
-        juce::Thread::sleep (125);
-        const auto nextFrame = grid.createComponentSnapshot (grid.getLocalBounds());
-        const auto rippleRegion = region.expanded (9);
+        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 1000.0;
         bool animated = false;
-        for (int y = rippleRegion.getY(); y < rippleRegion.getBottom(); ++y)
-            for (int x = rippleRegion.getX(); x < rippleRegion.getRight(); ++x)
-                animated = animated || visible.getPixelAt (x, y) != nextFrame.getPixelAt (x, y);
+        while (!animated && juce::Time::getMillisecondCounterHiRes() < deadline)
+        {
+            juce::Thread::sleep (20);
+            animated = pixelsDiffer (visible, snapshot(), visible.getBounds());
+        }
         CHECK (animated);
     }
     for (const float dx : { 8.0f, -8.0f, 2.0f })
     {
         grid.mouseMove (gridEvent (grid, edge.translated (loopStartsHere ? dx * 0.25f : dx, 0), edge, 0));
         grid.sync();
-        const auto moved = grid.createComponentSnapshot (grid.getLocalBounds());
-        for (int y = region.getY(); y < region.getBottom(); ++y)
-            for (int x = region.getX(); x < region.getRight(); ++x)
-                REQUIRE (moved.getPixelAt (x, y) == visible.getPixelAt (x, y));
+        REQUIRE_FALSE (pixelsDiffer (visible, snapshot(), markerRegion));
     }
     grid.mouseExit (gridEvent (grid, edge, edge, 0));
-    const auto exited = grid.createComponentSnapshot (grid.getLocalBounds());
-    for (int y = region.getY(); y < region.getBottom(); ++y)
-        for (int x = region.getX(); x < region.getRight(); ++x)
-            REQUIRE (exited.getPixelAt (x, y) == hidden.getPixelAt (x, y));
+    REQUIRE_FALSE (pixelsDiffer (hidden, snapshot(), markerRegion));
     if (activeSteps == 1 && !loopStartsHere)
     {
         const int leftButton = juce::ModifierKeys::leftButtonModifier;

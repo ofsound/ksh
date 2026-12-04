@@ -204,10 +204,16 @@ namespace ksh::ui
         void showCellPresets (PresetPress, bool touch);
         juce::Point<float> hoverPosition;
         double hoverMarkerStarted = 0.0;
+        static constexpr float hoverRippleMaxRadius = 13.5f;
+        static constexpr float hoverRippleStroke = 4.0f;
+        float hoverMarkerScale() const { return !layout.compact && !layout.usesTouchInspector() ? 2.0f : 1.0f; }
         juce::TimedCallback hoverMarkerTimer { [this]
         {
             if (hoverEdge)
-                repaint (juce::Rectangle<float> (34.0f, 34.0f).withCentre (hoverMarkerPoint()).getSmallestIntegerContainer());
+            {
+                const float radius = (hoverRippleMaxRadius + 0.5f * hoverRippleStroke) * hoverMarkerScale() + 1.0f;
+                repaint (juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (hoverMarkerPoint()).getSmallestIntegerContainer());
+            }
         } };
         bool pointerInGrid = false;
         bool rowOutlinesVisible = true;

@@ -1902,12 +1902,12 @@ namespace ksh::ui
             if (elapsed >= 0.0)
             {
                 const auto point = hoverMarkerPoint();
-                const float scale = !layout.compact && !layout.usesTouchInspector() ? 2.0f : 1.0f;
+                const float scale = hoverMarkerScale();
                 const float phase = static_cast<float> (std::fmod (elapsed, ripplePeriodMs) / ripplePeriodMs);
-                const float radius = (8.5f + phase * 5.0f) * scale;
+                const float radius = juce::jmap (phase, 8.5f, hoverRippleMaxRadius) * scale;
                 const auto ripple = juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (point);
                 g.setColour (Palette::accent.withAlpha (0.36f * (1.0f - phase)));
-                g.drawEllipse (ripple, 4.0f * scale);
+                g.drawEllipse (ripple, hoverRippleStroke * scale);
                 paintBrightRing (ripple, 1.75f * scale, 0.94f * (1.0f - phase));
                 paintMarker (point, scale);
             }
