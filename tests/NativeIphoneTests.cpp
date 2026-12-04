@@ -1,4 +1,5 @@
 #include <PluginEditor.h>
+#include <ui/KshFooterMenu.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -2147,8 +2148,15 @@ TEST_CASE ("A factory scale can be picked from the iPhone row settings", "[nativ
     editor.mouseDown (phoneEvent (item, point.toFloat(), point.toFloat()).getEventRelativeTo (&editor));
     REQUIRE (juce::Component::getCurrentlyModalComponent() == popup);
     REQUIRE (scale.isShowing());
+    const auto popupCompletionPending = [&scale] { return scale.getProperties().contains (anchoredPopupProperty); };
+    REQUIRE (popupCompletionPending());
     REQUIRE (major->getActions().invoke (juce::AccessibilityActionType::press));
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+    CHECK (juce::Component::getCurrentlyModalComponent() == nullptr);
+    // JUCE leaves modal state before delivering the result callback.
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+    while (popupCompletionPending() && juce::Time::getMillisecondCounterHiRes() < deadline)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    REQUIRE_FALSE (popupCompletionPending());
     CHECK (scale.getButtonText() == "Major");
     CHECK (scale.isShowing());
     CHECK (captureScale (editor.controller.state.playback.channels) != before);
