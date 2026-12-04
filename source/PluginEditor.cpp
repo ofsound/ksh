@@ -754,6 +754,8 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
     // Below half the full layout width, compact keeps controls larger in tall AUv3 panes.
     const bool narrowTablet = hostedTablet && available.getWidth() < ksh::ui::Layout::fullWidth / 2.0f;
     const bool compact = mobile && (shortLandscape || narrowTablet);
+    if (compact && hostedTablet && juce::jmin (available.getWidth(), available.getHeight()) > 12.0f)
+        available = available.reduced (6.0f);
     if (compact && onPhone)
     {
         available.removeFromTop (juce::jmin (10.0f, available.getHeight() * 0.05f));
@@ -764,15 +766,20 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
             available = available.withY (centreY - halfHeight).withHeight (2.0f * halfHeight);
     }
     int compactWidth = juce::jmax (compactMinWidth, juce::roundToInt (available.getWidth()));
-    const int compactHeight = juce::jlimit (compactMinHeight, compactMaxHeight, juce::roundToInt (available.getHeight()));
+    int compactHeight = juce::jlimit (compactMinHeight, compactMaxHeight, juce::roundToInt (available.getHeight()));
     if (compact && hostedTablet)
     {
+        if (shortLandscape)
+            compactHeight = juce::jmin (compactMaxHeight, juce::jmax (compactHeight,
+                juce::roundToInt (available.getHeight() * static_cast<float> (compactWidth) / available.getWidth())));
         // Give the grid the full host width at the same scale as the controls.
         const float compactScale = juce::jmin (available.getWidth() / static_cast<float> (compactWidth),
                                                available.getHeight() / static_cast<float> (compactHeight));
         compactWidth = juce::roundToInt (available.getWidth() / compactScale);
     }
-    nativeView->setCompactViewport (compact, compactWidth, compactHeight, onPhone);
+    const float compactScale = juce::jmin (available.getWidth() / static_cast<float> (compactWidth),
+                                           available.getHeight() / static_cast<float> (compactHeight));
+    nativeView->setCompactViewport (compact, compactWidth, compactHeight, onPhone, available.getWidth(), compactScale);
     const auto& layout = nativeView->layout;
     const int nativeWidth = juce::roundToInt (layout.width()), nativeHeight = juce::roundToInt (layout.height());
     const float width = static_cast<float> (nativeWidth), height = static_cast<float> (nativeHeight);

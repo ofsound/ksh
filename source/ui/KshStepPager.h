@@ -5,18 +5,20 @@
 
 namespace ksh::ui
 {
-    class StepPager final : public juce::Component, public juce::SettableTooltipClient
+    class StepPager final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
     {
     public:
         explicit StepPager (const EditorController&);
 
         std::function<void (int firstPage, int pageSpan)> onRangeChanged;
         std::function<void()> onFollowToggled;
+        std::function<void()> onLoopToggled;
 
         static int widthForPages (int pages) { return pages * pageWidth + 2 * outlinePadding + Layout::touchTarget; }
-        void sync (const Layout&, bool follow);
+        void sync (const Layout&, bool follow, bool loopPlayback);
+        void setHeaderStyle (bool);
         void updatePlayback (int stepOneBased);
-        bool isInteracting() const { return press.has_value(); }
+        bool isInteracting() const { return press.has_value() || pendingClick.has_value(); }
 
         void paint (juce::Graphics&) override;
         void resized() override;
@@ -43,6 +45,7 @@ namespace ksh::ui
             juce::MouseInputSource pointer;
             int target;
             bool dragged = false;
+            bool toggleLoop = false;
         };
         struct FollowButton final : juce::Button
         {
@@ -52,7 +55,11 @@ namespace ksh::ui
 
         static constexpr int pageWidth = Layout::touchTarget + 8;
         static constexpr int outlinePadding = 2;
+        int tileWidth() const;
+        int followWidth() const { return headerStyle ? 36 : Layout::touchTarget; }
         int targetAt (int x) const;
+        bool inView (int page) const { return page >= firstPage && page < firstPage + visiblePages; }
+        void timerCallback() override;
         void paintPage (juce::Graphics&, int pageIndex, bool inView);
 
         const EditorController& controller;
@@ -66,9 +73,10 @@ namespace ksh::ui
         };
         std::array<Row, Constants::maxChannels> rows;
         std::optional<Press> press;
+        std::optional<int> pendingClick;
         int stepCount = 0, rowCount = 0, source = -1, firstPage = 0, visiblePages = 1;
         uint64_t epoch = 0;
         int playingStep = -1, hovered = -1;
-        bool following = false;
+        bool following = false, looping = false, headerStyle = false, singlePageOnly = false;
     };
 }

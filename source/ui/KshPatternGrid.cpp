@@ -31,25 +31,6 @@ namespace ksh::ui
             return PlaybackMode::normal;
         }
 
-        struct RhythmPreset
-        {
-            const char* label;
-            double beats; // Zero means a single step at the current grid division.
-            int split;
-        };
-        constexpr std::array rhythmPresets {
-            RhythmPreset { "16th triplet", 0.5, 3 },
-            RhythmPreset { "8th triplet", 1.0, 3 },
-            RhythmPreset { "Quarter triplet", 2.0, 3 },
-            RhythmPreset { "2-hit roll", 0.0, 2 },
-            RhythmPreset { "3-hit roll", 0.0, 3 },
-            RhythmPreset { "4-hit roll", 0.0, 4 }
-        };
-        int spanForPreset (const RhythmPreset& preset, double beatsPerStep)
-        {
-            return preset.beats == 0.0 ? 1 : gridSpanForBeats (preset.beats, beatsPerStep);
-        }
-
         void paintInsetEdge (juce::Graphics& g, juce::Rectangle<float> bounds)
         {
             g.setColour (Palette::app.withAlpha (0.22f));
@@ -85,10 +66,11 @@ namespace ksh::ui
             return body.withX (body.getX() + static_cast<float> (part) * width).withWidth (width);
         }
 
-        juce::Rectangle<float> probabilityTrack (juce::Rectangle<float> body, bool split)
+        juce::Rectangle<float> probabilityTrack (juce::Rectangle<float> body, bool split, bool showCycleStrip)
         {
             const float inset = split ? juce::jmin (4.0f, body.getWidth() * 0.20f) : 4.0f;
-            return body.reduced (inset, 3).withBottom (cycleStripBounds (body).getY() - 3.0f);
+            auto track = body.reduced (inset, 3);
+            return showCycleStrip ? track.withBottom (cycleStripBounds (body).getY() - 3.0f) : track;
         }
 
         juce::Rectangle<int> stepPopupBounds (juce::Rectangle<int> step, juce::Rectangle<int> available, int width, int height)
@@ -288,7 +270,7 @@ namespace ksh::ui
             {
                 auto* item = items[i];
                 const auto& preset = rhythmPresets[static_cast<size_t> (i)];
-                const int length = spanForPreset (preset, owner.controller.state.playback.beatsPerStep);
+                const int length = preset.span (owner.controller.state.playback.beatsPerStep);
                 const bool enabled = allowedSpan (length);
                 item->setAccent (colour);
                 item->setEnabled (enabled);
@@ -394,7 +376,7 @@ namespace ksh::ui
         {
             auto& editor = owner.controller;
             editor.refresh();
-            const int length = spanForPreset (preset, editor.state.playback.beatsPerStep);
+            const int length = preset.span (editor.state.playback.beatsPerStep);
             const auto canApply = [&] { return isVisible() && targetsAreCurrent() && allowedSpan (length); };
             if (editor.editing() || !canApply())
                 return;
@@ -511,7 +493,6 @@ namespace ksh::ui
     {
         setWantsKeyboardFocus (true);
         setTitle ("Pattern grid");
-        setDescription ("Use the arrow keys to move between steps and Return to toggle a step. Select with Shift-click or a long press.");
         setTooltip ("Drag an active step edge for a velocity line. Double-click a step edge or double-tap a loop-edge gutter to draw velocity.");
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
             for (int step = 0; step < Constants::maxSteps; ++step)
@@ -617,7 +598,8 @@ namespace ksh::ui
             return;
 
         const bool power = control == RowControl::power;
-        const bool extendSolo = power && controller.keyboardModifiersEnabled && event.mods.isShiftDown();
+        const bool extendSolo = power && (layout.usesTouchInspector() ? controller.useHeldSelect()
+                                         : controller.keyboardModifiersEnabled && event.mods.isShiftDown());
         rowSwipe = RowSwipe { event.source, channel, controller.source(), controller.state.documentEpoch, control, extendSolo };
         if (!power)
             return;
@@ -1093,7 +1075,7 @@ namespace ksh::ui
     std::optional<PatternGrid::VelocityEdge> PatternGrid::velocityEdgeAt (juce::Point<float> point, bool touch) const
     {
         const int channel = layout.channelAtY (point.y);
-        if (layout.compact || channel < 0)
+        if (!layout.hasVelocityLines() || channel < 0)
             return {};
         const auto loop = controller.loop (channel);
         int hits = 0;
@@ -1195,7 +1177,7 @@ namespace ksh::ui
                 }
             }
             // On a tablet, a hold at a split divider selects the clip. Dividers still snap line ends.
-            if (active && !(start && touch && layout.touchRows && !layout.compact))
+            if (active && !(start && touch && layout.touchRows && layout.hasVelocityLines()))
             {
                 const auto roll = controller.splitCount (location);
                 if (roll < 2)
@@ -1279,6 +1261,9 @@ namespace ksh::ui
     }
     void PatternGrid::sync()
     {
+        setDescription (controller.keyboardModifiersEnabled
+            ? "Use arrows to move, Return to toggle, and Shift-click or hold to select steps."
+            : "Select steps with Select mode or a long press.");
         const auto& p = controller.state.playback;
         const std::pair swing { p.swing, p.swingSubdivisionIndex };
         const bool swingChanged = displayedSwing != swing;
@@ -1346,7 +1331,7 @@ namespace ksh::ui
             r.label.setTooltip (channel.controller ? "Edit CC row settings."
                 : layout.compactOnPhone ? "Triggers this row. Records when armed."
                                                         : "Tap to trigger this row. Right-click or hold to choose its color.");
-            r.label.setColour (juce::TextButton::textColourOffId, Palette::channel (ch, controller.drumColors));
+            updateRowControlColours (ch);
             r.note.setVisible (visible && !layout.compact);
             r.more.setVisible (visible && layout.compact);
             r.note.setValue (channel.controller ? channel.ccNumber : channel.note);
@@ -1388,8 +1373,9 @@ namespace ksh::ui
                 r.mute.repaint();
             }
             const juce::String muteTip = solo.any() ? "Click to exit solo." : "Click to toggle this row. Drag to set a range and drag back to shrink it.";
-            r.mute.setTooltip (layout.compactOnPhone ? muteTip : muteTip + " Hold to solo."
-                + (controller.keyboardModifiersEnabled ? " Shift-click to add or remove a row from the solo group." : ""));
+            r.mute.setTooltip (muteTip + (layout.compactOnPhone ? "" : " Hold to solo.")
+                + (layout.usesTouchInspector() ? " Hold Select while tapping to add or remove this row from the solo group."
+                   : controller.keyboardModifiersEnabled ? " Shift-click to add or remove this row from the solo group." : ""));
         }
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
         {
@@ -1546,6 +1532,7 @@ namespace ksh::ui
         constexpr float moveSourceOpacity = 0.12f;
         const auto selectedSplit = layer == Layer::chance ? controller.selectedSplitCycle() : std::nullopt;
         const bool graphicalValues = controller.graphicalCellValues;
+        const bool showCycleStrip = layout.showsGridCycleStrip();
         const auto chanceTrackTint = Palette::shadeBackground (juce::Colour (0xff101212)).withAlpha (0.92f);
         if (!graphicalValues && (layer == Layer::chance || layer == Layer::nudge))
             prepareProbabilityLabels (valueSize * 0.78f);
@@ -1563,13 +1550,10 @@ namespace ksh::ui
         const auto paintChance = [&] (juce::Rectangle<float> r, int probability, int cycle, int mask, juce::Colour foreground, float pulse, bool split)
         {
             probability = juce::jlimit (0, 100, probability);
-            auto strip = cycleStripBounds (r);
-            if (split && r.getWidth() < 24.0f)
-                strip = strip.withX (r.getX() + r.getWidth() * 0.15f).withWidth (r.getWidth() * 0.70f);
             const auto& label = probabilityLabels[static_cast<size_t> (probability)];
             if (graphicalValues || (split && label.width + 4.0f > r.getWidth()))
             {
-                const auto track = probabilityTrack (r, split);
+                const auto track = probabilityTrack (r, split, showCycleStrip);
                 if (!track.isEmpty())
                 {
                     const float level = static_cast<float> (probability) / 100.0f;
@@ -1592,10 +1576,17 @@ namespace ksh::ui
             else
             {
                 g.setColour (Palette::app);
+                const float labelY = r.getCentreY() - (showCycleStrip ? r.getHeight() * chanceCycleHeightIncrease * 0.5f + 3.0f : 0.0f);
                 label.glyphs.draw (g, juce::AffineTransform::translation (r.getCentreX() - label.width * 0.5f,
-                                         r.getCentreY() - r.getHeight() * chanceCycleHeightIncrease * 0.5f - 3.0f + probabilityBaseline));
+                                         labelY + probabilityBaseline));
             }
-            paintCycle (strip, cycle, mask, foreground, split);
+            if (showCycleStrip)
+            {
+                auto strip = cycleStripBounds (r);
+                if (split && r.getWidth() < 24.0f)
+                    strip = strip.withX (r.getX() + r.getWidth() * 0.15f).withWidth (r.getWidth() * 0.70f);
+                paintCycle (strip, cycle, mask, foreground, split);
+            }
         };
         const auto paintHit = [&] (const Cell& cell, juce::Rectangle<float> r, juce::Colour colour, int span, float pulse, float slotX, bool cc)
         {
@@ -1732,9 +1723,9 @@ namespace ksh::ui
             g.reduceClipRegion (juce::Rectangle<float> (layout.gridLeft(), frame.getY() - selectionGlowExtent, layout.gridWidth(), frame.getHeight() + selectionGlowExtent * 2).getSmallestIntegerContainer());
             juce::Path outline;
             outline.addRoundedRectangle (frame, corner);
-            if (active)
             {
-                selectionGlow.setColor (Palette::channel (channel, controller.drumColors).brighter (0.3f).withAlpha (muted ? 0.20f : 0.92f), 0);
+                const float glowAlpha = (muted ? 0.20f : 0.92f) * (active ? 1.0f : 0.5f);
+                selectionGlow.setColor (Palette::channel (channel, controller.drumColors).brighter (0.3f).withAlpha (glowAlpha), 0);
                 // Keep the cell interior clear while drawing the outer halo.
                 const juce::Graphics::ScopedSaveState glowClip (g);
                 juce::Path exterior;
@@ -1744,7 +1735,8 @@ namespace ksh::ui
                 g.reduceClipRegion (exterior);
                 selectionGlow.render (g, outline);
             }
-            g.setColour (Palette::text.withAlpha (active ? (muted ? 0.40f : 0.9f) : (muted ? 0.16f : 0.34f)));
+            const float outlineAlpha = std::lerp (muted ? 0.16f : 0.34f, muted ? 0.40f : 0.90f, active ? 1.0f : 0.5f);
+            g.setColour (Palette::text.withAlpha (outlineAlpha));
             g.drawRoundedRectangle (frame, corner, 1.0f);
         };
         const auto paintSelection = [&] (int ch, LoopRange range, bool muted)
@@ -1884,7 +1876,7 @@ namespace ksh::ui
                         || (drag == Drag::none && pointerInGrid && layout.channelAtY (hoverPosition.y) == ch
                             && loopHandleAt (hoverPosition) == end);
                     paintLengthGrip (g, bounds.withSizeKeepingCentre (bounds.getWidth(), brace.getHeight() - 6),
-                                     highlighted ? Palette::accent : Palette::text);
+                                     highlighted ? Palette::accent : Palette::text, 1.0f, Palette::accent);
                 }
             }
         }
@@ -1895,12 +1887,13 @@ namespace ksh::ui
             g.setGradientFill ({ white.withAlpha (opacity), bounds.getTopLeft(), tint.withAlpha (opacity), bounds.getBottomRight(), false });
             g.drawEllipse (bounds, width);
         };
-        const auto paintMarker = [&g, &paintBrightRing] (juce::Point<float> point)
+        const auto paintMarker = [&g, &paintBrightRing] (juce::Point<float> point, float scale = 1.0f)
         {
-            const auto bounds = juce::Rectangle<float> (10.0f, 10.0f).withCentre (point);
+            const float diameter = 10.0f * scale;
+            const auto bounds = juce::Rectangle<float> (diameter, diameter).withCentre (point);
             g.setColour (Palette::app);
-            g.fillEllipse (bounds.expanded (1.5f));
-            paintBrightRing (bounds, 2.25f, 1.0f);
+            g.fillEllipse (bounds.expanded (1.5f * scale));
+            paintBrightRing (bounds, 2.25f * scale, 1.0f);
         };
         if (drag == Drag::none && hoverEdge && velocityHintAt (hoverPosition) == hoverEdge)
         {
@@ -1909,13 +1902,14 @@ namespace ksh::ui
             if (elapsed >= 0.0)
             {
                 const auto point = hoverMarkerPoint();
+                const float scale = !layout.compact && !layout.usesTouchInspector() ? 2.0f : 1.0f;
                 const float phase = static_cast<float> (std::fmod (elapsed, ripplePeriodMs) / ripplePeriodMs);
-                const float radius = 8.5f + phase * 5.0f;
+                const float radius = (8.5f + phase * 5.0f) * scale;
                 const auto ripple = juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (point);
                 g.setColour (Palette::accent.withAlpha (0.36f * (1.0f - phase)));
-                g.drawEllipse (ripple, 4.0f);
-                paintBrightRing (ripple, 1.75f, 0.94f * (1.0f - phase));
-                paintMarker (point);
+                g.drawEllipse (ripple, 4.0f * scale);
+                paintBrightRing (ripple, 1.75f * scale, 0.94f * (1.0f - phase));
+                paintMarker (point, scale);
             }
         }
         if (drag == Drag::velocityLine && anchor.valid())
@@ -1942,7 +1936,11 @@ namespace ksh::ui
                 juce::jlimit (row.getY(), row.getBottom(), current.y));
             paintMarker (start);
             if (std::abs (end.x - start.x) >= 1.0f)
+            {
+                g.setColour (Palette::accent.withAlpha (0.75f));
+                g.drawLine ({ start, end }, 1.5f);
                 paintMarker (end);
+            }
         }
         if (drag == Drag::marquee)
         {
@@ -2126,10 +2124,21 @@ namespace ksh::ui
             repaint();
     }
 
+    void PatternGrid::updateRowControlColours (int channel)
+    {
+        auto& row = rows[static_cast<size_t> (channel)];
+        const auto accent = Palette::channel (channel, controller.drumColors);
+        row.label.setColour (juce::TextButton::textColourOffId, accent);
+        if (layout.phoneRowControls)
+            row.more.setColour (juce::TextButton::buttonOnColourId, accent);
+        else
+            row.more.removeColour (juce::TextButton::buttonOnColourId);
+    }
+
     void PatternGrid::refreshAccent()
     {
-        for (size_t ch = 0; ch < rows.size(); ++ch)
-            rows[ch].label.setColour (juce::TextButton::textColourOffId, Palette::channel (static_cast<int> (ch), controller.drumColors));
+        for (int ch = 0; ch < Constants::maxChannels; ++ch)
+            updateRowControlColours (ch);
         if (presetMenu != nullptr)
             presetMenu->refresh();
         repaint();
@@ -2216,7 +2225,7 @@ namespace ksh::ui
         if (popup)
         {
             lastHandleClick.reset();
-            if (layout.compactOnPhone)
+            if (layout.usesTouchInspector())
                 return;
             const PresetPress press { cellAt (e.position), e.position, controller.source(), controller.state.documentEpoch, true };
             if (canSetPreset (press) && !loopHandleAt (e.position))
@@ -2250,7 +2259,7 @@ namespace ksh::ui
             pointerInGrid = false;
         const auto handle = loopHandleAt (e.position);
         const PresetPress press { anchor, origin, controller.source(), controller.state.documentEpoch };
-        if (touch && !handle && !dismissSelectionOnClick)
+        if (touch && !layout.usesTouchInspector() && !handle && !dismissSelectionOnClick)
         {
             auto heldPress = press;
             heldPress.allowEmpty = true;
@@ -2287,7 +2296,11 @@ namespace ksh::ui
         }
         lastHandleClick.reset();
         const bool velocityEdges = dragLayer == Layer::velocity && initialSelection.none() && !additive;
-        if (velocityEdges && (pendingVelocityEdge = velocityEdgeAt (e.position, touch)))
+        auto emptyPress = press;
+        emptyPress.allowEmpty = true;
+        const bool addTouchStep = touch && layout.usesTouchInspector() && velocityEdges && !isCopyMode()
+            && !controller.editing() && !controller.cell (anchor).enabled && canSetPreset (emptyPress);
+        if (velocityEdges && !addTouchStep && (pendingVelocityEdge = velocityEdgeAt (e.position, touch)))
         {
             const auto loop = controller.loop (row);
             if (isVelocityGutter (*pendingVelocityEdge, origin.x))
@@ -2358,7 +2371,14 @@ namespace ksh::ui
         if (e.mods.isLeftButtonDown() && !dismissSelectionOnClick && !additive && !isCopyMode() && !cyclePress && !pendingVelocityEdge)
         {
             startTimer (selectionDelay);
-            if (layout.touchRows && presetPress && !original.enabled && !controller.editing())
+            if (addTouchStep)
+            {
+                toggleCellsFromClick (anchor, false);
+                controller.flush();
+                addedTouchStep = controller.editing() && controller.cell (anchor).enabled;
+                controller.notify();
+            }
+            else if (layout.usesTouchInspector() && !original.enabled && !controller.editing())
             {
                 // Show the step while the tap, swipe and hold gestures are still being resolved.
                 touchStepPreview = anchor;
@@ -2402,6 +2422,8 @@ namespace ksh::ui
         current = origin;
         drag = Drag::none;
         updateSelection();
+        if (addedTouchStep)
+            controller.commit();
     }
     void PatternGrid::updateSelection()
     {
@@ -2489,6 +2511,8 @@ namespace ksh::ui
 
     bool PatternGrid::cycleStripContains (Location location, juce::Point<float> position) const
     {
+        if (!layout.showsGridCycleStrip())
+            return false;
         const auto body = cellBounds (location);
         const auto artwork = layout.cellArtwork (body);
         if (controller.splitCount (location) > 1)
@@ -2561,7 +2585,8 @@ namespace ksh::ui
             }
             else
             {
-                const auto track = probabilityTrack (layout.cellArtwork (cellBounds (splitPress->target.location)), true);
+                const auto track = probabilityTrack (layout.cellArtwork (cellBounds (splitPress->target.location)), true,
+                                                     layout.showsGridCycleStrip());
                 const float sensitivity = juce::jmax (0.30f, track.getHeight() / 100.0f);
                 setSplitProbability (splitPress->target.location, splitPress->index, splitPress->value + dragOffset (-delta.y, sensitivity));
             }
@@ -2784,7 +2809,7 @@ namespace ksh::ui
             if (origin.getDistanceFrom (current) < (selectedAtStart ? 5.0f : 4.0f))
                 return;
             const auto edge = std::exchange (pendingVelocityEdge, std::nullopt);
-            const bool tabletTouch = !e.source.isMouse() && layout.touchRows && !layout.compact;
+            const bool tabletTouch = !e.source.isMouse() && layout.touchRows && layout.hasVelocityLines();
             if (edge && (!tabletTouch || isVelocityGutter (*edge, origin.x)))
                 beginVelocityLine (*edge);
             else
@@ -2902,6 +2927,7 @@ namespace ksh::ui
         if (!gesturePointer || *gesturePointer != e.source)
             return;
         gesturePointer.reset();
+        const bool alreadyAdded = std::exchange (addedTouchStep, false);
 
         stopTimer();
         updateVelocityAnchorPulse (true);
@@ -2990,7 +3016,7 @@ namespace ksh::ui
             copySelection = false;
             controller.cancelSelect();
         }
-        else if (drag == Drag::pending && anchor.valid() && !(selectedAtStart && isCopyMode()))
+        else if (drag == Drag::pending && anchor.valid() && !alreadyAdded && !(selectedAtStart && isCopyMode()))
         {
             if (selectedAtStart && additive)
             {
@@ -3013,6 +3039,7 @@ namespace ksh::ui
     void PatternGrid::cancelGesture()
     {
         gesturePointer.reset();
+        addedTouchStep = false;
         const bool chanceWasHeld = std::exchange (controller.chanceHeld, false);
         stopTimer();
         pendingVelocityEdge.reset();

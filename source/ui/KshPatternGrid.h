@@ -147,6 +147,7 @@ namespace ksh::ui
         std::optional<juce::MouseInputSource> gesturePointer;
         Location anchor, target;
         Location touchStepPreview;
+        bool addedTouchStep = false;
         void clearTouchStepPreview();
         void cancelTouchStepPress();
         struct VelocityEdge
@@ -263,6 +264,7 @@ namespace ksh::ui
         int lineVelocity = 100;
         int valueStep = 0, valueVelocity = 100;
         float valueX = 0;
+        void updateRowControlColours (int channel);
         void updateSelection();
         int velocityAtY (float) const;
         std::optional<bool> loopHandleAt (juce::Point<float>) const;

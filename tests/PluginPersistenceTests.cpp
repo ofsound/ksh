@@ -821,6 +821,18 @@ TEST_CASE ("Project browser breadcrumbs and history navigate folders and restore
     CHECK (button ("Parent folders")->isVisible());
     REQUIRE (button ("Final folder (current location)") != nullptr);
     CHECK (button ("Final folder (current location)")->isVisible());
+    browser.dismiss();
+
+    ksh::ui::ProjectBrowser::StorageLocations storage;
+    storage.projectsName = "Documents / ofsound / KSH";
+    storage.chooseCloudFolder = [] (auto) {};
+    browser.open (root, {}, std::nullopt, enumerate, {}, {}, false, {}, root, storage);
+    auto* localRoot = dynamic_cast<juce::TextButton*> (button ("Local Projects (current location)"));
+    REQUIRE (localRoot != nullptr);
+    CHECK (localRoot->isVisible());
+    CHECK (localRoot->getDescription() == storage.projectsName);
+    CHECK (localRoot->getTooltip().isEmpty());
+    CHECK (localRoot->getWidth() > 160);
 }
 
 TEST_CASE ("The project browser remembers favorites and protects unsaved changes", "[plugin][persistence][project-browser]")
@@ -897,11 +909,22 @@ TEST_CASE ("The project browser remembers favorites and protects unsaved changes
     CHECK (description->getText() == "No description");
     CHECK (list->getBottom() - description->getBottom() >= 42);
     auto* open = findButton (browser, "OPEN");
+    auto* cancel = findButton (browser, "CANCEL");
     REQUIRE (open != nullptr);
+    REQUIRE (cancel != nullptr);
     REQUIRE (open->isEnabled());
+    CHECK (open->getWidth() == cancel->getWidth());
+    const auto openBounds = open->getBounds();
     open->onClick();
     CHECK (opened == juce::File());
     CHECK (open->getButtonText() == "DISCARD AND OPEN");
+    CHECK (open->getWidth() > cancel->getWidth());
+    CHECK (open->getRight() == openBounds.getRight());
+    const int selectedRow = list->getSelectedRow();
+    list->deselectAllRows();
+    CHECK (open->getBounds() == openBounds);
+    list->selectRow (selectedRow);
+    open->onClick();
     open->onClick();
     CHECK (opened == project);
     CHECK_FALSE (browser.isVisible());

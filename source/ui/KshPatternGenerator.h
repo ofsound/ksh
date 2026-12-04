@@ -280,26 +280,50 @@ namespace ksh::ui
         }
     };
 
-    class PatternXYPad : public juce::Component
+    class PatternGenerator
     {
     public:
         int rowLimit = 8;
-        bool inlineLayout = false;
-        explicit PatternXYPad (EditorController& c) : controller (c)
+        explicit PatternGenerator (EditorController& c) : controller (c) {}
+        ~PatternGenerator() { cancelGesture(); }
+        float getDensity() const { return density; }
+        float getChaos() const { return variation; }
+
+        void beginGesture()
         {
-            setTitle ("Drum pattern density and variation");
-            setDescription ("Left to right adjusts density. Bottom to top adjusts variation.");
-            setWantsKeyboardFocus (true);
-            setMouseCursor (juce::MouseCursor::CrosshairCursor);
+            if (controller.source() < 0)
+                return;
+            controller.commit();
+            controller.begin ("Generate drum pattern");
+            gesture = Gesture { controller.source(), controller.processor.getUiBridge().getDocumentEpoch() };
         }
-        ~PatternXYPad() override { cancelGesture(); }
+        void updateGesture (float nextDensity, float nextChaos)
+        {
+            if (!gestureIsCurrent())
+                return;
+            if (controller.state.playback.generationMode != GenerationMode::staticSource)
+                controller.command ("mode", { "static" });
+            density = nextDensity;
+            variation = nextChaos;
+            generate();
+        }
+        void endGesture()
+        {
+            const bool current = gestureIsCurrent();
+            gesture.reset();
+            if (current)
+            {
+                controller.commit();
+                controller.notify();
+            }
+        }
         void cancelGesture()
         {
-            if (std::exchange (dragging, false) && controller.editing())
+            const bool current = gestureIsCurrent();
+            gesture.reset();
+            if (current)
                 controller.cancel();
         }
-        void visibilityChanged() override { if (!isVisible()) cancelGesture(); }
-        bool hitTest (int x, int y) override { return padBounds().contains (static_cast<float> (x), static_cast<float> (y)); }
         void selectGroove (int next)
         {
             groove = next;
@@ -309,6 +333,12 @@ namespace ksh::ui
         {
             seed = static_cast<uint32_t> (juce::Random::getSystemRandom().nextInt());
             regenerate ("Reseed drum groove");
+        }
+    private:
+        bool gestureIsCurrent() const
+        {
+            return gesture && controller.editing() && gesture->source == controller.source()
+                && gesture->epoch == controller.processor.getUiBridge().getDocumentEpoch();
         }
         void regenerate (const juce::String& action)
         {
@@ -321,77 +351,6 @@ namespace ksh::ui
             generate();
             controller.commit();
         }
-        void paint (juce::Graphics& g) override
-        {
-            const auto area = padBounds();
-            g.setColour (Palette::shell);
-            g.fillRoundedRectangle (area, 8);
-            g.setColour (Palette::border.withAlpha (0.6f));
-            for (int i = 1; i < 4; ++i)
-            {
-                const float fraction = static_cast<float> (i) / 4.0f;
-                g.drawVerticalLine (juce::roundToInt (area.getX() + area.getWidth() * fraction), area.getY(), area.getBottom());
-                g.drawHorizontalLine (juce::roundToInt (area.getY() + area.getHeight() * fraction), area.getX(), area.getRight());
-            }
-            g.drawRoundedRectangle (area.reduced (0.5f), 8, 1);
-            const auto point = juce::Point<float> (area.getX() + density * area.getWidth(), area.getBottom() - variation * area.getHeight());
-            const float halo = inlineLayout ? 13.0f : 22.0f;
-            const float radius = inlineLayout ? 5.0f : 8.0f;
-            g.setColour (Palette::accent.withAlpha (0.15f));
-            g.fillEllipse (point.x - halo, point.y - halo, 2 * halo, 2 * halo);
-            g.setColour (Palette::accent);
-            g.fillEllipse (point.x - radius, point.y - radius, 2 * radius, 2 * radius);
-            g.setColour (Palette::text);
-            g.drawEllipse (point.x - radius, point.y - radius, 2 * radius, 2 * radius, 1.5f);
-            if (inlineLayout)
-            {
-                auto labels = area.reduced (8.0f, 0.0f);
-                text (g, "Sparse", labels.removeFromLeft (50.0f), 11.0f, Palette::muted, false, juce::Justification::centredLeft);
-                text (g, "Dense", labels.removeFromRight (50.0f), 11.0f, Palette::muted, false, juce::Justification::centredRight);
-                text (g, "Chaotic", labels.removeFromTop (14.0f), 10.0f, Palette::muted);
-                text (g, "Basic", labels.removeFromBottom (14.0f), 10.0f, Palette::muted);
-                return;
-            }
-            text (g, "Chaotic", { area.getX(), 0, area.getWidth(), 22 }, 14, Palette::muted);
-            text (g, "Basic", { area.getX(), area.getBottom() + 4, area.getWidth(), 22 }, 14, Palette::muted);
-            text (g, "Sparse", { area.getX() + 10, area.getBottom() - 28, 80, 22 }, 14, Palette::muted, false, juce::Justification::centredLeft);
-            text (g, "Dense", { area.getRight() - 90, area.getBottom() - 28, 80, 22 }, 14, Palette::muted, false, juce::Justification::centredRight);
-        }
-        void mouseDown (const juce::MouseEvent& event) override
-        {
-            if (!event.mods.isLeftButtonDown() || !padBounds().contains (event.position) || controller.source() < 0)
-                return;
-            controller.commit();
-            controller.begin ("Generate drum pattern");
-            controller.command ("mode", { "static" });
-            source = controller.source();
-            epoch = controller.processor.getUiBridge().getDocumentEpoch();
-            dragging = true;
-            mouseDrag (event);
-        }
-        void mouseDrag (const juce::MouseEvent& event) override
-        {
-            if (!dragging)
-                return;
-            if (!controller.editing() || source != controller.source() || epoch != controller.processor.getUiBridge().getDocumentEpoch())
-            {
-                dragging = false;
-                return;
-            }
-            const auto area = padBounds();
-            density = std::round (juce::jlimit (0.0f, 1.0f, (event.position.x - area.getX()) / area.getWidth()) * 127.0f) / 127.0f;
-            variation = std::round (juce::jlimit (0.0f, 1.0f, (area.getBottom() - event.position.y) / area.getHeight()) * 127.0f) / 127.0f;
-            generate();
-        }
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            if (std::exchange (dragging, false))
-            {
-                controller.commit();
-                controller.notify();
-            }
-        }
-    private:
         void generate()
         {
             const auto& pattern = controller.state.playback;
@@ -425,20 +384,11 @@ namespace ksh::ui
                     generateRow (channel);
             controller.flush();
             controller.notify();
-            repaint();
         }
-        juce::Rectangle<float> padBounds() const
-        {
-            if (inlineLayout)
-                return getLocalBounds().toFloat().reduced (5.0f, 5.0f);
-            const auto bounds = getLocalBounds().toFloat().reduced (10, 26);
-            const auto side = juce::jmin (bounds.getWidth(), bounds.getHeight());
-            return bounds.withSizeKeepingCentre (side, side);
-        }
+        struct Gesture { int source; uint64_t epoch; };
         EditorController& controller;
-        bool dragging = false;
-        int source = -1, groove = 0;
-        uint64_t epoch = 0;
+        std::optional<Gesture> gesture;
+        int groove = 0;
         uint32_t seed = 0;
         float density = 0.4f, variation = 0.0f;
     };

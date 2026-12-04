@@ -337,12 +337,6 @@ namespace ksh::ui
             const auto r = panel.toFloat();
             if (!menuPage)
                 paintPopupPanel (g, panelOutline, accent, panelGlow);
-            if (menuPage)
-            {
-                const int dividerY = modeBounds.getBottom() + 2;
-                g.setColour (Palette::muted.withAlpha (0.40f));
-                g.fillRect (r.reduced (menuPage ? menuInset : contentInset, 0.0f).withY (static_cast<float> (dividerY)).withHeight (1.5f));
-            }
             if (controllerMode)
                 return;
             const auto noteName = juce::MidiMessage::getMidiNoteName (candidate, true, true, 4);

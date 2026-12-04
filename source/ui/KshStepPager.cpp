@@ -12,15 +12,17 @@ namespace ksh::ui
         setTitle ("Follow playback");
         setComponentID ("followPlayback");
         setClickingTogglesState (true);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
 
     void StepPager::FollowButton::paintButton (juce::Graphics& g, bool highlight, bool down)
     {
-        const auto face = getLocalBounds().toFloat().withSizeKeepingCentre (32.0f, pageArtworkHeight);
-        if (highlight || down || hasKeyboardFocus (false))
+        const auto face = getLocalBounds().toFloat().removeFromRight (28.0f)
+                              .withSizeKeepingCentre (28.0f, juce::jmin (pageArtworkHeight, getHeight() - 4.0f));
+        if (hasKeyboardFocus (false))
         {
-            g.setColour (Palette::controls.raised);
-            g.fillRoundedRectangle (face, 4.0f);
+            g.setColour (Palette::accent);
+            g.drawRoundedRectangle (face.reduced (0.5f), 4.0f, 1.0f);
         }
         juce::Path runner;
         runner.addEllipse (13.5f, 2.0f, 4.0f, 4.0f);
@@ -36,19 +38,23 @@ namespace ksh::ui
         runner.startNewSubPath (10.0f, 14.0f);
         runner.lineTo (6.5f, 19.0f);
         runner.lineTo (2.5f, 19.0f);
-        const auto artwork = face.withSizeKeepingCentre (24.0f, 24.0f);
-        g.setColour (getToggleState() ? Palette::accent : highlight ? Palette::text : Palette::muted);
-        g.strokePath (runner, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
-                      juce::AffineTransform::translation (artwork.getX(), artwork.getY()));
+        const auto centre = runner.getBounds().getCentre();
+        const auto placement = juce::AffineTransform::translation (-centre.x, -centre.y)
+                                   .scaled (20.0f / 24.0f)
+                                   .translated (face.getCentreX(), face.getCentreY());
+        g.setColour (getToggleState() ? Palette::accent : highlight || down ? Palette::text : Palette::muted);
+        g.strokePath (runner, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                      placement);
     }
 
     StepPager::StepPager (const EditorController& c) : controller (c)
     {
         setTitle ("Step pages");
         setComponentID ("stepPager");
-        setTooltip ("Click a page to show it. Drag across pages to zoom.");
+        setTooltip ("Click a page to show it. Drag across pages to zoom. Double-click a visible page to toggle looping.");
         setWantsKeyboardFocus (false);
         setMouseClickGrabsKeyboardFocus (false);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
         for (int i = 0; i < Layout::maxStepPages; ++i)
         {
             auto& target = pages[static_cast<size_t> (i)];
@@ -59,7 +65,7 @@ namespace ksh::ui
         follow.onClick = [this] { onFollowToggled(); };
     }
 
-    void StepPager::sync (const Layout& layout, bool followPlayback)
+    void StepPager::sync (const Layout& layout, bool followPlayback, bool loopPlayback)
     {
         const auto nextSource = controller.source();
         const auto nextEpoch = controller.state.documentEpoch;
@@ -68,11 +74,21 @@ namespace ksh::ui
         {
             press.reset();
             hovered = -1;
+            pendingClick.reset();
+            stopTimer();
         }
 
         const int totalPages = layout.stepPageCount();
+        if (std::exchange (singlePageOnly, layout.compact) != layout.compact)
+            setTooltip (singlePageOnly ? "Tap a page to show it. Double-tap the visible page to toggle looping."
+                                       : "Click a page to show it. Drag across pages to zoom. Double-click a visible page to toggle looping.");
         const int nextFirst = layout.firstStep / Layout::compactStepsPerPage;
         const int nextVisible = layout.visibleStepPages();
+        if (pendingClick && (firstPage != nextFirst || visiblePages != nextVisible))
+        {
+            pendingClick.reset();
+            stopTimer();
+        }
         std::array<Row, Constants::maxChannels> nextRows;
         for (int row = 0; row < layout.channels; ++row)
         {
@@ -92,14 +108,17 @@ namespace ksh::ui
         }
 
         const bool changed = structureChanged || firstPage != nextFirst || visiblePages != nextVisible
-            || following != followPlayback || rowCount != layout.channels || rows != nextRows;
+            || following != followPlayback || looping != loopPlayback || rowCount != layout.channels || rows != nextRows;
         stepCount = layout.steps;
+        if (structureChanged)
+            resized();
         rowCount = layout.channels;
         firstPage = nextFirst;
         visiblePages = nextVisible;
         source = nextSource;
         epoch = nextEpoch;
         following = followPlayback;
+        looping = loopPlayback;
         rows = nextRows;
 
         if (!changed)
@@ -120,7 +139,8 @@ namespace ksh::ui
         }
         setDescription ("Showing steps " + juce::String (firstPage * Layout::compactStepsPerPage + 1)
                         + " to " + juce::String (juce::jmin (stepCount, (firstPage + visiblePages) * Layout::compactStepsPerPage))
-                        + (following ? ". Playback follow on." : ". Playback follow off."));
+                        + (following ? ". Playback follow on." : ". Playback follow off.")
+                        + (looping ? " Looping visible steps." : ""));
         resized();
         repaint();
     }
@@ -132,18 +152,33 @@ namespace ksh::ui
             repaint();
     }
 
+    void StepPager::setHeaderStyle (bool value)
+    {
+        if (std::exchange (headerStyle, value) == value)
+            return;
+        resized();
+        repaint();
+    }
+
+    int StepPager::tileWidth() const
+    {
+        const int totalPages = juce::jmax (1, (stepCount + Layout::compactStepsPerPage - 1) / Layout::compactStepsPerPage);
+        return headerStyle ? juce::jmax (1, (getWidth() - followWidth() - 2 * outlinePadding) / totalPages) : pageWidth;
+    }
+
     void StepPager::resized()
     {
+        const int width = tileWidth();
         for (int i = 0; i < Layout::maxStepPages; ++i)
-            pages[static_cast<size_t> (i)].setBounds (outlinePadding + i * pageWidth, 0, pageWidth, getHeight());
-        follow.setBounds (getLocalBounds().removeFromRight (Layout::touchTarget));
+            pages[static_cast<size_t> (i)].setBounds (outlinePadding + i * width, 0, width, getHeight());
+        follow.setBounds (getLocalBounds().removeFromRight (followWidth()));
     }
 
     void StepPager::paintPage (juce::Graphics& g, int pageIndex, bool inView)
     {
         constexpr int stepsPerPage = Layout::compactStepsPerPage;
         const auto tile = pages[static_cast<size_t> (pageIndex)].getBounds().toFloat().reduced (3.0f, 0.0f);
-        const auto face = tile.withSizeKeepingCentre (tile.getWidth(), pageArtworkHeight);
+        const auto face = tile.withSizeKeepingCentre (tile.getWidth(), headerStyle ? 23.0f : pageArtworkHeight);
         const bool highlight = hovered == pageIndex;
         const auto surface = highlight ? Palette::controls.raised : Palette::controls.surface;
         g.setColour (surface.interpolatedWith (Palette::accent, inView ? 0.10f : 0.0f));
@@ -154,10 +189,12 @@ namespace ksh::ui
         const int start = pageIndex * stepsPerPage;
         const int length = juce::jmin (stepsPerPage, stepCount - start);
         const bool playing = playingStep >= start && playingStep < start + length;
-        auto body = face.reduced (4.0f);
-        text (g, juce::String (pageIndex + 1), body.removeFromLeft (14.0f), 13.0f,
+        auto body = face.reduced (headerStyle ? 2.5f : 4.0f);
+        text (g, juce::String (pageIndex + 1), body.removeFromLeft (headerStyle ? 9.0f : 14.0f), headerStyle ? 10.0f : 13.0f,
               playing ? Palette::accent.brighter (0.22f) : inView ? Palette::text : Palette::muted, true);
         const auto map = body.withTrimmedLeft (2.0f);
+        if (map.getWidth() < 6.0f)
+            return;
         const float stepWidth = map.getWidth() / stepsPerPage;
         const float rowHeight = map.getHeight() / static_cast<float> (juce::jmax (1, rowCount));
         g.setColour (Palette::app.withAlpha (0.56f));
@@ -174,7 +211,7 @@ namespace ksh::ui
             const float y = map.getY() + rowHeight * static_cast<float> (row) + 0.35f;
             for (int step = 0; step < length; ++step)
                 if (preview.hits.test (static_cast<size_t> (start + step)))
-                    g.fillRect (map.getX() + stepWidth * static_cast<float> (step) + 0.25f, y, stepWidth - 0.5f, rowHeight - 0.7f);
+                    g.fillRect (map.getX() + stepWidth * static_cast<float> (step), y, juce::jmax (0.35f, stepWidth - 0.5f), juce::jmax (0.4f, rowHeight - 0.7f));
         }
         if (playing)
         {
@@ -194,14 +231,14 @@ namespace ksh::ui
     {
         int first = firstPage;
         int last = firstPage + visiblePages - 1;
-        if (press && hovered >= 0)
+        if (press && press->dragged && hovered >= 0 && !singlePageOnly)
         {
             first = juce::jmin (press->target, hovered);
             last = juce::jmax (press->target, hovered);
         }
         const auto groupBounds = pages[static_cast<size_t> (first)].getBounds()
             .getUnion (pages[static_cast<size_t> (last)].getBounds()).toFloat().reduced (1.0f, 0.0f);
-        const auto pageGroup = groupBounds.withSizeKeepingCentre (groupBounds.getWidth(), pageArtworkHeight + 4.0f);
+        const auto pageGroup = groupBounds.withSizeKeepingCentre (groupBounds.getWidth(), headerStyle ? 27.0f : pageArtworkHeight + 4.0f);
         g.setColour (Palette::accent.withAlpha (0.16f));
         g.fillRoundedRectangle (pageGroup, 6.0f);
         for (int i = 0; i < Layout::maxStepPages && pages[static_cast<size_t> (i)].isVisible(); ++i)
@@ -213,7 +250,7 @@ namespace ksh::ui
 
     int StepPager::targetAt (int x) const
     {
-        return juce::jlimit (0, (stepCount - 1) / Layout::compactStepsPerPage, (x - outlinePadding) / pageWidth);
+        return juce::jlimit (0, (stepCount - 1) / Layout::compactStepsPerPage, (x - outlinePadding) / tileWidth());
     }
 
     void StepPager::mouseDown (const juce::MouseEvent& event)
@@ -221,7 +258,10 @@ namespace ksh::ui
         if (!event.mods.isLeftButtonDown() || press)
             return;
         hovered = targetAt (event.x);
-        press.emplace (Press { event.source, hovered });
+        const bool toggleLoop = event.getNumberOfClicks() == 2 && pendingClick == hovered && inView (hovered);
+        pendingClick.reset();
+        stopTimer();
+        press.emplace (Press { event.source, hovered, false, toggleLoop });
         repaint();
     }
 
@@ -241,12 +281,30 @@ namespace ksh::ui
         const auto gesture = *std::exchange (press, std::nullopt);
         const int target = targetAt (event.x);
         const bool inside = getLocalBounds().contains (event.getPosition()) && !follow.getBounds().contains (event.getPosition());
-        if (gesture.dragged)
-            onRangeChanged (juce::jmin (gesture.target, target), std::abs (target - gesture.target) + 1);
+        if (gesture.dragged && (!singlePageOnly || inside))
+            onRangeChanged (singlePageOnly ? target : juce::jmin (gesture.target, target), singlePageOnly ? 1 : std::abs (target - gesture.target) + 1);
         else if (inside && target == gesture.target)
-            onRangeChanged (target, 1);
+        {
+            if (gesture.toggleLoop)
+                onLoopToggled();
+            else if (inView (target))
+            {
+                // Keep the visible range intact until a possible second click has resolved.
+                pendingClick = target;
+                startTimer (juce::jmax (1, juce::MouseEvent::getDoubleClickTimeout() - event.getLengthOfMousePress()));
+            }
+            else
+                onRangeChanged (target, 1);
+        }
         hovered = inside && event.source.canHover() ? target : -1;
         repaint();
+    }
+
+    void StepPager::timerCallback()
+    {
+        stopTimer();
+        if (const auto target = std::exchange (pendingClick, std::nullopt))
+            onRangeChanged (*target, 1);
     }
 
     void StepPager::mouseMove (const juce::MouseEvent& event)
@@ -270,6 +328,8 @@ namespace ksh::ui
         if (!isVisible())
         {
             press.reset();
+            pendingClick.reset();
+            stopTimer();
             hovered = -1;
         }
     }

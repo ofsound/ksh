@@ -30,12 +30,9 @@ namespace
 constexpr auto virtualMidiOutputName = "KSH Output";
 constexpr auto preferredMidiOutputSetting = "kshPreferredMidiOutput";
 constexpr auto midiThruSetting = "kshMidiThru";
-constexpr auto midiThruMenuId = 10002;
+#if JUCE_IOS
 constexpr auto networkMidiOutputName = "Network Session";
 constexpr auto networkMidiOutputSetting = "kshNetworkMidiOutput";
-constexpr auto networkMidiOutputMenuId = 10000;
-#if JUCE_IOS
-constexpr auto bluetoothMidiMenuId = 10001;
 #endif
 
 }
@@ -191,6 +188,7 @@ private:
             updateMidiOutput();
            #endif
             plugin->showStandaloneMidiOutputMenu = [this] (Component& target) { showMidiOutputMenu (target); };
+            plugin->standaloneMidiMenuItems = [this] (Component& target) { return midiOutputItems (target, false); };
             plugin->standaloneMidiOutputName = [this]
             {
                #if JUCE_IOS
@@ -209,12 +207,13 @@ private:
             plugin->setStandaloneMidiOutput (nullptr);
             plugin->setStandaloneSync (nullptr);
             plugin->showStandaloneMidiOutputMenu = {};
+            plugin->standaloneMidiMenuItems = {};
             plugin->showStandaloneAudioSettings = {};
             plugin->standaloneMidiOutputName = {};
         }
     }
 
-    void showMidiOutputMenu (Component& target)
+    PopupMenu midiOutputItems (Component& target, bool popup)
     {
         auto destinations = MidiOutput::getAvailableDevices();
         auto localSelected = true;
@@ -223,79 +222,92 @@ private:
         destinations = ksh::withoutStandaloneNetworkDestination (std::move (destinations), network.identifier);
         localSelected = !networkOutputSelected;
        #endif
+        const WeakReference<KshStandalonePluginHolder> weak (this);
+        const auto select = [weak] (String identifier, bool useNetwork)
+        {
+            if (weak != nullptr)
+                weak->selectMidiOutput (identifier, useNetwork);
+        };
+
         PopupMenu menu;
         menu.setLookAndFeel (&target.getLookAndFeel());
         menu.addSectionHeader ("MIDI output destination");
-        menu.addItem (1, virtualMidiOutputName, virtualMidiOutput != nullptr,
-                      localSelected && activeMidiOutput == virtualOutputInfo);
-        menu.addSeparator();
+        menu.addItem (virtualMidiOutputName, virtualMidiOutput != nullptr,
+                      localSelected && activeMidiOutput == virtualOutputInfo, [select] { select ({}, false); });
        #if JUCE_IOS
-        menu.addItem (networkMidiOutputMenuId, networkMidiOutputName, virtualMidiOutput != nullptr, networkOutputSelected);
+        menu.addItem (networkMidiOutputName, virtualMidiOutput != nullptr, networkOutputSelected, [select] { select ({}, true); });
        #endif
-        for (int i = 0; i < destinations.size(); ++i)
-            menu.addItem (i + 2, destinations[i].name, true, destinations[i].identifier == activeMidiOutput.identifier);
+        for (const auto& destination : destinations)
+            menu.addItem (destination.name, true, localSelected && destination.identifier == activeMidiOutput.identifier,
+                          [select, identifier = destination.identifier] { select (identifier, false); });
         if (destinations.isEmpty())
-            menu.addItem (destinations.size() + 2, "No connected MIDI destinations", false);
-        if (auto* plugin = dynamic_cast<PluginProcessor*> (processor.get()))
+            menu.addItem ("No connected MIDI destinations", false, false, [] {});
+
+        const auto addLink = [&]
         {
-            menu.addSeparator();
-            menu.addItem (midiThruMenuId, "MIDI Thru (echo input to output)", true, plugin->isStandaloneMidiThruEnabled());
-        }
-       #if JUCE_IOS
+           #if defined (KSH_STANDALONE_LINK)
+            if (link != nullptr)
+            {
+                link->addMidiMenuSection (menu, target);
+                return;
+            }
+           #endif
+           #if JUCE_IOS
+            if (!popup)
+            {
+                menu.addSeparator();
+                menu.addSectionHeader ("Ableton Link");
+                menu.addItem ("Unavailable in this build", false, false, [] {});
+            }
+           #endif
+        };
+        if (!popup)
+            addLink();
         menu.addSeparator();
-        menu.addItem (bluetoothMidiMenuId, String::fromUTF8 ("Connect Bluetooth MIDI…"),
-                      BluetoothMidiDevicePairingDialogue::isAvailable());
+        menu.addSectionHeader ("MIDI routing");
+        if (auto* plugin = dynamic_cast<PluginProcessor*> (processor.get()))
+            menu.addItem ("MIDI Thru (echo input to output)", true, plugin->isStandaloneMidiThruEnabled(), [weak]
+            {
+                if (weak != nullptr)
+                    if (auto* current = dynamic_cast<PluginProcessor*> (weak->processor.get()))
+                    {
+                        const bool enabled = !current->isStandaloneMidiThruEnabled();
+                        current->setStandaloneMidiThru (enabled);
+                        if (weak->settings != nullptr)
+                            weak->settings->setValue (midiThruSetting, enabled);
+                    }
+            });
+       #if JUCE_IOS
         const Component::SafePointer<Component> menuTarget (&target);
+        menu.addItem (String::fromUTF8 ("Connect Bluetooth MIDI…"), BluetoothMidiDevicePairingDialogue::isAvailable(), false,
+                      [weak, menuTarget, popup]
+        {
+            if (weak == nullptr)
+                return;
+            const bool opened = BluetoothMidiDevicePairingDialogue::open (ModalCallbackFunction::create ([weak, menuTarget, popup] (int)
+            {
+                if (popup && weak != nullptr && menuTarget != nullptr && menuTarget->isShowing())
+                    weak->showMidiOutputMenu (*menuTarget);
+            }));
+            if (!opened)
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Bluetooth MIDI",
+                                                 "Could not open the Bluetooth MIDI device picker.");
+        });
        #endif
-       #if defined (KSH_STANDALONE_LINK)
-        if (link != nullptr)
-            link->addMidiMenuSection (menu, target);
-       #endif
-        const WeakReference<KshStandalonePluginHolder> weak (this);
+        if (popup)
+            addLink();
+        return menu;
+    }
+
+    void showMidiOutputMenu (Component& target)
+    {
+        auto menu = midiOutputItems (target, true);
        #if JUCE_IOS
         constexpr bool consumeOutsideClick = true;
        #else
         constexpr bool consumeOutsideClick = false;
        #endif
-        ksh::ui::showAnchoredPopup (menu, ksh::ui::footerMenuOptions (target), [weak, destinations
-                                     #if JUCE_IOS
-                                      , menuTarget
-                                     #endif
-                                      ] (int result)
-        {
-            if (weak == nullptr || result <= 0)
-                return;
-            if (result == midiThruMenuId)
-            {
-                if (auto* plugin = dynamic_cast<PluginProcessor*> (weak->processor.get()))
-                {
-                    const bool enabled = !plugin->isStandaloneMidiThruEnabled();
-                    plugin->setStandaloneMidiThru (enabled);
-                    if (weak->settings != nullptr)
-                        weak->settings->setValue (midiThruSetting, enabled);
-                }
-                return;
-            }
-           #if JUCE_IOS
-            if (result == bluetoothMidiMenuId)
-            {
-                const bool opened = BluetoothMidiDevicePairingDialogue::open (ModalCallbackFunction::create ([weak, menuTarget] (int)
-                {
-                    if (weak != nullptr && menuTarget != nullptr && menuTarget->isShowing())
-                        weak->showMidiOutputMenu (*menuTarget);
-                }));
-                if (!opened)
-                    AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Bluetooth MIDI",
-                                                      "Could not open the Bluetooth MIDI device picker.");
-                return;
-            }
-           #endif
-            const auto useNetwork = result == networkMidiOutputMenuId;
-            if (result != 1 && !useNetwork && !isPositiveAndBelow (result - 2, destinations.size()))
-                return;
-            const auto identifier = result == 1 || useNetwork ? String() : destinations[result - 2].identifier;
-            weak->selectMidiOutput (identifier, useNetwork);
-        }, consumeOutsideClick);
+        ksh::ui::showAnchoredPopup (menu, ksh::ui::footerMenuOptions (target), [] (int) {}, consumeOutsideClick);
     }
 
     void selectMidiOutput (const String& identifier, [[maybe_unused]] bool network)

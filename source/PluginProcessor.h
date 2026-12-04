@@ -129,6 +129,7 @@ public:
     bool hasStandaloneTransport() const;
     // Message-thread services supplied by the standalone wrapper, never used by processBlock.
     std::function<void (juce::Component&)> showStandaloneMidiOutputMenu;
+    std::function<juce::PopupMenu (juce::Component&)> standaloneMidiMenuItems;
     std::function<void()> showStandaloneAudioSettings;
     bool hasStandaloneSync() const { return standaloneSync != nullptr; }
     void setStandaloneSync (ksh::StandaloneSync*);
@@ -162,6 +163,7 @@ public:
         return requested == 0 ? 100 : requested;
     }
     void setProjectUiScalePercent (int uiScalePercent);
+    void setPlaybackPageLoop (ksh::PlaybackPageLoop loop) noexcept { playbackPageLoop.store (loop, std::memory_order_relaxed); }
     void setPatternRecordingEnabled (bool shouldRecord, int source);
     [[nodiscard]] bool isPatternRecordingEnabled() const;
     void setPatternRecordingQuantized (bool);
@@ -319,6 +321,8 @@ private:
     KshUiBridge uiBridge;
     ksh::KickSnareHatEngine engine;
     ksh::MidiPlaybackRunner midiPlayback;
+    static_assert (std::atomic<ksh::PlaybackPageLoop>::is_always_lock_free);
+    std::atomic<ksh::PlaybackPageLoop> playbackPageLoop {};
 
     // Protects message-thread/host-thread engine mutation. The audio thread never takes this lock.
     mutable std::mutex engineStateMutex;

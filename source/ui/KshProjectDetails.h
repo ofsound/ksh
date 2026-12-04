@@ -91,6 +91,7 @@ namespace ksh::ui
     class ProjectHeader : public juce::TextButton
     {
     public:
+        bool compactMenu = false;
         ProjectHeader()
         {
             setWantsKeyboardFocus (false);
@@ -106,14 +107,12 @@ namespace ksh::ui
         }
         void paint (juce::Graphics& g) override
         {
-            if (getProperties().contains ("phoneMenuIcon"))
+            if (compactMenu)
             {
                 auto bounds = getLocalBounds().toFloat().reduced (0.5f);
                 controlSurface (g, bounds, isDown(), isOver());
-                auto content = bounds.reduced (12, 0);
-                const auto info = content.removeFromRight (24).withSizeKeepingCentre (20, 20);
-                phoneMenu::drawIcon (g, phoneMenu::info, info, Palette::accent);
-                ui::text (g, name, content.withTrimmedRight (8).withTrimmedTop (8).withHeight (28), 20, Palette::text, true, juce::Justification::centredLeft);
+                const auto content = bounds.reduced (12, 0);
+                ui::text (g, name, content.withTrimmedTop (8).withHeight (28), 20, Palette::text, true, juce::Justification::centredLeft);
                 ui::text (g, "Project details", content.withTrimmedTop (35).withHeight (22), 12, Palette::muted, false, juce::Justification::centredLeft);
                 return;
             }

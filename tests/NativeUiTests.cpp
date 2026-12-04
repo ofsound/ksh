@@ -72,7 +72,7 @@ TEST_CASE ("All sixteen tracks are reachable in either row order", "[native-ui][
     };
     CHECK_FALSE (show16->getToggleState());
     CHECK (editor.layout.channels == 8);
-    CHECK_FALSE (scroll->isVisible());
+    CHECK (scroll->isVisible() == editor.layout.phoneRowControls);
     CHECK (editor.controller.state.playback.channelCount == 16);
     setRowCount (16);
     REQUIRE (showPads != nullptr);
@@ -155,9 +155,14 @@ TEST_CASE ("All sixteen tracks are reachable in either row order", "[native-ui][
     processor.markDocumentClean();
     setRowCount (8);
     CHECK (editor.layout.visibleRows() == 8);
-    CHECK_FALSE (scroll->isVisible());
+    CHECK (scroll->isVisible() == editor.layout.phoneRowControls);
     if (editor.layout.compact)
-        CHECK (clear->getRight() == grid->getWidth() - Layout::compactRowClearTrailingGap);
+    {
+        if (editor.layout.clearInRowSettings())
+            CHECK_FALSE (clear->isVisible());
+        else
+            CHECK (clear->getRight() == (scroll->isVisible() ? scroll->getX() : grid->getWidth() - Layout::compactRowClearTrailingGap));
+    }
     else
     {
         const int handleEnd = juce::roundToInt (grid->loopHandleBounds (0, true).getRight());
@@ -641,14 +646,17 @@ TEST_CASE ("iPad AUv3 keeps the first host viewport through later editor updates
             CHECK (content.getY() >= -0.01f);
             CHECK (content.getRight() <= static_cast<float> (viewport.getWidth()) + 0.01f);
             CHECK (content.getBottom() <= static_cast<float> (viewport.getHeight()) + 0.01f);
-            CHECK (juce::jmax (content.getWidth() / static_cast<float> (viewport.getWidth()),
-                               content.getHeight() / static_cast<float> (viewport.getHeight())) == Catch::Approx (1.0));
             if (view->layout.compact)
             {
-                CHECK (content.getWidth() == Catch::Approx (viewport.getWidth()).margin (1.0));
-                CHECK (content.getHeight() == Catch::Approx (viewport.getHeight()).margin (1.0));
+                CHECK (content.getX() == Catch::Approx (6.0f).margin (0.5f));
+                CHECK (content.getY() == Catch::Approx (6.0f).margin (0.5f));
+                CHECK (content.getWidth() == Catch::Approx (viewport.getWidth() - 12).margin (1.0));
+                CHECK (content.getHeight() == Catch::Approx (viewport.getHeight() - 12).margin (1.0));
                 CHECK (view->layout.visibleSteps() == 16);
             }
+            else
+                CHECK (juce::jmax (content.getWidth() / static_cast<float> (viewport.getWidth()),
+                                   content.getHeight() / static_cast<float> (viewport.getHeight())) == Catch::Approx (1.0));
         };
         checkFit();
 
@@ -994,6 +1002,10 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     CHECK_FALSE (description->isVisible());
     capture ("project-load");
     const auto overlay = browser->createComponentSnapshot (browser->getLocalBounds());
+    const int listTop = list->getY();
+    const int previewSampleX = favorite->getX() - 32;
+    CHECK (overlay.getPixelAt (previewSampleX, listTop + 2) == Palette::controls.app);
+    CHECK (overlay.getPixelAt (previewSampleX, listTop - 2) != Palette::controls.app);
     if (viewport == 2)
     {
         CHECK (overlay.getPixelAt (0, 0).getAlpha() == 255);
@@ -1014,6 +1026,8 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     CHECK (action == 5);
     REQUIRE (browser->isVisible());
     CHECK (author->getText() == "ofsound");
+    CHECK (name->getY() + 1 == list->getY());
+    CHECK (author->getY() == name->getY());
     CHECK (favorite->getX() > author->getRight());
     for (auto* field : { name, author, description })
     {
@@ -1090,7 +1104,10 @@ TEST_CASE ("Row order preference reverses presentation without editing the proje
 TEST_CASE ("Footer hints fit, skip obvious controls and resolve nested children", "[native-ui][render]")
 {
     PluginProcessor processor;
-    NativeEditor editor (processor);
+    juce::TemporaryFile settings (".settings");
+    auto preferences = std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {});
+    preferences->setValue ("footerTooltips", true);
+    NativeEditor editor (processor, preferences);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     FooterHelp* help = nullptr;
     juce::TextButton* select = nullptr;
@@ -1183,6 +1200,16 @@ TEST_CASE ("Footer hints fit, skip obvious controls and resolve nested children"
         const auto footer = editor.getLocalBounds().removeFromBottom (Layout::footerHeight);
         REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (footer, true, 2), *stream));
     }
+    editor.layout.touchRows = true;
+    editor.sync();
+    CHECK_FALSE (help->isHelpEnabled());
+    CHECK_FALSE (help->isVisible());
+    help->showHelpFor (select);
+    CHECK (help->getText().isEmpty());
+    CHECK (preferences->getBoolValue ("footerTooltips"));
+    editor.layout.touchRows = false;
+    editor.sync();
+    CHECK (help->isHelpEnabled());
 }
 
 TEST_CASE ("Keyboard modifier toggle gates Shift and Option without disabling explicit modes", "[native-ui]")
@@ -1256,7 +1283,7 @@ TEST_CASE ("Layer segments keep one active highlight across Select and Option tr
     select->onClick();
     checkActive (chance);
     editor.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
-    checkActive (select);
+    checkActive (compact ? chance : select);
     editor.modifierKeysChanged ({});
     checkActive (chance);
     select->onClick();
@@ -1279,7 +1306,7 @@ TEST_CASE ("Layer segments keep one active highlight across Select and Option tr
     velocity->onClick();
     checkActive (velocity);
     editor.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::altModifier));
-    checkActive (chance);
+    checkActive (compact ? velocity : chance);
     editor.modifierKeysChanged ({});
     checkActive (velocity);
 
@@ -1795,7 +1822,7 @@ TEST_CASE ("Native editor constructs renders and tears down without a browser", 
         const auto headerLeft = image.getPixelAt (2, 2);
         const auto headerRight = image.getPixelAt (image.getWidth() - 3, 2);
         CHECK (headerLeft.getPerceivedBrightness() > headerRight.getPerceivedBrightness());
-        CHECK (image.getPixelAt (2, image.getHeight() - 2) == Palette::app);
+        CHECK (image.getPixelAt (2, image.getHeight() - 2).isOpaque());
         const auto directory = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
         if (iteration == 0 && directory.isNotEmpty())
         {
@@ -1870,6 +1897,27 @@ TEST_CASE ("Empty grid slots distinguish beat starts at the current division", "
                 CHECK (brightness (step) == Catch::Approx (brightness (1)).margin (0.005f));
         }
     }
+}
+
+TEST_CASE ("Empty slot artwork stays flat across text brightness settings", "[native-ui][render]")
+{
+    const int previousBrightness = Palette::textBrightness();
+    const juce::ScopeGuard restore { [previousBrightness] { Palette::setTextBrightness (previousBrightness); } };
+    const auto capture = [] (int brightness)
+    {
+        Palette::setTextBrightness (brightness);
+        juce::Image image (juce::Image::RGB, 40, 40, true);
+        juce::Graphics g (image);
+        const auto backdrop = gridBackdropColour();
+        g.fillAll (backdrop);
+        paintGridSlot (g, { 2, 2, 36, 36 }, backdrop, false);
+        return image;
+    };
+    const auto dim = capture (Palette::minimumTextBrightness);
+    const auto bright = capture (Palette::maximumTextBrightness);
+    CHECK (dim.getPixelAt (20, 8) == dim.getPixelAt (20, 31));
+    CHECK (dim.getPixelAt (20, 2) == bright.getPixelAt (20, 2));
+    CHECK (dim.getPixelAt (20, 20) == bright.getPixelAt (20, 20));
 }
 
 TEST_CASE ("Editor cursors follow the control and ignore disabled actions", "[native-ui][cursor]")
@@ -2093,6 +2141,8 @@ TEST_CASE ("Chance cycle strip targets a step or split without editing the cycle
     controller.layer = Layer::chance;
     PatternGrid grid (controller);
     grid.layout.phoneRowControls = grid.layout.compact = GENERATE (false, true);
+    if (grid.layout.compact)
+        grid.layout.compactHeight = 500.0f;
     const Location step { 0, 2 }, other { 0, 3 };
     if (selectionMode > 0)
         controller.selected.set (static_cast<size_t> (other.key()));
@@ -2530,10 +2580,10 @@ TEST_CASE ("Select stays highlighted while cells remain selected after releasing
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 100 }));
     NativeEditor editor (processor);
-    if (GENERATE (false, true))
+    const bool compact = GENERATE (false, true);
+    if (compact)
         editor.setCompactViewport (true, 814, 409);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
-    editor.controller.keyboardModifiersEnabled = true;
     editor.controller.layer = GENERATE (Layer::velocity, Layer::chance);
     PatternGrid* grid = nullptr;
     juce::TextButton* velocity = nullptr;
@@ -2561,11 +2611,15 @@ TEST_CASE ("Select stays highlighted while cells remain selected after releasing
         CHECK_FALSE (chance->getToggleState());
     };
     const auto point = grid->layout.cell ({ 0, 0 }).getCentre();
-    const int shift = juce::ModifierKeys::shiftModifier;
+    const int shift = compact ? 0 : juce::ModifierKeys::shiftModifier;
+    if (compact)
+        editor.controller.beginSelect();
     editor.modifierKeysChanged (juce::ModifierKeys (shift));
     grid->mouseDown (gridEvent (*grid, point, point, shift | juce::ModifierKeys::leftButtonModifier));
     grid->mouseUp (gridEvent (*grid, point, point, shift));
     REQUIRE (editor.controller.selected.test (0));
+    if (compact)
+        editor.controller.endSelect (true, true);
     editor.modifierKeysChanged ({});
     CHECK_FALSE (grid->isSelectMode());
     checkSelect();
@@ -4125,16 +4179,16 @@ TEST_CASE ("Option edits unselected Chance values and keeps the gesture layer un
     CHECK (editor.controller.cell ({ 0, 1 }) == second);
 }
 
-TEST_CASE ("Option arms selection duplication without switching layers or editing values", "[native-ui]")
+TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch", "[native-ui]")
 {
     const auto layer = GENERATE (Layer::velocity, Layer::chance);
-    const bool compact = GENERATE (false, true);
+    const int viewport = GENERATE (0, 1, 2);
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 90, 60, 4, 5, 3 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 2, 1, 70, 80, 3, 2, 2 }));
     NativeEditor editor (processor);
-    if (compact)
-        editor.setCompactViewport (true, 814, 409);
+    if (viewport != 0)
+        editor.setCompactViewport (true, 814, 409, viewport == 2);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     PatternGrid* grid = nullptr;
     juce::TextButton* heading = nullptr;
@@ -4172,6 +4226,12 @@ TEST_CASE ("Option arms selection duplication without switching layers or editin
     CHECK (grid->displayLayer() == layer);
     CHECK_FALSE (heading->getToggleState());
     CHECK (selectHeading->getToggleState());
+    if (editor.layout.usesTouchInspector())
+    {
+        CHECK_FALSE (grid->isCopyMode());
+        CHECK_FALSE (copy->getToggleState());
+        return;
+    }
     CHECK (grid->isCopyMode());
     CHECK (copy->getToggleState());
     CHECK_FALSE (grid->copySelection);
@@ -4613,6 +4673,7 @@ TEST_CASE ("Inspector hover previews cell layers without changing the chosen lay
             {}, 1, 0, 0, 0, 0, &component, &component, now, position, now, 0, false);
     };
     CycleEditor* cycle = nullptr;
+    juce::TextButton* cycleButton = nullptr;
     for (auto* child : inspector.getChildren())
     {
         auto expected = Layer::chance;
@@ -4627,6 +4688,11 @@ TEST_CASE ("Inspector hover previews cell layers without changing the chosen lay
             else if (control->caption == "Split") expected = Layer::roll;
             else if (control->caption != "Length") continue;
         }
+        else if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == "Cycle")
+        {
+            cycleButton = button;
+            continue;
+        }
         else
             continue;
         if (!child->isVisible())
@@ -4637,6 +4703,12 @@ TEST_CASE ("Inspector hover previews cell layers without changing the chosen lay
         CHECK_FALSE (controller.editing());
         inspector.mouseExit (event (inspector, { -1, -1 }));
         CHECK (grid.displayLayer() == chosen);
+    }
+    if (compact)
+    {
+        REQUIRE (cycleButton != nullptr);
+        CHECK (cycleButton->isVisible());
+        return;
     }
     REQUIRE (cycle != nullptr);
     for (auto* child : cycle->getChildren())
@@ -4900,22 +4972,35 @@ TEST_CASE ("The row chooser swaps the step inspector for Scale and transposes in
     auto* scalePreset = chooserButton (*inspector, "Scale preset");
     REQUIRE (scalePreset != nullptr);
     CHECK (scalePreset->getButtonText() == "Chromatic");
-    CHECK (scalePreset->getRight() <= octaveUp->getX());
+    const auto* openScale = chooserButton (*inspector, "Open user scale");
+    const auto* saveScale = chooserButton (*inspector, "Save scale as");
+    const auto inspectorControls = inspector->getChildren();
+    const auto doneButton = std::ranges::find_if (inspectorControls, [] (const auto* child) { return child->getName() == "Done"; });
+    REQUIRE (doneButton != inspectorControls.end());
+    const auto* done = *doneButton;
+    const auto* octaveDown = chooserButton (*inspector, "Transpose all rows down an octave");
+    REQUIRE (openScale != nullptr);
+    REQUIRE (saveScale != nullptr);
+    REQUIRE (octaveDown != nullptr);
+    const int gap = viewport == 0 ? 8 : 4;
+    CHECK (openScale->getX() == scalePreset->getRight() + gap);
+    CHECK (saveScale->getX() == openScale->getRight() + gap);
+    CHECK (done->isVisible() == (viewport == 0));
+    if (done->isVisible())
+        CHECK (done->getX() == saveScale->getRight() + gap);
+    CHECK ((done->isVisible() ? done : saveScale)->getRight() < octaveDown->getX());
+    CHECK (octaveUp->getRight() == inspector->getWidth() - (viewport == 0 ? 18 : 12));
     REQUIRE (octaveUp->isEnabled());
     CHECK (octaveUp->getWidth() == (viewport == 0 ? Layout::touchTarget : 42));
     CHECK (octaveUp->getHeight() == octaveUp->getWidth());
-    CHECK (static_cast<bool> (octaveUp->getProperties()["gridToolbarAction"]) == (viewport == 0));
-    const auto inspectorControls = inspector->getChildren();
-    for (const auto* label : { "Save As", "Done" })
-    {
-        const auto button = std::ranges::find_if (inspectorControls, [label] (auto* child)
-        {
-            const auto* textButton = dynamic_cast<juce::TextButton*> (child);
-            return textButton != nullptr && textButton->getButtonText() == label;
-        });
-        REQUIRE (button != inspectorControls.end());
-        CHECK (static_cast<bool> ((*button)->getProperties()["insetProjectArtwork"]) == (viewport == 0));
-    }
+    CHECK (octaveUp->getProperties().contains ("controlButtonFontSize"));
+    CHECK_FALSE (octaveUp->getMouseClickGrabsKeyboardFocus());
+    CHECK (octaveUp->getWantsKeyboardFocus());
+    CHECK (openScale->getButtonText() == "OPEN");
+    CHECK (saveScale->getButtonText() == "SAVE AS");
+    for (const auto* button : { openScale, saveScale })
+        CHECK (static_cast<bool> (button->getProperties()["insetProjectArtwork"]));
+    CHECK (static_cast<bool> (done->getProperties()["insetProjectArtwork"]) == (viewport == 0));
     octaveUp->onClick();
     auto expected = original;
     for (auto& row : expected)
@@ -6099,18 +6184,19 @@ TEST_CASE ("Nudge adjusts a selection together, preserves differences, and suppo
     CHECK (nudge->mixed);
     const auto first = editor.controller.cell ({ 0, 2 });
     const auto second = editor.controller.cell ({ 0, 5 });
-    REQUIRE (nudge->horizontalAdjustment);
+    CHECK (nudge->horizontalAdjustment != compact);
     const auto start = nudge->getLocalBounds().toFloat().getCentre();
     const int left = juce::ModifierKeys::leftButtonModifier;
     const auto down = gridEvent (*nudge, start, start, left);
     nudge->mouseDown (down);
-    nudge->mouseDrag (gridEvent (*nudge, start.translated (64, 0), start, left, true));
+    const float height = nudge->valueFaceBounds().getHeight();
+    nudge->mouseDrag (gridEvent (*nudge, compact ? start.translated (0, -0.15f * height) : start.translated (64, 0), start, left, true));
     CHECK (editor.controller.cell ({ 0, 2 }).nudge == 10);
     CHECK (editor.controller.cell ({ 0, 5 }).nudge == 60);
-    nudge->mouseDrag (gridEvent (*nudge, start.translated (-24, 0), start, left, true));
+    nudge->mouseDrag (gridEvent (*nudge, compact ? start.translated (0, 0.05f * height) : start.translated (-24, 0), start, left, true));
     CHECK (editor.controller.cell ({ 0, 2 }).nudge == -30);
     CHECK (editor.controller.cell ({ 0, 5 }).nudge == 20);
-    nudge->mouseDrag (gridEvent (*nudge, start.translated (0, -40), start, left, true));
+    nudge->mouseDrag (gridEvent (*nudge, compact ? start.translated (40, 0) : start.translated (0, -40), start, left, true));
     CHECK (editor.controller.cell ({ 0, 2 }).nudge == first.nudge);
     CHECK (editor.controller.cell ({ 0, 5 }).nudge == second.nudge);
     nudge->cancelGesture();
@@ -6319,7 +6405,7 @@ TEST_CASE ("Pattern buttons distinguish clicks from MIDI drags and suppress sele
     CHECK (clicks == 2);
 }
 
-TEST_CASE ("Record lock stays independent beside Record with a full touch target on iPhone", "[native-ui][record-ui][render]")
+TEST_CASE ("Desktop record lock stays independent and iPhone timing lives in Settings", "[native-ui][record-ui][render]")
 {
     const bool compact = GENERATE (false, true);
     PluginProcessor processor;
@@ -6352,7 +6438,7 @@ TEST_CASE ("Record lock stays independent beside Record with a full touch target
     }
     REQUIRE (lock != nullptr);
     REQUIRE (record != nullptr);
-    CHECK (lock->isVisible());
+    CHECK (lock->isVisible() == !compact);
     CHECK (lock->isEnabled());
     CHECK (lock->getToggleState());
     if (!compact)
@@ -6368,15 +6454,34 @@ TEST_CASE ("Record lock stays independent beside Record with a full touch target
     {
         CHECK (record->isVisible());
         CHECK (record->getAlpha() == Catch::Approx (0.10f).margin (0.002f));
-        CHECK (lock->getWidth() >= 44);
-        CHECK (lock->getHeight() >= 44);
+        const auto find = [&editor] (const juce::String& title)
+        {
+            for (auto* child : editor->getChildren())
+                if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getTitle() == title)
+                    return button;
+            return static_cast<juce::TextButton*> (nullptr);
+        };
+        const auto* timing = find ("Recording timing options");
+        REQUIRE (timing != nullptr);
+        CHECK_FALSE (timing->isVisible());
+        editor->returnToPhoneGrid();
+        auto* menu = find ("Open menu");
+        REQUIRE (menu != nullptr);
+        menu->onClick();
+        for (auto* child : editor->getChildren())
+            if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == "Settings" && button->isVisible())
+                button->onClick();
+        CHECK (timing->isVisible());
     }
     CHECK (static_cast<bool> (lock->getProperties()["outlinedIcon"]));
     if (!compact)
         CHECK_FALSE (lock->getBounds().contains (record->getBounds().getCentre()));
-    CHECK (lock->hitTest (0, 0));
-    CHECK (lock->hitTest (lock->getWidth() - 1, lock->getHeight() - 1));
-    CHECK (lock->hitTest (lock->getWidth() / 2, lock->getHeight() / 2 + 4));
+    if (!compact)
+    {
+        CHECK (lock->hitTest (0, 0));
+        CHECK (lock->hitTest (lock->getWidth() - 1, lock->getHeight() - 1));
+        CHECK (lock->hitTest (lock->getWidth() / 2, lock->getHeight() / 2 + 4));
+    }
     CHECK (lock->getTitle() == "Record quantization on");
     lock->setToggleState (false, juce::dontSendNotification);
     lock->onClick();
@@ -7057,7 +7162,7 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         REQUIRE (popup != nullptr);
         CHECK (popup->getParentComponent() == &windowContent);
         CHECK (popup->getBottom() <= windowContent.getLocalArea (settingsButton, settingsButton->getLocalBounds()).getY());
-        CHECK (findSettingsItem ("Footer tooltips") != nullptr);
+        CHECK (findSettingsItem ("Show tooltips") != nullptr);
         CHECK (findSettingsItem ("Reverse row order") != nullptr);
         auto* numbers = findSettingsItem ("Show values");
         REQUIRE (numbers != nullptr);
@@ -7109,8 +7214,16 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         CHECK ((zenItem != nullptr) == standalone);
         if (zenItem != nullptr)
             CHECK (zenItem->getCurrentState().isChecked());
-        auto* audioMenuItem = findSettingsItem (juce::String::fromUTF8 (u8"Audio/MIDI Settings…"));
+        const auto rowInPopup = [popup] (juce::AccessibilityHandler& item)
+        {
+            auto& component = item.getComponent();
+            return popup->getLocalArea (&component, component.getLocalBounds());
+        };
+        CHECK (rowInPopup (*shortcuts).getBottom() <= rowInPopup (*scaleLock).getY());
+        auto* audioMenuItem = findSettingsItem ("Audio/MIDI Settings");
         CHECK ((audioMenuItem != nullptr) == standalone);
+        if (audioMenuItem != nullptr)
+            CHECK (rowInPopup (*scaleLock).getBottom() <= rowInPopup (*audioMenuItem).getY());
         const auto popupCompletionPending = [&]
         {
             return settingsButton->getProperties().contains (anchoredPopupProperty);
@@ -7139,16 +7252,20 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         CHECK (footer[i]->getX() - footer[i - 1]->getRight() == Layout::footerGap);
     const auto image = editor.createComponentSnapshot (editor.getLocalBounds());
     for (auto* child : footer)
+        child->setVisible (false);
+    const auto backdrop = editor.createComponentSnapshot (editor.getLocalBounds());
+    for (auto* child : footer)
     {
+        child->setVisible (true);
         const auto bounds = child->getBounds();
         const auto x = bounds.getCentreX();
-        CHECK (image.getPixelAt (x, bounds.getY() + 2) == Palette::app);
-        CHECK (image.getPixelAt (x, bounds.getY() + 10) != Palette::app);
-        CHECK (image.getPixelAt (x, bounds.getBottom() - 3) == Palette::app);
-        CHECK (image.getPixelAt (bounds.getX() + 4, bounds.getCentreY()) == Palette::app);
-        CHECK (image.getPixelAt (bounds.getX() + 7, bounds.getCentreY()) != Palette::app);
-        CHECK (image.getPixelAt (bounds.getRight() - 5, bounds.getCentreY()) == Palette::app);
-        CHECK (image.getPixelAt (bounds.getRight() - 8, bounds.getCentreY()) != Palette::app);
+        CHECK (image.getPixelAt (x, bounds.getY() + 2) == backdrop.getPixelAt (x, bounds.getY() + 2));
+        CHECK (image.getPixelAt (x, bounds.getY() + 10) != backdrop.getPixelAt (x, bounds.getY() + 10));
+        CHECK (image.getPixelAt (x, bounds.getBottom() - 3) == backdrop.getPixelAt (x, bounds.getBottom() - 3));
+        CHECK (image.getPixelAt (bounds.getX() + 4, bounds.getCentreY()) == backdrop.getPixelAt (bounds.getX() + 4, bounds.getCentreY()));
+        CHECK (image.getPixelAt (bounds.getX() + 7, bounds.getCentreY()) != backdrop.getPixelAt (bounds.getX() + 7, bounds.getCentreY()));
+        CHECK (image.getPixelAt (bounds.getRight() - 5, bounds.getCentreY()) == backdrop.getPixelAt (bounds.getRight() - 5, bounds.getCentreY()));
+        CHECK (image.getPixelAt (bounds.getRight() - 8, bounds.getCentreY()) != backdrop.getPixelAt (bounds.getRight() - 8, bounds.getCentreY()));
     }
     REQUIRE (swingEye != nullptr);
     REQUIRE (swingTarget != nullptr);
@@ -7424,20 +7541,16 @@ TEST_CASE ("A through C have distinct drum foundations and reserve extra rows fo
     }
 }
 
-TEST_CASE ("The XY randomizer edits one pattern with undo and cancels stale drags", "[native-ui][super-randomizer]")
+TEST_CASE ("The generator edits one pattern with undo and cancels stale gestures", "[native-ui][super-randomizer]")
 {
     PluginProcessor processor;
     EditorController controller (processor);
     controller.command ("source_steps", { 1, 64 });
-    PatternXYPad pad (controller);
-    pad.setSize (400, 400);
-    const auto event = [&pad] (float x, float y)
+    PatternGenerator generator (controller);
+    const auto start = [&]
     {
-        const auto now = juce::Time::getCurrentTime();
-        const juce::Point<float> point { x, y };
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), point,
-                                juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0,
-                                &pad, &pad, now, point, now, 1, true);
+        generator.beginGesture();
+        generator.updateGesture (27.0f / 127.0f, 27.0f / 127.0f);
     };
     // Full documents and playback snapshots grow with grid capacity. Keep the
     // saved states off the stack so the test can run with the normal stack limit.
@@ -7448,12 +7561,13 @@ TEST_CASE ("The XY randomizer edits one pattern with undo and cancels stale drag
     processor.copyEditorDocument (*original);
     int notifications = 0;
     controller.changed = [&] { ++notifications; };
-    pad.mouseDown (event (100, 300));
+    start();
     processor.copyNativeUiState (*uiState);
     const auto firstPosition = uiState->playback.sources[0];
     const int firstNotifications = notifications;
     REQUIRE (controller.editing());
-    pad.mouseDrag (event (300, 100));
+    constexpr float dense = 100.0f / 127.0f;
+    generator.updateGesture (dense, dense);
     // Both the engine and UI receive the new pattern before mouse-up commits undo.
     processor.copyNativeUiState (*uiState);
     const auto& live = uiState->playback;
@@ -7468,8 +7582,7 @@ TEST_CASE ("The XY randomizer edits one pattern with undo and cancels stale drag
     CHECK (live.generationMode == GenerationMode::staticSource);
     CHECK (notifications > firstNotifications);
     CHECK (controller.editing());
-    const auto chaoticEdge = event (300, 26);
-    pad.mouseDrag (chaoticEdge);
+    generator.updateGesture (dense, 1.0f);
     processor.copyNativeUiState (*uiState);
     int gatedSteps = 0;
     for (const auto& row : uiState->playback.sources[0])
@@ -7482,7 +7595,7 @@ TEST_CASE ("The XY randomizer edits one pattern with undo and cancels stale drag
             }
     CHECK (gatedSteps > 0);
     processor.copyEditorDocument (*current);
-    pad.mouseUp (chaoticEdge);
+    generator.endGesture();
     processor.copyEditorDocument (*generated);
     CHECK (*generated == *current);
     CHECK (*generated != *original);
@@ -7493,21 +7606,21 @@ TEST_CASE ("The XY randomizer edits one pattern with undo and cancels stale drag
     controller.redo();
     processor.copyEditorDocument (*current);
     CHECK (*current == *generated);
-    pad.mouseDown (event (100, 300));
-    pad.mouseDrag (chaoticEdge);
-    pad.mouseUp (chaoticEdge);
+    start();
+    generator.updateGesture (dense, 1.0f);
+    generator.endGesture();
     processor.copyEditorDocument (*current);
     CHECK (*current == *generated);
-    pad.mouseDown (event (100, 300));
-    pad.cancelGesture();
+    start();
+    generator.cancelGesture();
     processor.copyEditorDocument (*current);
     CHECK (*current == *generated);
-    pad.mouseDown (event (100, 300));
+    start();
     controller.selectSource (1);
     const auto switched = std::make_unique<DocumentState>();
     processor.copyEditorDocument (*switched);
-    pad.mouseDrag (event (350, 50));
-    pad.mouseUp (event (350, 50));
+    generator.updateGesture (0.93f, 0.93f);
+    generator.endGesture();
     processor.copyEditorDocument (*current);
     CHECK (*current == *switched);
 }
@@ -7595,7 +7708,7 @@ TEST_CASE ("Groove fills fit the division and build toward the loop turnaround",
     }
 }
 
-TEST_CASE ("The groove pad preserves CC rows and fits fills and hat chokes to row loops", "[native-ui][super-randomizer]")
+TEST_CASE ("The groove generator preserves CC rows and fits fills and hat chokes to row loops", "[native-ui][super-randomizer]")
 {
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 32 }));
@@ -7606,17 +7719,15 @@ TEST_CASE ("The groove pad preserves CC rows and fits fills and hat chokes to ro
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 3, 1, 1, 89 }));
 
     EditorController controller (processor);
-    PatternXYPad pad (controller);
-    pad.setSize (400, 400);
+    PatternGenerator generator (controller);
     const auto ccRow = controller.state.playback.sources[0][4];
     const auto outsideLoop = controller.cell ({ 2, 0 });
     REQUIRE (controller.isControllerRow (4));
     REQUIRE (outsideLoop.enabled);
-    const juce::Point<float> position { 320, 188 };
-    const auto press = gridEvent (pad, position, position, juce::ModifierKeys::leftButtonModifier);
-    pad.mouseDown (press);
-    pad.mouseUp (press);
-    pad.selectGroove (1);
+    generator.beginGesture();
+    generator.updateGesture (107.0f / 127.0f, 68.0f / 127.0f);
+    generator.endGesture();
+    generator.selectGroove (1);
     const auto& pattern = controller.state.playback.sources[0];
     CHECK (pattern[4] == ccRow);
     CHECK (controller.cell ({ 2, 0 }) == outsideLoop);
@@ -7640,7 +7751,7 @@ TEST_CASE ("The groove pad preserves CC rows and fits fills and hat chokes to ro
     }
 }
 
-TEST_CASE ("Generate toggles the XY generator", "[native-ui][generator][render]")
+TEST_CASE ("Generate toggles Density and Chaos while keeping the main grid visible", "[native-ui][generator][render]")
 {
     juce::TemporaryFile settings (".settings");
     juce::PropertiesFile::Options options;
@@ -7679,24 +7790,32 @@ TEST_CASE ("Generate toggles the XY generator", "[native-ui][generator][render]"
     CHECK (grid->isVisible());
     CHECK (grid->getBounds() == gridBounds);
     CHECK (generate->getToggleState());
-    PatternXYPad* pad = nullptr;
+    juce::Slider* density = nullptr;
+    juce::Slider* chaos = nullptr;
     for (auto* child : inspector->getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternXYPad*> (child)) pad = candidate;
+        if (child->getTitle() == "Density") density = dynamic_cast<juce::Slider*> (child);
+        if (child->getTitle() == "Chaos") chaos = dynamic_cast<juce::Slider*> (child);
     }
-    REQUIRE (pad != nullptr);
-    CHECK (pad->isVisible());
+    REQUIRE (density != nullptr);
+    REQUIRE (chaos != nullptr);
+    CHECK (density->isVisible());
+    CHECK (chaos->isVisible());
+    CHECK (density->getY() == chaos->getY());
+    CHECK (density->getRight() < chaos->getX());
+    CHECK (density->getWidth() < 200);
+    CHECK (chaos->getWidth() < 200);
     const auto extraRow = view->controller.state.playback.sources[0][15];
-    CHECK (pad->getY() < Layout::touchTarget);
-    CHECK (pad->getWidth() >= 300);
-    const auto padBounds = pad->getLocalBounds().toFloat().reduced (5, 5);
-    const auto position = padBounds.getCentre().translated (padBounds.getWidth() * 0.15f, -padBounds.getHeight() * 0.45f);
-    const auto now = juce::Time::getCurrentTime();
-    const juce::MouseEvent drag (juce::Desktop::getInstance().getMainMouseSource(), position,
-                                juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0,
-                                pad, pad, now, position, now, 1, false);
-    pad->mouseDown (drag);
-    pad->mouseUp (drag);
+    const auto adjust = [] (juce::Slider& slider, double value)
+    {
+        const juce::Point<float> position { slider.getPositionOfValue (value), static_cast<float> (slider.getHeight()) * 0.75f };
+        slider.mouseDown (gridEvent (slider, position, position, juce::ModifierKeys::leftButtonModifier));
+        slider.mouseUp (gridEvent (slider, position, position, 0));
+    };
+    adjust (*density, 0.65);
+    adjust (*chaos, 0.95);
+    CHECK (density->getValue() == Catch::Approx (83.0 / 127.0));
+    CHECK (chaos->getValue() == Catch::Approx (121.0 / 127.0));
     CHECK (view->controller.state.playback.sources[0][15] == extraRow);
     const auto directory = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
     if (directory.isNotEmpty())
@@ -7712,12 +7831,8 @@ TEST_CASE ("Generate toggles the XY generator", "[native-ui][generator][render]"
     REQUIRE (show16 != nullptr);
     show16->onClick();
     generate->onClick();
-    const auto denseStraight = padBounds.getBottomRight().translated (-0.1f, -0.1f);
-    const juce::MouseEvent denseDrag (juce::Desktop::getInstance().getMainMouseSource(), denseStraight,
-                                     juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0,
-                                     pad, pad, now, denseStraight, now, 1, false);
-    pad->mouseDown (denseDrag);
-    pad->mouseUp (denseDrag);
+    adjust (*chaos, 0.0);
+    adjust (*density, 1.0);
     const auto rowHasNotes = [&] (int row)
     {
         return std::ranges::any_of (view->controller.state.playback.sources[0][static_cast<size_t> (row)],
@@ -7725,10 +7840,7 @@ TEST_CASE ("Generate toggles the XY generator", "[native-ui][generator][render]"
     };
     CHECK_FALSE (rowHasNotes (8));
     CHECK_FALSE (rowHasNotes (15));
-    const auto chaotic = denseStraight.withY (padBounds.getY() + 0.1f);
-    const auto chaoticDrag = gridEvent (*pad, chaotic, chaotic, juce::ModifierKeys::leftButtonModifier);
-    pad->mouseDown (chaoticDrag);
-    pad->mouseUp (chaoticDrag);
+    adjust (*chaos, 1.0);
     CHECK (rowHasNotes (8));
     CHECK (rowHasNotes (15));
 }

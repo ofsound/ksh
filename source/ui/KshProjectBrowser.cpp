@@ -7,10 +7,10 @@ namespace ksh::ui
         constexpr auto favoritePreference = "favoriteProjectPaths";
         constexpr int previewPadding = 12, previewHeadingHeight = 16;
         constexpr int metadataLabelHeight = 24, metadataLabelGap = 6;
-        constexpr float metadataLabelSize = labelFontSize + 2.0f;
-        constexpr float identityTextSize = 24.0f, descriptionTextSize = 22.0f;
+        constexpr float identityTextSize = 20.0f, descriptionTextSize = 18.0f;
         constexpr int browserTarget = 42;
-        constexpr float browserLabelSize = 15.0f;
+        constexpr float browserLabelSize = 15.0f, browserPathSize = 14.0f;
+        constexpr int browserPathGap = 10;
 
         void paintBrowserField (juce::Graphics& g, juce::Rectangle<float> bounds)
         {
@@ -124,6 +124,17 @@ namespace ksh::ui
         return juce::jmin (maximum, juce::jmax (browserTarget, labelWidth + padding + iconWidth));
     }
 
+    void ProjectBrowser::BrowserButton::setFolderPath (const juce::String& path)
+    {
+        folderPath = path;
+        setDescription (path);
+    }
+
+    int ProjectBrowser::BrowserButton::preferredPathWidth() const
+    {
+        return folderPath.isEmpty() ? 0 : browserPathGap + juce::GlyphArrangement::getStringWidthInt (font (browserPathSize), folderPath);
+    }
+
     void ProjectBrowser::BrowserButton::paintButton (juce::Graphics& g, bool hovered, bool down)
     {
         const auto bounds = getLocalBounds().toFloat();
@@ -131,7 +142,10 @@ namespace ksh::ui
         const bool active = getToggleState();
         const bool focused = hasKeyboardFocus (false);
         const bool highlighted = isEnabled() && (hovered || down || focused);
-        if ((active && !breadcrumb) || highlighted)
+        const bool raised = glyph == Glyph::add;
+        if (raised)
+            controlSurface (g, face, isEnabled() && down, highlighted, isEnabled() ? 1.0f : 0.45f);
+        else if ((active && !breadcrumb) || highlighted)
         {
             g.setColour (active ? Palette::accent.withAlpha (highlighted ? 0.24f : 0.15f)
                                 : Palette::text.withAlpha (down ? 0.13f : 0.07f));
@@ -142,7 +156,7 @@ namespace ksh::ui
             g.setColour (Palette::accent.withAlpha (0.7f));
             g.drawRoundedRectangle (face.reduced (0.5f), 6.0f, 1.0f);
         }
-        const auto ink = active || highlighted ? Palette::text
+        const auto ink = active || highlighted || (raised && isEnabled()) ? Palette::text
                          : isEnabled() ? Palette::muted : Palette::muted.withAlpha (0.38f);
         if (getButtonText().isEmpty())
         {
@@ -155,7 +169,16 @@ namespace ksh::ui
             drawGlyph (g, glyph, content.removeFromLeft (20.0f).withSizeKeepingCentre (17.0f, 17.0f), ink);
             content.removeFromLeft (3.0f);
         }
-        ui::text (g, getButtonText(), content, browserLabelSize, ink, true, juce::Justification::centredLeft);
+        if (folderPath.isNotEmpty())
+        {
+            const auto labelWidth = juce::GlyphArrangement::getStringWidth (font (browserLabelSize, true), getButtonText());
+            const auto label = content.removeFromLeft (labelWidth);
+            ui::text (g, getButtonText(), label, browserLabelSize, ink, true, juce::Justification::centredLeft);
+            ui::text (g, folderPath, content.withTrimmedLeft (static_cast<float> (browserPathGap)), browserPathSize,
+                      Palette::muted, false, juce::Justification::centredLeft);
+        }
+        else
+            ui::text (g, getButtonText(), content, browserLabelSize, ink, true, juce::Justification::centredLeft);
     }
 
     ProjectBrowser::FavoriteButton::FavoriteButton() : Button ("Favorite project")
@@ -167,9 +190,10 @@ namespace ksh::ui
     void ProjectBrowser::FavoriteButton::paintButton (juce::Graphics& g, bool hovered, bool down)
     {
         const auto bounds = getLocalBounds().toFloat();
-        if (isEnabled() && (hovered || down || hasKeyboardFocus (false)))
-            controlSurface (g, bounds.reduced (4.0f), down, hovered || hasKeyboardFocus (false));
-        paintFavoriteHiHat (g, bounds.getCentre(), 24.0f, getToggleState(), isEnabled() ? 1.0f : 0.45f);
+        const bool enabled = isEnabled();
+        controlSurface (g, bounds.reduced (4.0f), enabled && (down || getToggleState()),
+                        enabled && (hovered || hasKeyboardFocus (false)), enabled ? 1.0f : 0.45f);
+        paintFavoriteHiHat (g, bounds.getCentre(), 34.0f, getToggleState(), enabled ? 1.0f : 0.45f);
     }
 
     ProjectBrowser::ProjectBrowser (juce::PropertiesFile& prefs, PluginProcessor& projectProcessor)
@@ -357,7 +381,6 @@ namespace ksh::ui
         saveFavorite.reset();
         const bool hasCloud = locations.chooseCloudFolder || locations.cloudFolder != juce::File();
         home.setButtonText (hasCloud ? "Local Projects" : "Projects");
-        home.setTooltip (locations.projectsName.isNotEmpty() ? locations.projectsName : libraryRoot.getFullPathName());
         cloud.setVisible (hasCloud);
         cloud.setTooltip (locations.chooseCloudFolder ? "Choose a folder in iCloud Drive" : "Show the shared KSH folder in iCloud Drive");
         import.setTooltip ("Open a project from Files, including iCloud Drive");
@@ -460,7 +483,7 @@ namespace ksh::ui
             {
                 const auto bounds = field.getBounds();
                 text (g, value, bounds.withY (bounds.getY() - metadataLabelHeight - metadataLabelGap).withHeight (metadataLabelHeight).toFloat(),
-                      metadataLabelSize, Palette::muted, true, juce::Justification::centredLeft);
+                      labelFontSize, Palette::muted, true, juce::Justification::centredLeft);
             };
             label ("Name", name);
             label ("Author", author);
@@ -479,10 +502,10 @@ namespace ksh::ui
             identity = identity.withSizeKeepingCentre (identity.getWidth(), 48.0f);
             text (g, project.name, identity.removeFromTop (28), identityTextSize, Palette::text, true, juce::Justification::centredLeft);
             text (g, project.author.isNotEmpty() ? project.author : "No author", identity,
-                  18, Palette::muted, false, juce::Justification::centredLeft);
+                  labelFontSize, Palette::muted, false, juce::Justification::centredLeft);
             paintBrowserField (g, previewDescriptionBounds.toFloat());
             const auto descriptionHeading = previewDescription.getBounds().translated (0, -metadataLabelHeight - metadataLabelGap).withHeight (metadataLabelHeight);
-            text (g, "Description", descriptionHeading.toFloat(), metadataLabelSize, Palette::muted, true, juce::Justification::centredLeft);
+            text (g, "Description", descriptionHeading.toFloat(), labelFontSize, Palette::muted, true, juce::Justification::centredLeft);
 
             auto dates = previewDatesBounds.toFloat();
             paintBrowserField (g, dates);
@@ -539,8 +562,9 @@ namespace ksh::ui
         content.removeFromTop (gap);
 
         auto actions = content.removeFromBottom (target);
-        primary.setBounds (actions.removeFromRight (saving ? 104 : buttonWidth ("DISCARD AND OPEN", 148)));
-        cancel.setBounds (actions.removeFromRight (buttonWidth (cancel.getButtonText(), 94)));
+        const int cancelWidth = buttonWidth (cancel.getButtonText(), 94);
+        primary.setBounds (actions.removeFromRight (saving ? 104 : buttonWidth (primary.getButtonText(), cancelWidth)));
+        cancel.setBounds (actions.removeFromRight (cancelWidth));
         if (saving)
         {
             if (restore.isVisible()) restore.setBounds (actions.removeFromLeft (buttonWidth (restore.getButtonText(), 104)));
@@ -557,9 +581,16 @@ namespace ksh::ui
         layoutBreadcrumbs();
         contents.removeFromTop (compact ? 2 : 6);
         status.setBounds (statusRow);
+        if (addingFolder)
+        {
+            auto addRow = contents.removeFromTop (target);
+            create.setBounds (addRow.removeFromRight (buttonWidth (create.getButtonText(), 86)));
+            folderName.setBounds (addRow.withTrimmedRight (gap));
+            contents.removeFromTop (gap / 2);
+        }
+        content.setTop (contents.getY());
         if (saving)
         {
-            content.removeFromTop (metadataLabelHeight + metadataLabelGap);
             auto identity = content.removeFromTop (target);
             favorite.setBounds (identity.removeFromRight (target));
             identity.removeFromRight (gap);
@@ -572,13 +603,6 @@ namespace ksh::ui
         {
             previewBounds = content;
             layoutPreview();
-        }
-        if (addingFolder)
-        {
-            auto addRow = contents.removeFromTop (target);
-            create.setBounds (addRow.removeFromRight (buttonWidth (create.getButtonText(), 86)));
-            folderName.setBounds (addRow.withTrimmedRight (gap));
-            contents.removeFromTop (gap / 2);
         }
         emptyBounds = contents;
         list.setBounds (contents.reduced (1));
@@ -716,13 +740,8 @@ namespace ksh::ui
         const bool hovered = row == list.hoveredRow();
         if (selected || hovered)
         {
-            g.setColour (selected ? Palette::accent.withAlpha (0.18f) : Palette::text.withAlpha (0.055f));
-            g.fillRoundedRectangle (bounds, 6.0f);
-            if (selected)
-            {
-                g.setColour (Palette::accent.withAlpha (0.38f));
-                g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
-            }
+            g.setColour (selected ? Palette::accent.withAlpha (0.065f) : Palette::text.withAlpha (0.03f));
+            g.fillRect (bounds);
         }
         const auto ink = selected || hovered ? Palette::text : Palette::text.withMultipliedAlpha (0.9f);
         const auto icon = bounds.removeFromLeft (38.0f).withSizeKeepingCentre (21.0f, 21.0f);
@@ -737,17 +756,18 @@ namespace ksh::ui
         else
         {
             if (favoritePaths.contains (entry->path.getFullPathName()))
-                paintFavoriteHiHat (g, bounds.removeFromRight (24.0f).getCentre(), 16.0f, true);
+                paintFavoriteHiHat (g, bounds.removeFromRight (28.0f).getCentre(), 22.0f, true);
         }
+        constexpr float rowLabelSize = 19.0f;
         if (showingFavorites())
         {
-            bounds = bounds.withSizeKeepingCentre (bounds.getWidth(), 36.0f);
-            const auto label = bounds.removeFromTop (20.0f);
-            text (g, entry->label(), label, 16, ink, false, juce::Justification::centredLeft);
-            text (g, entry->parentLabel, bounds, 12, Palette::muted, false, juce::Justification::centredLeft);
+            bounds = bounds.withSizeKeepingCentre (bounds.getWidth(), 40.0f);
+            const auto label = bounds.removeFromTop (23.0f);
+            text (g, entry->label(), label, rowLabelSize, ink, false, juce::Justification::centredLeft);
+            text (g, entry->parentLabel, bounds, 14.0f, Palette::muted, false, juce::Justification::centredLeft);
         }
         else
-            text (g, entry->label(), bounds, 16, ink, entry->folder, juce::Justification::centredLeft);
+            text (g, entry->label(), bounds, rowLabelSize, ink, entry->folder, juce::Justification::centredLeft);
     }
 
     void ProjectBrowser::selectedRowsChanged (int row)
@@ -965,7 +985,10 @@ namespace ksh::ui
             const bool current = index + 1 == ancestors.size();
             auto crumb = std::make_unique<BrowserButton> (label, Glyph::none, true);
             crumb->setTitle (current ? label + " (current location)" : label);
-            crumb->setTooltip (file != juce::File() ? file.getFullPathName() : label);
+            if (index == 0 && location.place == Place::local)
+                crumb->setFolderPath (locations.projectsName.isNotEmpty() ? locations.projectsName : file.getFullPathName());
+            else
+                crumb->setTooltip (file != juce::File() ? file.getFullPathName() : label);
             crumb->setToggleState (current, juce::dontSendNotification);
             crumb->setEnabled (!current && !busy);
             if (!current) crumb->onClick = [this, file] { navigateToFolder (file); };
@@ -997,11 +1020,13 @@ namespace ksh::ui
         for (int i = 0; i < count; ++i) total += preferred (i);
         if (total <= area.getWidth() || count <= 2)
         {
+            const int pathWidth = juce::jlimit (0, breadcrumbs.front()->preferredPathWidth(), area.getWidth() - total);
             if (count == 2 && total > area.getWidth())
                 add (*breadcrumbs.front(), juce::jmin (preferred (0), (area.getWidth() - separator) / 2));
             else
-                for (int i = 0; i < count - 1; ++i) add (*breadcrumbs[static_cast<size_t> (i)], preferred (i));
-            add (*breadcrumbs.back(), preferred (count - 1));
+                for (int i = 0; i < count - 1; ++i)
+                    add (*breadcrumbs[static_cast<size_t> (i)], preferred (i) + (i == 0 ? pathWidth : 0));
+            add (*breadcrumbs.back(), preferred (count - 1) + (count == 1 ? pathWidth : 0));
             return;
         }
 
@@ -1104,7 +1129,7 @@ namespace ksh::ui
         const bool isFavorite = canFavorite && (saving
             ? saveFavorite.value_or (favoritePaths.contains (saveDestination().getFullPathName()))
             : favoritePaths.contains (entry->path.getFullPathName()));
-        primary.setButtonText (saving ? "SAVE" : pendingOpen == juce::File() ? "OPEN" : "DISCARD AND OPEN");
+        const juce::String primaryLabel = saving ? "SAVE" : pendingOpen == juce::File() ? "OPEN" : "DISCARD AND OPEN";
         favorite.setVisible (canFavorite);
         favorite.setToggleState (isFavorite, juce::dontSendNotification);
         favorite.setTooltip (saving ? (isFavorite ? "Remove from favorites on save" : "Add to favorites on save")
@@ -1140,6 +1165,11 @@ namespace ksh::ui
         }
         create.setEnabled (!busy);
         folderName.setEnabled (!busy);
+        if (primary.getButtonText() != primaryLabel)
+        {
+            primary.setButtonText (primaryLabel);
+            resized();
+        }
     }
 
     void ProjectBrowser::setFolderEditing (bool editing)

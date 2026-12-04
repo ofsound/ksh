@@ -313,10 +313,51 @@ namespace ksh::ui
     GeneratorInspector::GeneratorInspector (EditorController& c) : controller (c)
     {
         setTitle ("Generate inspector");
-        xyPad.inlineLayout = true;
-        addAndMakeVisible (xyPad);
-        reseed.setTooltip ("Generate a new variation at the current density and variation settings.");
-        reseed.onClick = [this] { xyPad.reseed(); };
+        density.setTitle ("Density");
+        density.setTooltip ("Adjust how many hits the generator adds.");
+        chaos.setTitle ("Chaos");
+        chaos.setTooltip ("Adjust how much the generated pattern varies.");
+        for (auto* fader : { &density, &chaos })
+        {
+            fader->getProperties().set ("generatorFader", true);
+            fader->setRange (0.0, 1.0, 1.0 / 127.0);
+            fader->setValue (fader == &density ? generator.getDensity() : generator.getChaos(), juce::dontSendNotification);
+            fader->textFromValueFunction = [] (double value) { return juce::String (juce::roundToInt (value * 100.0)) + "%"; };
+            addAndMakeVisible (*fader);
+            fader->onDragStart = [this, fader]
+            {
+                if (activeFader == nullptr)
+                {
+                    activeFader = fader;
+                    generator.beginGesture();
+                }
+            };
+            fader->onValueChange = [this, fader]
+            {
+                const bool discreteEdit = activeFader == nullptr;
+                if (discreteEdit)
+                    generator.beginGesture();
+                if (discreteEdit || activeFader == fader)
+                {
+                    const auto value = static_cast<float> (fader->getValue());
+                    generator.updateGesture (fader == &density ? value : generator.getDensity(),
+                                             fader == &chaos ? value : generator.getChaos());
+                }
+                if (discreteEdit)
+                    generator.endGesture();
+                fader->setValue (fader == &density ? generator.getDensity() : generator.getChaos(), juce::dontSendNotification);
+            };
+            fader->onDragEnd = [this, fader]
+            {
+                if (activeFader == fader)
+                {
+                    activeFader = nullptr;
+                    generator.endGesture();
+                }
+            };
+        }
+        reseed.setTooltip ("Generate a new variation at the current Density and Chaos settings.");
+        reseed.onClick = [this] { generator.reseed(); };
         addAndMakeVisible (reseed);
         for (size_t i = 0; i < grooveButtons.size(); ++i)
         {
@@ -328,7 +369,7 @@ namespace ksh::ui
             button.setToggleState (i == 0, juce::dontSendNotification);
             button.onClick = [this, i]
             {
-                xyPad.selectGroove (static_cast<int> (i));
+                generator.selectGroove (static_cast<int> (i));
                 for (size_t index = 0; index < grooveButtons.size(); ++index)
                     grooveButtons[index].setToggleState (index == i, juce::dontSendNotification);
                 repaint();
@@ -360,6 +401,48 @@ namespace ksh::ui
         addAndMakeVisible (nudge);
         addAndMakeVisible (span);
         addAndMakeVisible (roll);
+        addChildComponent (rhythm);
+        rhythm.setTitle ("Span / Split");
+        rhythm.setTooltip ("Choose a step preset or edit Span and Split");
+        rhythm.getProperties().set ("controlButtonFontSize", 15.0f);
+        addChildComponent (cycleButton);
+        cycleButton.setTitle ("Cycle");
+        cycleButton.setTooltip ("Show probability and cycle in the grid");
+        cycleButton.setToggleable (true);
+        cycleButton.getProperties().set ("controlButtonFontSize", 12.0f);
+        stepPopup.setWantsKeyboardFocus (true);
+        stepPopup.setVisible (false);
+        rhythm.onClick = [this] { toggleStepPopup(); };
+        cycleButton.onClick = [this] { setCompactCycleOverview (!compactCycleOverview); };
+        for (size_t i = 0; i < rhythmPresets.size(); ++i)
+        {
+            auto& option = stepPopup.options[i];
+            const auto preset = rhythmPresets[i];
+            option.setButtonText (preset.label);
+            option.setTitle (preset.label);
+            option.getProperties().set ("controlButtonFontSize", 16.0f);
+            stepPopup.addAndMakeVisible (option);
+            option.onClick = [this, preset]
+            {
+                controller.refresh();
+                if (!popupTargetsAreCurrent() || controller.editing())
+                    return;
+                const int length = preset.span (controller.state.playback.beatsPerStep);
+                if (length == 0 || !std::ranges::all_of (popupTargets, [this, length] (Location p) { return controller.canFitSpan (p, length); }))
+                    return;
+                controller.begin (length == 1 ? "Set roll preset" : "Set triplet preset");
+                if (popupTargetsAreCurrent())
+                    for (const auto p : popupTargets)
+                    {
+                        auto cell = controller.cell (p);
+                        cell.span = length;
+                        cell.roll = preset.split;
+                        controller.editCell (p, cell);
+                    }
+                closeStepPopup();
+                controller.commit();
+            };
+        }
         addAndMakeVisible (remove);
         addAndMakeVisible (cycle);
         velocity.setTitle ("Selected velocity offset");
@@ -405,8 +488,10 @@ namespace ksh::ui
         };
         velocity.minimum = -127;
         velocity.maximum = 127;
+        velocity.dragRangeOverride = 127;
         probability.minimum = -100;
         probability.maximum = 100;
+        probability.dragRangeOverride = 100;
         for (auto* control : { &velocity, &probability })
         {
             control->showAdjustmentArrows = true;
@@ -526,13 +611,17 @@ namespace ksh::ui
     }
     void PreviewPanel::updateHoverLayer (juce::Point<int> position)
     {
+        if (compactCycleOverview)
+            return;
         if (controller.selection (true).empty())
         {
             setHoverLayer (std::nullopt);
             return;
         }
         for (auto [control, layer] : { std::pair<juce::Component*, Layer> { &velocity, Layer::velocity },
-                 { &glide, Layer::velocity }, { &probability, Layer::chance }, { &nudge, Layer::nudge }, { &roll, Layer::roll }, { &cycle, Layer::chance } })
+                 { &glide, Layer::velocity }, { &probability, Layer::chance }, { &nudge, Layer::nudge },
+                 { touchRhythm ? static_cast<juce::Component*> (&rhythm) : &roll, Layer::roll },
+                 { &cycle, Layer::chance } })
         {
             auto bounds = control->getBounds();
             if (control == &cycle && !compact)
@@ -555,7 +644,11 @@ namespace ksh::ui
     void PreviewPanel::visibilityChanged()
     {
         if (!isVisible())
+        {
+            closeStepPopup();
+            setCompactCycleOverview (false);
             setHoverLayer (std::nullopt);
+        }
     }
     void PreviewPanel::setDisplayedLayer (Layer layer)
     {
@@ -608,12 +701,18 @@ namespace ksh::ui
     {
         if (std::exchange (stepInspectorVisible, visible) == visible)
             return;
-        for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
+        for (auto* control : { &velocity, &probability, &nudge })
             control->setVisible (visible);
+        span.setVisible (touchRhythm || visible);
+        roll.setVisible (touchRhythm || visible);
+        rhythm.setVisible (touchRhythm && visible);
         remove.setVisible (visible);
         cycle.setVisible (visible);
+        cycleButton.setVisible (compact && visible);
         if (!visible)
         {
+            closeStepPopup();
+            setCompactCycleOverview (false);
             glide.setVisible (false);
             setHoverLayer (std::nullopt);
         }
@@ -621,8 +720,13 @@ namespace ksh::ui
     }
     void PreviewPanel::setCompact (bool enabled, bool usePhoneLayout, bool onPhone)
     {
+        if (compact != enabled)
+            setCompactCycleOverview (false);
         compact = enabled;
+        compactOnPhone = onPhone;
         cycle.compact = enabled;
+        cycle.setVisible (stepInspectorVisible);
+        cycleButton.setVisible (compact && stepInspectorVisible);
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
         {
             control->valueFontSize = compact ? 17.0f : 22.0f;
@@ -630,14 +734,6 @@ namespace ksh::ui
             control->captionGap = compact ? 2 : 6;
         }
         probability.caption = compact && !usePhoneLayout ? "Chance" : "Prob";
-        const bool auv3 = controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
-        velocity.horizontalAdjustment = probability.horizontalAdjustment = auv3;
-        velocity.horizontalDragMultiplier = probability.horizontalDragMultiplier = auv3 ? 2.0f : onPhone ? 1.5f : 1.0f;
-        nudge.horizontalDragMultiplier = auv3 ? 2.0f : 1.0f;
-        velocity.alwaysShowHorizontalArrows = probability.alwaysShowHorizontalArrows = roll.alwaysShowHorizontalArrows = onPhone;
-        span.horizontalAdjustment = roll.horizontalAdjustment = onPhone || auv3;
-        span.horizontalDragMultiplier = roll.horizontalDragMultiplier = auv3 ? 1.5f : 1.0f;
-        span.sensitivity = roll.sensitivity = onPhone ? (auv3 ? 16.0f : 24.0f) : 4.0f;
         constexpr int phoneCaptionPadding = 7;
         for (auto [control, compactCaptionWidth] : { std::pair { &velocity, 44 }, { &probability, 44 }, { &nudge, 40 }, { &span, 28 }, { &roll, 28 } })
         {
@@ -650,10 +746,127 @@ namespace ksh::ui
     }
     void PreviewPanel::cancelGesture()
     {
+        closeStepPopup();
+        setCompactCycleOverview (false);
         setHoverLayer (std::nullopt);
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
             control->cancelGesture();
         cycle.cancelGesture();
+    }
+
+    void PreviewPanel::setCompactCycleOverview (bool enabled)
+    {
+        if (std::exchange (compactCycleOverview, enabled) == enabled)
+            return;
+        cycleButton.setToggleState (enabled, juce::dontSendNotification);
+        setHoverLayer (enabled ? std::optional { Layer::chance } : std::nullopt);
+    }
+
+    void PreviewPanel::setTouchRhythm (bool usePopup)
+    {
+        if (std::exchange (touchRhythm, usePopup) == usePopup)
+            return;
+        closeStepPopup();
+        for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
+            control->verticalRangeDrag = usePopup;
+        velocity.horizontalDragOnTouch = probability.horizontalDragOnTouch = span.horizontalDragOnTouch = !usePopup;
+        nudge.horizontalAdjustment = !usePopup;
+        nudge.setTooltip (usePopup ? "Drag up for later hits, down for earlier" : "Drag left for earlier hits, right for later");
+        auto& parent = usePopup ? static_cast<juce::Component&> (stepPopup) : *this;
+        parent.addChildComponent (span);
+        parent.addChildComponent (roll);
+        span.setVisible (usePopup || stepInspectorVisible);
+        roll.setVisible (usePopup || stepInspectorVisible);
+        rhythm.setVisible (usePopup && stepInspectorVisible);
+        resized();
+    }
+
+    bool PreviewPanel::popupTargetsAreCurrent() const
+    {
+        return controller.source() == popupSource && controller.state.documentEpoch == popupEpoch
+            && controller.selection (true) == popupTargets;
+    }
+
+    void PreviewPanel::toggleStepPopup()
+    {
+        if (stepPopup.isVisible())
+        {
+            closeStepPopup();
+            return;
+        }
+        controller.refresh();
+        auto* editor = getParentComponent();
+        popupTargets = controller.selection (true);
+        if (editor == nullptr || popupTargets.empty())
+            return;
+        popupSource = controller.source();
+        popupEpoch = controller.state.documentEpoch;
+        stepPopup.setTitle ("Span and split presets");
+        editor->addAndMakeVisible (stepPopup);
+        stepPopup.setBounds (editor->getLocalBounds());
+        stepPopup.resized();
+        rhythm.getProperties().set ("stepPopupOpen", true);
+        rhythm.setToggleState (true, juce::dontSendNotification);
+        sync();
+        if (stepPopup.isShowing())
+            stepPopup.grabKeyboardFocus();
+    }
+
+    void PreviewPanel::closeStepPopup()
+    {
+        if (!stepPopup.isVisible())
+            return;
+        stepPopup.setVisible (false);
+        rhythm.getProperties().remove ("stepPopupOpen");
+        rhythm.setToggleState (false, juce::dontSendNotification);
+        span.cancelGesture();
+        roll.cancelGesture();
+    }
+
+    void PreviewPanel::StepPopup::paint (juce::Graphics& g)
+    {
+        paintPopupPanel (g, outline, owner.rowAccent.value_or (Palette::accent), glow);
+    }
+
+    void PreviewPanel::StepPopup::resized()
+    {
+        if (getParentComponent() == nullptr)
+            return;
+        trigger = getLocalArea (&owner.rhythm, owner.rhythm.getLocalBounds());
+        constexpr int padding = 10, gap = 6;
+        const auto available = getLocalBounds().reduced (8);
+        const auto scale = juce::jmax (0.01f, getApproximateScaleFactorForComponent (this));
+        const int touchSize = static_cast<int> (std::ceil (42.0f / scale));
+        const int maxRowHeight = juce::jmax (0, (available.getHeight() - 2 * (padding + gap)) / 3);
+        const int rowHeight = juce::jmin (maxRowHeight, juce::jmax (50, touchSize));
+        const int width = juce::jmin (available.getWidth(), juce::jmax (390, 3 * touchSize + 2 * (padding + gap)));
+        const int height = 3 * rowHeight + 2 * (padding + gap);
+        card = juce::Rectangle<int> (trigger.getCentreX() - width / 2, trigger.getY() - height - 10, width, height)
+                   .constrainedWithin (available);
+        outline = popupPanelOutline (card.toFloat().reduced (0.5f), 8.0f, trigger.toFloat());
+        const auto body = card.reduced (padding);
+        const int stride = rowHeight + gap;
+        for (size_t i = 0; i < options.size(); ++i)
+        {
+            const int x = static_cast<int> (i % 3), y = static_cast<int> (i / 3);
+            const int column = (body.getWidth() + gap) / 3;
+            options[i].setBounds (body.getX() + x * column, body.getY() + y * stride, column - gap, rowHeight);
+        }
+        auto manual = body.withTrimmedTop (2 * stride);
+        for (auto* control : { &owner.span, &owner.roll })
+        {
+            control->captionWidth = 53;
+            control->captionFontSize = 15;
+            control->valueWidth = 64;
+            control->setBounds (manual.removeFromLeft (manual.getWidth() / (control == &owner.span ? 2 : 1)).reduced (6, 0));
+        }
+        repaint();
+    }
+
+    void PreviewPanel::StepPopup::mouseDown (const juce::MouseEvent& event)
+    {
+        if (!card.contains (event.getPosition()) && !outline.contains (event.position))
+            owner.closeStepPopup();
     }
     void PreviewPanel::GlideButton::paintButton (juce::Graphics& g, bool hover, bool down)
     {
@@ -678,18 +891,31 @@ namespace ksh::ui
     {
         const bool compact = getHeight() <= Layout::compactInspectorHeight;
         auto content = getLocalBounds().reduced (compact ? 8 : 18, compact ? 1 : 8);
+        content = content.withSizeKeepingCentre (juce::jmin (content.getWidth(), compact ? 540 : 660), content.getHeight());
         const int buttonHeight = juce::jmin (content.getHeight(), compact ? 42 : 54);
-        auto controls = content.removeFromRight (compact ? 235 : 302);
+        constexpr int buttonGap = 5;
+        const int reseedWidth = compact ? 82 : 100;
+        auto controls = content.removeFromRight (reseedWidth + 12 + 3 * buttonHeight + 2 * buttonGap);
         controls = controls.withSizeKeepingCentre (controls.getWidth(), buttonHeight);
-        reseed.setBounds (controls.removeFromRight (compact ? 82 : 100));
+        reseed.setBounds (controls.removeFromRight (reseedWidth));
         controls.removeFromRight (12);
         for (auto& button : grooveButtons)
         {
-            button.setBounds (controls.removeFromLeft (compact ? 42 : 54));
-            controls.removeFromLeft (5);
+            button.setBounds (controls.removeFromLeft (buttonHeight));
+            controls.removeFromLeft (buttonGap);
         }
-        content.removeFromRight (12);
-        xyPad.setBounds (content);
+        constexpr int faderGap = 16;
+        content.removeFromRight (20);
+        content = content.withSizeKeepingCentre (content.getWidth(), juce::jmin (content.getHeight(), compact ? 44 : 62));
+        density.setBounds (content.removeFromLeft (juce::jmax (0, (content.getWidth() - faderGap) / 2)));
+        content.removeFromLeft (faderGap);
+        chaos.setBounds (content);
+    }
+
+    void GeneratorInspector::visibilityChanged()
+    {
+        if (!isVisible())
+            cancelGesture();
     }
 
     void PreviewPanel::resized()
@@ -704,6 +930,8 @@ namespace ksh::ui
             int inputX = 6;
             for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
             {
+                if (touchRhythm && (control == &span || control == &roll))
+                    continue;
                 control->valueWidth = side;
                 const int width = control->captionWidth + side;
                 control->setBounds (inputX, inputY, width, side);
@@ -716,19 +944,32 @@ namespace ksh::ui
                     inputX = glide.getRight() + 10;
                 }
             }
+            if (touchRhythm)
+            {
+                constexpr int rhythmWidth = 104;
+                rhythm.setBounds (inputX, inputY, rhythmWidth, side);
+                inputX += rhythmWidth + 10;
+            }
             remove.setBounds (getWidth() - 6 - side, inputY, side, side);
+            cycleButton.setBounds (inputX, inputY, 45, side);
+            const int cycleX = cycleButton.getRight() + 4;
             cycle.captionHeight = 0;
-            cycle.setBounds (inputX - 4, 2, juce::jlimit (0, cycle.preferredWidth (44), remove.getX() - inputX), 44);
+            cycle.setBounds (cycleX, 0, juce::jlimit (0, cycle.preferredWidth (getHeight()), remove.getX() - cycleX - 8), getHeight());
+            cycle.resized();
+            if (stepPopup.isVisible())
+                stepPopup.resized();
             return;
         }
         if (inspectorBounds.isEmpty())
             return;
         constexpr int inputHeight = Layout::touchTarget;
-        constexpr int captionHeight = 24;
+        const bool transparent = static_cast<bool> (getProperties()[transparentInspectorProperty]);
+        const int captionHeight = transparent ? 28 : 24;
         constexpr int minimumGap = 10;
         const auto inputs = std::array { &velocity, &probability, &nudge, &span, &roll };
         constexpr int glideSide = 42;
         const bool showGlide = glide.isVisible();
+        // Span and Split's two slots become one wider button in the touch inspector.
         const int inputCount = static_cast<int> (inputs.size()) + (showGlide ? 1 : 0);
         const int gapCount = inputCount + 1; // Include the gaps before Cycle and Delete.
         const int captionY = inspectorBounds.getCentreY() - (captionHeight + inputHeight) / 2 - 2;
@@ -750,7 +991,13 @@ namespace ksh::ui
         {
             auto* control = inputs[index];
             const int slot = static_cast<int> (index) + (showGlide && index != 0 ? 1 : 0);
+            if (touchRhythm && control == &span)
+            {
+                rhythm.setBounds (inputX (slot), inputY, inputX (slot + 1) - inputX (slot) + inputWidth, inputHeight);
+                break;
+            }
             control->valueWidth = inputHeight;
+            control->captionGap = captionHeight - 18;
             control->setBounds (inputX (slot), captionY, inputWidth, captionHeight + inputHeight);
         }
         if (showGlide)
@@ -761,11 +1008,14 @@ namespace ksh::ui
         }
         cycle.captionHeight = captionHeight - 4;
         cycle.setBounds (inputX (inputCount), captionY, cycleWidth, inputHeight + 8 + cycle.captionHeight);
+        if (stepPopup.isVisible())
+            stepPopup.resized();
     }
     void GeneratorInspector::sync()
     {
         const bool enabled = controller.source() >= 0;
-        xyPad.setEnabled (enabled);
+        density.setEnabled (enabled);
+        chaos.setEnabled (enabled);
         reseed.setEnabled (enabled);
         for (auto& button : grooveButtons)
             button.setEnabled (enabled);
@@ -773,8 +1023,32 @@ namespace ksh::ui
 
     void PreviewPanel::sync()
     {
+        const bool transparent = static_cast<bool> (getProperties()[transparentInspectorProperty]);
+        if (std::exchange (cycle.outlinedOnBareInspector, transparent) != transparent)
+            cycle.repaint();
         const auto selected = controller.selection (true);
         const bool active = !selected.empty();
+        rhythm.setEnabled (active);
+        rhythm.setAlpha (active ? 1.0f : 0.25f);
+        if (stepPopup.isVisible())
+        {
+            if (!popupTargetsAreCurrent())
+                closeStepPopup();
+            else
+                for (size_t i = 0; i < rhythmPresets.size(); ++i)
+                {
+                    const auto preset = rhythmPresets[i];
+                    const int length = preset.span (controller.state.playback.beatsPerStep);
+                    auto& option = stepPopup.options[i];
+                    const bool fits = length > 0 && std::ranges::all_of (selected, [this, length] (Location p) { return controller.canFitSpan (p, length); });
+                    option.setEnabled (fits);
+                    option.setToggleState (fits && std::ranges::all_of (selected, [this, length, preset] (Location p)
+                    {
+                        const auto& cell = controller.cell (p);
+                        return cell.span == length && cell.roll == preset.split;
+                    }), juce::dontSendNotification);
+                }
+        }
         const auto ccCount = std::ranges::count_if (selected, [this] (Location location) { return controller.isControllerRow (location.channel); });
         const bool ccOnly = active && ccCount == static_cast<ptrdiff_t> (selected.size());
         const bool mixedTypes = ccCount > 0 && !ccOnly;
@@ -799,7 +1073,7 @@ namespace ksh::ui
         if (velocity.caption != valueCaption)
         {
             velocity.caption = valueCaption;
-            if (velocity.alwaysShowHorizontalArrows)
+            if (compactOnPhone)
                 velocity.captionWidth = juce::GlyphArrangement::getStringWidthInt (font (velocity.captionFontSize, true), valueCaption) + 7;
             resized();
             velocity.repaint();
@@ -814,7 +1088,7 @@ namespace ksh::ui
         }
         else if (std::exchange (velocity.mixed, false))
             velocity.repaint();
-        if (!active)
+        if (!active && !compactCycleOverview)
             setHoverLayer (std::nullopt);
         std::optional<juce::Colour> accent;
         if (active)
@@ -876,28 +1150,35 @@ namespace ksh::ui
     }
     void GeneratorInspector::paint (juce::Graphics& g)
     {
-        surface (g, getLocalBounds().toFloat().reduced (1));
+        if (!static_cast<bool> (getProperties()[transparentInspectorProperty]))
+            surface (g, getLocalBounds().toFloat().reduced (1));
     }
 
     void PreviewPanel::paint (juce::Graphics& g)
     {
-        g.fillAll (Palette::app);
+        const bool transparent = static_cast<bool> (getProperties()[transparentInspectorProperty]);
+        if (!transparent)
+            g.fillAll (Palette::app);
         if (compact)
         {
-            surface (g, getLocalBounds().toFloat().reduced (1));
+            if (!transparent)
+                surface (g, getLocalBounds().toFloat().reduced (1));
             if (glide.isVisible())
                 text (g, "Glide", glideCaptionBounds.toFloat(), velocity.captionFontSize, Palette::text, true, juce::Justification::centredLeft);
             return;
         }
-        g.setColour (Palette::raised);
-        g.drawHorizontalLine (0, 0, static_cast<float> (getWidth()));
-        // The same warm/cool branding field as the original, rendered with cached font/vector primitives.
-        g.setGradientFill (juce::ColourGradient (rowAccent.value_or (Palette::accent).withAlpha (0.09f), 0, 180,
-                                                rowAccent.value_or (Palette::info).withAlpha (0.04f), static_cast<float> (getWidth()), 0, false));
-        g.fillAll();
+        if (!transparent)
+        {
+            g.setColour (Palette::raised);
+            g.drawHorizontalLine (0, 0, static_cast<float> (getWidth()));
+            g.setGradientFill (juce::ColourGradient (rowAccent.value_or (Palette::accent).withAlpha (0.09f), 0, 180,
+                                                    rowAccent.value_or (Palette::info).withAlpha (0.04f), static_cast<float> (getWidth()), 0, false));
+            g.fillAll();
+        }
         if (!stepInspectorVisible)
             return;
-        surface (g, inspectorBounds.toFloat());
+        if (!transparent)
+            surface (g, inspectorBounds.toFloat());
         const auto selectedCount = controller.selection (true).size();
         const auto labelColour = Palette::text.withAlpha (selectedCount == 0 ? 0.25f : 1.0f);
         if (glide.isVisible())

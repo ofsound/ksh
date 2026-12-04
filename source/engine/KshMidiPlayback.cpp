@@ -64,7 +64,8 @@ struct RowPlaybackStep
     LoopRange loop;
 };
 
-RowPlaybackStep playbackStepForChannel (const PlaybackSnapshot& snapshot, int channel, int playbackIndex, int staticSource)
+RowPlaybackStep playbackStepForChannel (const PlaybackSnapshot& snapshot, int channel, int playbackIndex, int staticSource,
+                                       PlaybackPageLoop pageLoop)
 {
     const auto index = static_cast<size_t> (channel);
     auto mode = snapshot.channels[index].playbackMode;
@@ -77,6 +78,21 @@ RowPlaybackStep playbackStepForChannel (const PlaybackSnapshot& snapshot, int ch
         range.loopStart = clampInt (range.loopStart, 0, steps - 1);
         range.loopLength = clampInt (range.loopLength, 1, steps - range.loopStart);
         mode = settings.playbackModes[index];
+    }
+    if (pageLoop.appliesTo (staticSource))
+    {
+        const int pageIndex = mod (playbackIndex, pageLoop.stepCount);
+        const int pageStep = pageLoop.firstStep + pageIndex;
+        const int start = std::max<int> (pageLoop.firstStep, range.loopStart);
+        const int end = std::min (pageLoop.firstStep + pageLoop.stepCount, range.loopStart + range.loopLength);
+        if (pageStep < start || pageStep >= end)
+            return { -1, false, {} };
+
+        range = { start, end - start };
+        // Ping-pong alternates direction on each pass of the page. Short row loops
+        // only sound in the slots where their configured range intersects the page.
+        const int pass = (playbackIndex - pageIndex) / pageLoop.stepCount;
+        playbackIndex = pageStep - start + mod (pass, 2) * range.loopLength;
     }
     const int loopStart = range.loopStart;
     const int loopLength = range.loopLength;
@@ -378,7 +394,9 @@ Cell MidiPlaybackRunner::generatedCellForStep (const PlaybackSnapshot& snapshot,
 
 std::pair<int, Cell> MidiPlaybackRunner::playbackCell (const PlaybackSnapshot& snapshot, int channel, int source, int globalStep) const
 {
-    const auto position = playbackStepForChannel (snapshot, channel, globalStep, source);
+    const auto position = playbackStepForChannel (snapshot, channel, globalStep, source, pageLoop);
+    if (position.step < 0)
+        return { position.step, {} };
     const auto cellAtStep = [&] (int step)
     {
         auto cell = source >= 0 ? staticSourceCellForStep (snapshot, source, channel, step)
@@ -674,8 +692,9 @@ void MidiPlaybackRunner::scheduleController (const PlaybackSnapshot& snapshot, c
     }
     else
     {
-        const auto loop = playbackStepForChannel (snapshot, rowIndex, globalStep, source).loop;
-        for (int distance = 1; distance < 2 * loop.loopLength; ++distance)
+        const int loopLength = pageLoop.appliesTo (source) ? pageLoop.stepCount
+            : playbackStepForChannel (snapshot, rowIndex, globalStep, source, {}).loop.loopLength;
+        for (int distance = 1; distance < 2 * loopLength; ++distance)
         {
             const int nextStep = globalStep + distance;
             if (source < 0 && mod (nextStep, snapshot.generatedStepCount) % std::max (1, snapshot.refreshSteps) == 0)
@@ -913,7 +932,8 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
                                                      double callbackTimeMs,
                                                      std::optional<int> endGlobalStepExclusive,
                                                      int firstPlaybackSample,
-                                                     const PlaybackMacros* blockMacros)
+                                                     const PlaybackMacros* blockMacros,
+                                                     PlaybackPageLoop requestedPageLoop)
 {
     const auto& macros = blockMacros != nullptr ? *blockMacros : static_cast<const PlaybackMacros&> (snapshot);
     const bool useStaticSource = macros.patternSource || snapshot.generationMode == GenerationMode::staticSource;
@@ -923,6 +943,12 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
 
     if (numSamples <= 0)
         return result;
+
+    if (!requestedPageLoop.appliesTo (snapshot.staticSource) || requestedPageLoop.firstStep >= snapshot.stepCount)
+        requestedPageLoop = {};
+    else
+        requestedPageLoop.stepCount = static_cast<uint8_t> (std::min<int> (requestedPageLoop.stepCount, snapshot.stepCount - requestedPageLoop.firstStep));
+    const bool pageLoopChanged = std::exchange (pageLoop, requestedPageLoop) != requestedPageLoop;
 
     emitRestartNoteOffs (midiOut);
     if (!std::isfinite (ppqPosition))
@@ -1043,7 +1069,9 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     const int playbackLength = macros.patternSource && sourceAtBlockStart >= 0
         ? snapshot.sourceSettings[static_cast<size_t> (sourceAtBlockStart)].stepCount
         : useStaticSource ? snapshot.stepCount : snapshot.generatedStepCount;
-    result.currentStepOneBased = stepOneBased (globalStepStart, playbackLength);
+    result.currentStepOneBased = useStaticSource && pageLoop.appliesTo (sourceAtBlockStart)
+        ? pageLoop.firstStep + stepOneBased (globalStepStart, pageLoop.stepCount)
+        : stepOneBased (globalStepStart, playbackLength);
 
     if (! wasPlaying)
     {
@@ -1056,7 +1084,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     {
         const int previous = *lastEmittedGlobalStep;
         const bool stepsContinue = globalStepStart == previous || globalStepStart == previous + 1;
-        if (hostPatternChanged || overrideSuperseded || rateChanged || ((! stepsContinue || loopRestart) && ! ppqContinues))
+        if (hostPatternChanged || overrideSuperseded || rateChanged || pageLoopChanged || ((! stepsContinue || loopRestart) && ! ppqContinues))
         {
             double landingPpq = ppqPosition;
 
@@ -1065,7 +1093,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
                 // Hosts that do not split the block at the wrap still owe the steps from loop start.
                 landingPpq = std::min (ppqPosition, hostLoop.startPpq);
             }
-            if (rateChanged || (!loopWrapped && (!(hostPatternChanged || overrideSuperseded) || !ppqContinues)))
+            if (rateChanged || pageLoopChanged || (!loopWrapped && (!(hostPatternChanged || overrideSuperseded) || !ppqContinues)))
                 releaseHeldNotes (midiOut);
             if (! ppqContinues && ! loopWrapped)
                 resetCycleCounters();
@@ -1075,7 +1103,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
                 landingPpq = ppqPosition + firstPlaybackSample * beatsPerSample;
             lastEmittedGlobalStep = firstGlobalStepAtOrAfter (landingPpq - edgeTolerance, beatsPerStep) - 1;
             lastScheduledGlobalStep = lastEmittedGlobalStep;
-            if (rateChanged || ! loopWrapped)
+            if (rateChanged || pageLoopChanged || ! loopWrapped)
                 anticipatedLoopStep.reset();
         }
     }

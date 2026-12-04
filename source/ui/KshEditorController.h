@@ -90,10 +90,16 @@ namespace ksh::ui
         bool chanceHeld = false, chanceUsed = false;
         bool shiftDown (const juce::ModifierKeys& mods) const { return selectLatched || selectHeld || (keyboardModifiersEnabled && mods.isShiftDown()); }
         bool optionDown (const juce::ModifierKeys& mods) const { return keyboardModifiersEnabled && mods.isAltDown(); }
+        bool useHeldSelect()
+        {
+            if (!selectHeld)
+                return false;
+            selectUsed = true;
+            return true;
+        }
         bool useSelectionModifier (const juce::ModifierKeys& mods)
         {
-            if (selectHeld)
-                selectUsed = true;
+            useHeldSelect();
             return shiftDown (mods);
         }
         void beginSelect()

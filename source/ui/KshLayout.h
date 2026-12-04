@@ -3,6 +3,22 @@
 #include "../engine/KshMath.h"
 namespace ksh::ui
 {
+    struct RhythmPreset
+    {
+        const char* label;
+        double beats;
+        int split;
+        int span (double beatsPerStep) const { return beats > 0.0 ? gridSpanForBeats (beats, beatsPerStep) : 1; }
+    };
+    inline constexpr std::array rhythmPresets {
+        RhythmPreset { "16th triplet", 0.5, 3 },
+        RhythmPreset { "8th triplet", 1.0, 3 },
+        RhythmPreset { "Quarter triplet", 2.0, 3 },
+        RhythmPreset { "2-hit roll", 0.0, 2 },
+        RhythmPreset { "3-hit roll", 0.0, 3 },
+        RhythmPreset { "4-hit roll", 0.0, 4 }
+    };
+
     struct Layout
     {
         static constexpr int outerGutter = 12;
@@ -14,6 +30,7 @@ namespace ksh::ui
         static constexpr int rowVelocityGutter = 7;
         static constexpr int loopEdgeSpace = loopGripWidth + rowVelocityGutter;
         static constexpr int previewHeight = 148;
+        static constexpr int transparentInspectorPadding = 6;
         // 64 design units remain >= 44 points at a 1024 x 744 iPad viewport.
         static constexpr int touchTarget = 64;
         static constexpr int footerPadding = 2;
@@ -44,11 +61,15 @@ namespace ksh::ui
         bool compact = false;
         bool touchRows = false;
         bool showSwing = true;
+        bool transparentInspector = false;
         bool reverseRows = false;
         float compactWidth = 814.0f, compactHeight = 409.0f;
+        float compactViewportScale = 1.0f;
         int firstStep = 0;
         int stepPageSpan = 0; // Zero fits the entire pattern in the full editor.
-        bool phoneRowControls = false, compactOnPhone = false;
+        bool phoneRowControls = false, compactOnPhone = false, compactGridZen = false, wideCompactVelocity = false;
+        bool usesTouchInspector() const { return touchRows || phoneRowControls; }
+        bool hasVelocityLines() const { return !compact || wideCompactVelocity; }
         int compactHeaderTopInset = 0;
         bool settingsInHeader = false;
         bool tallMode = false;
@@ -70,7 +91,9 @@ namespace ksh::ui
         bool stepVisible (int step) const { return step >= firstStep && step < firstStep + visibleSteps(); }
         float toolbarY() const { return compact ? 0.0f : static_cast<float> (headerHeight); }
         int compactHeaderBottom() const { return compactHeaderHeight + compactHeaderTopInset; }
-        float gridY() const { return compact ? static_cast<float> (compactHeaderBottom()) : toolbarY() + 2 * toolbarPadding + toolbarCaptionSpace + touchTarget; }
+        int inspectorHeight() const { return previewHeight - (transparentInspector ? transparentInspectorPadding : 0); }
+        float gridY() const { return compact ? static_cast<float> (compactGridZen ? 0 : compactHeaderBottom())
+                                            : toolbarY() + 2 * toolbarPadding + toolbarCaptionSpace + touchTarget + (previewHeight - inspectorHeight()); }
         float cellWidth() const
         {
             const int columns = !compact && visibleStepPages() == stepPageCount()
@@ -87,13 +110,14 @@ namespace ksh::ui
             return face.reduced (stepFaceWidth * inset, face.getHeight() * inset);
         }
         float cellHeight() const { return rowHeight() - (compact ? 3.0f : 0.0f); }
+        bool showsGridCycleStrip() const { return !phoneRowControls || cellHeight() * compactViewportScale >= 40.0f; }
         float rowHeight() const
         {
             if (compact)
-                return (compactHeight - gridY() - cellsY() - compactInspectorHeight - compactInspectorGap) / static_cast<float> (compactVisibleRows);
+                return (gridHeight() - cellsY() - compactInspectorGap) / static_cast<float> (compactVisibleRows);
             return gridWidth() / 16.0f - 2.0f * (fullCellInsetX - cellInsetY);
         }
-        bool clearInRowSettings() const { return compact && phoneRowControls && maxFirstRow() > 0; }
+        bool clearInRowSettings() const { return compact && phoneRowControls && (compactOnPhone || maxFirstRow() > 0); }
         int compactClearSpace() const
         {
             return compactRowClearLeadingGap + compactRowClearTrailingGap + (clearInRowSettings() ? 0 : compactRowClearWidth);
@@ -101,11 +125,11 @@ namespace ksh::ui
         // Make room for the right gutter while keeping the full grid's cell width and row height.
         int rowEndPadding() const
         {
-            return compact ? (phoneRowControls ? (maxFirstRow() > 0 ? rowScrollWidth : 0) : 18) : 48;
+            return compact ? (phoneRowControls ? rowScrollWidth : 18) : 48;
         }
         int rowClearOffset() const
         {
-            if (maxFirstRow() > 0)
+            if (maxFirstRow() > 0 || phoneRowControls)
                 return 0;
             return rowEndPadding() - (compact ? 0 : outerGutter);
         }
@@ -129,11 +153,12 @@ namespace ksh::ui
         float gridHeight() const
         {
             if (compact)
-                return compactHeight - gridY() - compactInspectorHeight;
-            return fullHeight - gridY() - previewHeight - footerHeight - static_cast<float> (defaultVisibleRows - visibleRows()) * rowHeight();
+                return compactHeight - gridY() - (compactGridZen ? 0 : compactInspectorHeight);
+            return fullHeight - gridY() - inspectorHeight() - footerHeight - static_cast<float> (defaultVisibleRows - visibleRows()) * rowHeight();
         }
         float previewY() const { return gridY() + gridHeight(); }
-        float height() const { return compact ? compactHeight : previewY() + previewHeight + (settingsInHeader ? 0 : footerHeight); }
+        bool hasFooter() const { return !compact && !settingsInHeader; }
+        float height() const { return compact ? compactHeight : previewY() + inspectorHeight() + (hasFooter() ? footerHeight : 0); }
         int displayRow (int channel) const { return reverseRows ? channels - 1 - channel : channel; }
         int channelForRow (int row) const { return reverseRows ? channels - 1 - row : row; }
         int visibleRows() const { return juce::jmin (channels, compact ? compactVisibleRows : tallMode ? channels : defaultVisibleRows); }

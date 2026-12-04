@@ -63,14 +63,18 @@ namespace ksh::ui
     public:
         explicit GeneratorInspector (EditorController&);
         void sync();
-        void cancelGesture() { xyPad.cancelGesture(); }
-        void setGeneratorRowLimit (int limit) { xyPad.rowLimit = limit; }
+        void cancelGesture() { generator.cancelGesture(); }
+        void setGeneratorRowLimit (int limit) { generator.rowLimit = limit; }
+        void visibilityChanged() override;
         void paint (juce::Graphics&) override;
         void resized() override;
 
     private:
         EditorController& controller;
-        PatternXYPad xyPad { controller };
+        PatternGenerator generator { controller };
+        juce::Slider density { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+        juce::Slider chaos { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+        juce::Slider* activeFader = nullptr;
         std::array<juce::TextButton, drumGrooves.size()> grooveButtons;
         juce::TextButton reseed { "Reseed" };
     };
@@ -96,8 +100,12 @@ namespace ksh::ui
         void setInspectorBounds (juce::Rectangle<int>);
         void setStepInspectorVisible (bool);
         void setCompact (bool, bool usePhoneLayout = false, bool onPhone = false);
+        void setTouchRhythm (bool);
+        juce::Component* openStepPopup() { return stepPopup.isVisible() ? &stepPopup : nullptr; }
+        void closeStepPopup();
         void setDisplayedLayer (Layer);
         void cancelGesture();
+        void clearCompactCycleOverview() { setCompactCycleOverview (false); }
         void setImmediateCycleTaps (bool enabled) { cycle.setImmediateBeatTaps (enabled); }
         void commitPendingCycleEdit() { cycle.commitPendingBeatClick(); }
 
@@ -126,6 +134,30 @@ namespace ksh::ui
         GlideButton glide;
         juce::Rectangle<int> glideCaptionBounds;
         ValueControl velocity, probability, nudge, span, roll;
+        juce::TextButton rhythm { "Span / Split" };
+        juce::TextButton cycleButton { "Cycle" };
+        bool compactCycleOverview = false;
+        bool compactOnPhone = false;
+        class StepPopup final : public juce::Component
+        {
+        public:
+            explicit StepPopup (PreviewPanel& panel) : owner (panel) {}
+            void paint (juce::Graphics&) override;
+            void resized() override;
+            void mouseDown (const juce::MouseEvent&) override;
+            bool hitTest (int x, int y) override { return !trigger.contains (x, y); }
+            PreviewPanel& owner;
+            std::array<juce::TextButton, rhythmPresets.size()> options;
+            juce::Rectangle<int> card, trigger;
+            juce::Path outline;
+            melatonin::DropShadow glow { juce::Colours::transparentBlack, 10, {}, 1 };
+        } stepPopup { *this };
+        bool touchRhythm = false;
+        int popupSource = -1;
+        uint64_t popupEpoch = 0;
+        std::vector<Location> popupTargets;
+        bool popupTargetsAreCurrent() const;
+        void toggleStepPopup();
         bool ccValueInspector = false;
         CycleEditor cycle;
         std::optional<juce::Colour> rowAccent;
@@ -137,5 +169,6 @@ namespace ksh::ui
         void resetSelectedValue (const juce::String&, int Cell::*, int);
         void updateHoverLayer (juce::Point<int>);
         void setHoverLayer (std::optional<Layer>);
+        void setCompactCycleOverview (bool);
     };
 }

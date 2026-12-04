@@ -70,9 +70,12 @@ namespace ksh::ui
             BrowserButton (const juce::String&, Glyph = Glyph::none, bool breadcrumb = false);
             void paintButton (juce::Graphics&, bool hovered, bool down) override;
             int preferredWidth (int maximum) const;
+            void setFolderPath (const juce::String&);
+            int preferredPathWidth() const;
         private:
             Glyph glyph;
             bool breadcrumb;
+            juce::String folderPath;
         };
         class ProjectList : public juce::ListBox
         {

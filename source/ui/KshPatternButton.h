@@ -21,10 +21,10 @@ namespace ksh::ui
         void paintButton (juce::Graphics& g, bool hover, bool down) override
         {
             juce::TextButton::paintButton (g, hover, down);
+            const auto face = patternButtonFace (*this);
             if (occupied)
             {
-                const auto centre = getHeight() < 45 ? juce::Point<float> { getWidth() - 8.0f, getHeight() * 0.5f }
-                                                     : juce::Point<float> { getWidth() * 0.5f, getHeight() - 9.0f };
+                const juce::Point<float> centre { face.getCentreX(), face.getBottom() - (getHeight() < 45 ? 6.5f : 8.5f) };
                 const auto led = juce::Rectangle<float> (4.0f, 4.0f).withCentre (centre);
                 const auto ink = getToggleState() ? Palette::text : Palette::accent;
                 g.setGradientFill ({ ink.interpolatedWith (juce::Colours::white, 0.28f), centre,
@@ -32,7 +32,7 @@ namespace ksh::ui
                 g.fillEllipse (led);
             }
             if (showsCopyDestination())
-                paintPatternCopyOutline (g, getLocalBounds().toFloat());
+                paintPatternCopyOutline (g, face);
         }
         void mouseDown (const juce::MouseEvent& e) override
         {
@@ -40,7 +40,7 @@ namespace ksh::ui
             dragged = held = false;
             armed = isEnabled() && e.mods.isLeftButtonDown();
             juce::TextButton::mouseDown (e);
-            if (holdEnabled && armed && !e.mods.isPopupMenu() && !e.mods.isShiftDown() && onHold)
+            if (holdEnabled && armed && !e.mods.isPopupMenu() && onHold)
                 startTimer (holdMs);
         }
         void mouseDrag (const juce::MouseEvent& e) override

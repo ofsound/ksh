@@ -15,6 +15,7 @@ namespace ksh::ui
         std::function<void (const ScaleMapping&, const juce::String&)> onApply;
         void reset();
         void sync();
+        bool isPresetMenuTarget (const juce::Component*) const;
         void setAreas (juce::Rectangle<int> inspectorBounds, juce::Rectangle<int> compactFormBounds = {});
         void resized() override;
         void paint (juce::Graphics&) override;
@@ -34,12 +35,12 @@ namespace ksh::ui
         ScalePresetLibrary library;
         static constexpr std::array offsets { -12, -1, 1, 12 };
         std::array<juce::TextButton, offsets.size()> transposes;
-        juce::TextButton factory { "Custom" }, open { "Open" }, saveAs { "Save As" },
-                         done { "Done" }, save { "Save" }, cancel { "Cancel" };
+        juce::TextButton factory { "Custom" }, open { "OPEN" }, saveAs { "SAVE AS" },
+                         done { "Done" }, save { "SAVE" }, cancel { "Cancel" };
         juce::TextEditor name;
         juce::Label status;
-        juce::TimedCallback saveFlash { [this] { saveFlash.stopTimer(); saveAs.setButtonText ("Save As"); } };
-        juce::Rectangle<int> inspectorArea, compactFormArea, caption, transposeCaption;
+        juce::TimedCallback saveFlash { [this] { saveFlash.stopTimer(); saveAs.setButtonText ("SAVE AS"); } };
+        juce::Rectangle<int> inspectorArea, compactFormArea, caption, presetsCaption, transposeCaption;
         bool saving = false;
         uint64_t saveEpoch = 0, menuGeneration = 0;
         uint64_t namedScaleEpoch = 0;

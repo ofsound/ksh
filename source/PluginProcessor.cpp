@@ -1053,7 +1053,8 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                                                      midiPatternSelections,
                                                      hostLoop,
                                                      recordingClockHistory[(recordingClockHistoryIndex - 1) % recordingClockHistory.size()].updatedMs,
-                                                     std::nullopt, sync.firstPlaybackSample, &macros);
+                                                     std::nullopt, sync.firstPlaybackSample, &macros,
+                                                     playbackPageLoop.load (std::memory_order_relaxed));
 
     midiMessages.swapWith (midiOut);
     midiOut.clear();

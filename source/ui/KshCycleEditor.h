@@ -33,6 +33,7 @@ namespace ksh::ui
         bool resetOnDoubleClickAnywhere = false;
         bool editAllSplits = false;
         int captionHeight = 0;
+        bool outlinedOnBareInspector = false;
         void setImmediateBeatTaps (bool enabled)
         {
             if (std::exchange (immediateBeatTaps, enabled) == enabled)
@@ -148,10 +149,11 @@ namespace ksh::ui
             const auto last = bits[static_cast<size_t> (juce::jlimit (1, 8, cycleLength) - 1)].getBounds().toFloat();
             const auto range = first.getUnion (last).expanded (3, 3);
             const float alpha = isEnabled() ? 1.0f : 0.35f;
-            g.setColour (accent().withAlpha (0.08f * alpha));
+            g.setColour (accent().withAlpha ((outlinedOnBareInspector ? 0.14f : 0.08f) * alpha));
             g.fillRoundedRectangle (range, 6);
-            g.setColour (accent().withAlpha (0.42f * alpha));
-            g.drawRoundedRectangle (range, 6, 1);
+            const auto edge = outlinedOnBareInspector ? accent().interpolatedWith (Palette::text, 0.35f) : accent();
+            g.setColour (edge.withAlpha ((outlinedOnBareInspector ? 0.68f : 0.42f) * alpha));
+            g.drawRoundedRectangle (range, 6, outlinedOnBareInspector ? 1.5f : 1.0f);
             if (!inlineLayout)
                 text (g, "CYCLE", { 120.0f, static_cast<float> (getHeight() - 30), static_cast<float> (getWidth() - 132), 20.0f }, 10, Palette::muted, true, juce::Justification::centredRight);
         }
@@ -623,15 +625,16 @@ namespace ksh::ui
                 auto background = on ? owner->accent() : inCycle ? Palette::controls.surface : Palette::controls.app;
                 if (isEnabled() && down)
                     background = background.brighter (0.12f);
-                g.setColour (background.withMultipliedAlpha (isEnabled() ? 1.0f : 0.4f));
+                const float faceOpacity = inCycle ? 1.0f : 0.60f;
+                g.setColour (background.withMultipliedAlpha (faceOpacity * (isEnabled() ? 1.0f : 0.4f)));
                 g.fillRoundedRectangle (r, 3);
                 if (flashing)
                 {
-                    g.setColour (Palette::text.withMultipliedAlpha (isEnabled() ? 0.85f : 0.35f));
+                    g.setColour (Palette::text.withMultipliedAlpha (faceOpacity * (isEnabled() ? 0.85f : 0.35f)));
                     g.drawRoundedRectangle (r.reduced (1.0f), 2.5f, 1.5f);
                 }
                 const float size = juce::jmin (fontHeight, r.getWidth() * 0.56f, r.getHeight() * 0.52f);
-                const float alpha = isEnabled() ? 1.0f : 0.52f;
+                const float alpha = (inCycle ? 1.0f : 0.45f) * (isEnabled() ? 1.0f : 0.52f);
                 ksh::ui::text (g, getButtonText(), r, size, (on || inCycle ? Palette::white : Palette::muted).withMultipliedAlpha (alpha), true);
             }
         };

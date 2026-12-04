@@ -7,6 +7,8 @@
 
 namespace ksh::ui
 {
+    inline constexpr auto transparentInspectorProperty = "transparentInspector";
+
     inline const juce::Path& clearGlyph()
     {
         static const auto glyph = []
@@ -198,7 +200,8 @@ namespace ksh::ui
         static inline int brightness = 0;
         static inline AccentColours accentColours {};
     };
-    inline void paintLengthGrip (juce::Graphics& g, juce::Rectangle<float> grip, juce::Colour dots = Palette::text, float opacity = 1.0f)
+    inline void paintLengthGrip (juce::Graphics& g, juce::Rectangle<float> grip, juce::Colour dots = Palette::text,
+                                 float opacity = 1.0f, std::optional<juce::Colour> tint = {})
     {
         if (grip.isEmpty())
             return;
@@ -207,15 +210,22 @@ namespace ksh::ui
 
         g.setColour (juce::Colours::black.withAlpha (0.18f * opacity));
         g.fillRoundedRectangle (grip.translated (0, 1.0f).expanded (0.5f), 4);
-        juce::ColourGradient finish (Palette::shadeBackground (juce::Colour (0xff293034)), grip.getTopLeft(),
-                                     Palette::shadeBackground (juce::Colour (0xff192024)), grip.getTopRight(), false);
-        finish.addColour (0.18, Palette::shadeBackground (juce::Colour (0xff111719)));
-        finish.addColour (0.48, Palette::shadeBackground (juce::Colour (0xff050708)));
-        finish.addColour (0.82, Palette::shadeBackground (juce::Colour (0xff0a0e10)));
+        const auto colourWithTint = [tint] (juce::Colour base)
+        {
+            return tint ? juce::Colour::fromHSL (tint->getHue(), 0.45f * tint->getSaturationHSL(), base.getLightness(), 1.0f) : base;
+        };
+        const auto shade = [&colourWithTint] (juce::uint32 argb)
+        {
+            return Palette::shadeBackground (colourWithTint (juce::Colour (argb)));
+        };
+        juce::ColourGradient finish (shade (0xff293034), grip.getTopLeft(), shade (0xff192024), grip.getTopRight(), false);
+        finish.addColour (0.18, shade (0xff111719));
+        finish.addColour (0.48, shade (0xff050708));
+        finish.addColour (0.82, shade (0xff0a0e10));
         finish.multiplyOpacity (opacity);
         g.setGradientFill (finish);
         g.fillRoundedRectangle (grip, 4);
-        g.setColour (Palette::border.withAlpha (0.55f * opacity));
+        g.setColour (colourWithTint (Palette::border).withAlpha (0.55f * opacity));
         g.drawRoundedRectangle (grip.reduced (0.5f), 3.5f, 1);
         g.setColour (Palette::text.withAlpha (0.16f * opacity));
         g.drawHorizontalLine (juce::roundToInt (grip.getY() + 1.5f), grip.getX() + 4, grip.getRight() - 4);
@@ -257,9 +267,9 @@ namespace ksh::ui
         text (g, number, labels, 14.0f, numberInk, true);
     }
     inline void drawGridHeaderValue (juce::Graphics& g, const juce::Component& control, const juce::String& value,
-                                     juce::Rectangle<float> bounds, float size, juce::Colour ink, bool centred, float widthScale = 1.0f)
+                                     juce::Rectangle<float> bounds, float size, juce::Colour ink, bool centred)
     {
-        const auto type = font (size, true).withHorizontalScale (widthScale);
+        const auto type = font (size, true);
         juce::GlyphArrangement glyphs;
         glyphs.addCurtailedLineOfText (type, value, 0.0f, 0.0f, bounds.getWidth(), true);
         const auto line = glyphs.getBoundingBox (0, -1, true);
@@ -368,10 +378,9 @@ namespace ksh::ui
     inline void paintGridSlot (juce::Graphics& g, juce::Rectangle<float> bounds, juce::Colour backdrop, bool beatStart, float radius = 5.0f)
     {
         const auto base = backdrop.interpolatedWith (Palette::app, 0.30f);
-        const auto floor = beatStart ? base.darker (0.42f) : base.brighter (0.025f);
-        g.setGradientFill ({ floor.darker (0.35f), bounds.getTopLeft(), floor, bounds.getBottomLeft(), false });
+        g.setColour (beatStart ? base.darker (0.55f) : base);
         g.fillRoundedRectangle (bounds, radius);
-        g.setColour (Palette::text.withAlpha (0.08f));
+        g.setColour (juce::Colours::white.withAlpha (0.055f));
         g.drawRoundedRectangle (bounds.reduced (0.5f), radius, 1.0f);
     }
     inline void paintGridHitFill (juce::Graphics& g, juce::Rectangle<float> bounds, juce::Colour colour, int velocity, float radius = 5.0f)
@@ -407,6 +416,17 @@ namespace ksh::ui
     }
     inline constexpr float footerArtworkScale = 0.85f;
     inline constexpr int footerArtworkInset = 5;
+
+    inline juce::Rectangle<float> patternButtonFace (const juce::Button& button)
+    {
+        auto face = button.getLocalBounds().toFloat().reduced (0.5f);
+        if (static_cast<bool> (button.getProperties()["squarePatternFace"]))
+        {
+            const float side = juce::jmin (face.getWidth(), face.getHeight());
+            face = face.withSizeKeepingCentre (side, side);
+        }
+        return face;
+    }
     inline float projectActionLabelSize (int height) { return (height >= 60 ? 18.0f : 16.0f) * footerArtworkScale; }
     inline juce::Rectangle<float> footerArtworkBounds (juce::Rectangle<float> bounds)
     {
@@ -631,9 +651,14 @@ namespace ksh::ui
             return isFooterMenu (options) || (anchor != nullptr && anchor->getProperties().contains ("mutedMenuHeader"));
         }
 
-        static float tempoDigitWidth (float size, float widthScale = 1.0f)
+        static juce::Font patternCellFont (int height)
         {
-            const auto valueFont = font (size, true).withHorizontalScale (widthScale);
+            static const auto typeface = juce::Typeface::createSystemTypefaceFor (BinaryData::GantariExtrabold_ttf, BinaryData::GantariExtrabold_ttfSize);
+            return juce::Font (juce::FontOptions (typeface).withHeight (height >= 60 ? 23.0f : 15.0f * 1.18f));
+        }
+
+        static float tempoDigitWidth (const juce::Font& valueFont)
+        {
             float digitWidth = 0;
             for (const auto digit : juce::String ("0123456789"))
                 digitWidth = juce::jmax (digitWidth, juce::GlyphArrangement::getStringWidth (valueFont, juce::String::charToString (digit)));
@@ -644,7 +669,7 @@ namespace ksh::ui
                                       float valueSize, float unitSize, float gap, float unitOffset, juce::Colour ink)
         {
             const auto value = label.upToFirstOccurrenceOf (" ", false, false);
-            const float digitWidth = tempoDigitWidth (valueSize);
+            const float digitWidth = tempoDigitWidth (font (valueSize, true));
             const float unitWidth = juce::GlyphArrangement::getStringWidth (font (unitSize, true), "BPM") + 2.0f;
             auto readout = bounds.withSizeKeepingCentre (3.0f * digitWidth + gap + unitWidth, bounds.getHeight());
             auto digits = readout.removeFromLeft (3.0f * digitWidth);
@@ -730,8 +755,7 @@ namespace ksh::ui
         juce::Button* createSliderButton (juce::Slider& slider, bool increment) override
         {
             auto* button = juce::LookAndFeel_V4::createSliderButton (slider, increment);
-            if (slider.getProperties().contains ("rowCountStepper"))
-                button->getProperties().set ("tempoStepper", true);
+            button->getProperties().set ("stepper", increment ? 1 : -1);
             return button;
         }
         void drawLabel (juce::Graphics& g, juce::Label& label) override
@@ -756,6 +780,30 @@ namespace ksh::ui
         void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
                                float minSliderPos, float maxSliderPos, juce::Slider::SliderStyle style, juce::Slider& slider) override
         {
+            if (static_cast<bool> (slider.getProperties()["generatorFader"]))
+            {
+                const bool compact = height <= 44;
+                const bool enabled = slider.isEnabled();
+                const bool active = enabled && (slider.isMouseButtonDown() || slider.hasKeyboardFocus (false));
+                const auto bounds = slider.getLocalBounds().toFloat();
+                const float captionHeight = compact ? 14.0f : 20.0f;
+                text (g, slider.getTitle(), bounds.withHeight (captionHeight).withTrimmedLeft (7.0f), compact ? 11.0f : 14.0f,
+                      enabled ? Palette::text : Palette::faint, true, juce::Justification::centredLeft);
+
+                const float centreY = bounds.withTrimmedTop (captionHeight).getCentreY();
+                const juce::Rectangle<float> track (static_cast<float> (x) - 4.0f, centreY - 3.5f, static_cast<float> (width) + 8.0f, 7.0f);
+                g.setColour (Palette::controls.app);
+                g.fillRoundedRectangle (track, 3.5f);
+                g.setColour (Palette::controls.border.withAlpha (0.65f));
+                g.drawRoundedRectangle (track.reduced (0.5f), 3.0f, 1.0f);
+                g.setColour (Palette::accent.withAlpha (enabled ? 0.8f : 0.22f));
+                g.fillRoundedRectangle (track.reduced (1.0f).withRight (sliderPos), 2.5f);
+                const auto thumb = juce::Rectangle<float> (compact ? 12.0f : 15.0f, compact ? 18.0f : 24.0f).withCentre ({ sliderPos, centreY });
+                controlSurface (g, thumb, active, enabled && slider.isMouseOver(), enabled ? 1.0f : 0.45f);
+                g.setColour (enabled ? Palette::text : Palette::faint);
+                g.drawVerticalLine (juce::roundToInt (sliderPos), centreY - 3.0f, centreY + 3.0f);
+                return;
+            }
             if (!static_cast<bool> (slider.getProperties()["wideTempoFader"]))
             {
                 juce::LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos, minSliderPos, maxSliderPos, style, slider);
@@ -909,12 +957,15 @@ namespace ksh::ui
         {
             hover = hover && b.isEnabled();
             down = down && b.isEnabled();
-            auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+            auto r = patternButtonFace (b);
+            const bool patternCell = static_cast<bool> (b.getProperties()["patternCellBackground"]);
             if (static_cast<bool> (b.getProperties()["squareRowClear"]))
                 r = r.withSizeKeepingCentre (r.getWidth(), r.getWidth());
-            if (openAnchoredPopup (b) != nullptr || static_cast<bool> (b.getProperties()["tempoPopupOpen"]))
+            if (openAnchoredPopup (b) != nullptr || static_cast<bool> (b.getProperties()["tempoPopupOpen"])
+                || static_cast<bool> (b.getProperties()["stepPopupOpen"]))
             {
-                const auto face = static_cast<bool> (b.getProperties()["insetFooterArtwork"]) ? footerArtworkBounds (r) : r.reduced (3.5f);
+                const bool inset = static_cast<bool> (b.getProperties()["insetFooterArtwork"]) || static_cast<bool> (b.getProperties()["insetProjectArtwork"]);
+                const auto face = inset ? footerArtworkBounds (r) : patternCell ? r : r.reduced (3.5f);
                 const float activity = juce::jmax (static_cast<float> (b.getProperties()["midiActivity"]),
                                                    static_cast<float> (b.getProperties()["tempoPulse"]));
                 juce::Path outline;
@@ -975,9 +1026,10 @@ namespace ksh::ui
                 controlSurface (g, r, down || b.getToggleState(), hover);
                 return;
             }
-            if (static_cast<bool> (b.getProperties()["tempoStepper"]) || b.getProperties().contains ("tempoTap"))
+            if (b.getProperties().contains ("stepper") || b.getProperties().contains ("controlButtonFontSize")
+                || b.getProperties()["icon"].toString() == "menu")
             {
-                controlSurface (g, r, down || b.hasKeyboardFocus (false), hover, b.isEnabled() ? 1.0f : 0.45f);
+                controlSurface (g, r, down || b.getToggleState() || b.hasKeyboardFocus (false), hover, b.isEnabled() ? 1.0f : 0.45f);
                 return;
             }
             if (b.getProperties().contains ("transport"))
@@ -1019,7 +1071,7 @@ namespace ksh::ui
                 paintToolbarButton (g, outline, r, hover || down, toggleOpen || down, b.isEnabled() ? 1.0f : 0.4f);
                 return;
             }
-            if (icon.isNotEmpty() && icon != "keyboardPrevious" && icon != "keyboardNext")
+            if (icon.isNotEmpty() && icon != "keyboardPrevious" && icon != "keyboardNext" && !patternCell)
             {
                 if (static_cast<bool> (b.getProperties()["outlinedIcon"]))
                 {
@@ -1049,7 +1101,7 @@ namespace ksh::ui
             }
             if (b.getToggleState() || down)
             {
-                g.setColour (Palette::accent);
+                g.setColour (b.isColourSpecified (juce::TextButton::buttonOnColourId) ? b.findColour (juce::TextButton::buttonOnColourId) : Palette::accent);
                 g.fillRoundedRectangle (r, 4);
             }
             else
@@ -1085,9 +1137,8 @@ namespace ksh::ui
             }
             if (static_cast<bool> (b.getProperties()["patternNumber"]) || static_cast<bool> (b.getProperties()["patternNumberFont"]))
             {
-                static const auto typeface = juce::Typeface::createSystemTypefaceFor (BinaryData::GantariExtrabold_ttf, BinaryData::GantariExtrabold_ttfSize);
                 g.setColour (Palette::white);
-                g.setFont (juce::Font (juce::FontOptions (typeface).withHeight (b.getHeight() >= 60 ? 23.0f : 15.0f * 1.18f)));
+                g.setFont (patternCellFont (b.getHeight()));
                 g.drawText (b.getButtonText(), b.getLocalBounds().toFloat(), juce::Justification::centred, true);
                 return;
             }
@@ -1147,6 +1198,13 @@ namespace ksh::ui
                 if (footerControl)
                     g.setColour (footerInk (b.getToggleState(), b.isEnabled()));
                 auto r = b.getLocalBounds().toFloat();
+                if (icon == "menu")
+                {
+                    const auto centre = r.getCentre();
+                    for (float offset : { -5.0f, 0.0f, 5.0f })
+                        g.fillRoundedRectangle (centre.x - 8.0f, centre.y + offset - 1.0f, 16.0f, 2.0f, 1.0f);
+                    return;
+                }
                 if (icon == "jam")
                 {
                     const auto waitPulse = static_cast<float> (b.getProperties()["jamWaitPulse"]);
@@ -1376,38 +1434,46 @@ namespace ksh::ui
                 if (b.getProperties().contains ("tempoReadout"))
                 {
                     const auto bounds = b.getLocalBounds().toFloat().reduced (3.0f, 2.0f);
-                    const float valueSize = juce::jmin (23.0f, bounds.getHeight() * 0.54f);
+                    const auto valueFont = patternCellFont (b.getHeight());
+                    const float valueHeight = valueFont.getHeight();
                     const float unitSize = juce::jmin (11.0f, bounds.getHeight() * 0.32f);
-                    auto readout = bounds.withSizeKeepingCentre (bounds.getWidth(), valueSize + unitSize);
+                    auto readout = bounds.withSizeKeepingCentre (bounds.getWidth(), valueHeight + unitSize);
                     const auto value = b.getButtonText().upToFirstOccurrenceOf (" ", false, false);
-                    const auto number = readout.removeFromTop (valueSize);
-                    constexpr float widthScale = 0.88f;
-                    const float digitWidth = std::ceil (tempoDigitWidth (valueSize, widthScale));
-                    auto digits = number.withSizeKeepingCentre (digitWidth * static_cast<float> (value.length()), valueSize);
+                    const auto number = readout.removeFromTop (valueHeight);
+                    const float digitWidth = std::ceil (tempoDigitWidth (valueFont));
+                    constexpr float tracking = -0.8f;
+                    const float stride = digitWidth + tracking;
+                    auto digitSlot = number.withSizeKeepingCentre (digitWidth + stride * static_cast<float> (value.length() - 1), valueHeight)
+                                         .withWidth (digitWidth);
+                    g.setFont (valueFont);
+                    g.setColour (b.isEnabled() && !down ? Palette::white : ink);
                     for (const auto digit : value)
-                        drawGridHeaderValue (g, b, juce::String::charToString (digit), digits.removeFromLeft (digitWidth), valueSize, ink, true, widthScale);
+                    {
+                        g.drawText (juce::String::charToString (digit), digitSlot, juce::Justification::centred, true);
+                        digitSlot.translate (stride, 0.0f);
+                    }
                     text (g, "BPM", readout, unitSize, Palette::muted, true);
                 }
                 else
                     text (g, b.getButtonText(), b.getLocalBounds().toFloat(), 12.0f, ink, true);
                 return;
             }
-            if (b.getProperties().contains ("tempoStepper"))
+            if (b.getProperties().contains ("stepper"))
             {
                 const auto bounds = b.getLocalBounds().toFloat();
                 const auto centre = bounds.getCentre();
                 const float size = juce::jmin (bounds.getWidth(), bounds.getHeight());
-                const float halfSpan = size * 0.2508f;
-                const float thickness = size * 0.09f;
+                const float span = juce::jlimit (8.0f, 20.0f, size * 0.34f);
+                const float thickness = juce::jlimit (2.0f, 6.0f, size * 0.115f);
                 g.setColour (!b.isEnabled() ? Palette::faint : down ? Palette::accent : Palette::text);
-                g.drawLine (centre.x - halfSpan, centre.y, centre.x + halfSpan, centre.y, thickness);
-                if (b.getButtonText() == "+")
-                    g.drawLine (centre.x, centre.y - halfSpan, centre.x, centre.y + halfSpan, thickness);
+                g.fillRoundedRectangle (juce::Rectangle<float> (span, thickness).withCentre (centre), thickness * 0.24f);
+                if (static_cast<int> (b.getProperties()["stepper"]) > 0)
+                    g.fillRoundedRectangle (juce::Rectangle<float> (thickness, span).withCentre (centre), thickness * 0.24f);
                 return;
             }
-            if (b.getProperties().contains ("tempoTap"))
+            if (b.getProperties().contains ("controlButtonFontSize"))
             {
-                text (g, b.getButtonText(), b.getLocalBounds().toFloat(), b.getHeight() >= 60 ? 24.0f : 17.0f,
+                text (g, b.getButtonText(), b.getLocalBounds().toFloat(), static_cast<float> (b.getProperties()["controlButtonFontSize"]),
                       !b.isEnabled() ? Palette::faint : down ? Palette::accent : Palette::text, true);
                 return;
             }
@@ -1417,11 +1483,16 @@ namespace ksh::ui
                 text (g, b.getButtonText(), bounds, 16.0f, footerInk (down || b.getToggleState(), b.isEnabled()), true);
                 return;
             }
-            const auto ink = !b.isEnabled() ? Palette::faint : (b.getToggleState() || down ? Palette::controls.app : Palette::text);
+            const bool active = b.getToggleState() || down;
+            const bool customAccent = b.isColourSpecified (juce::TextButton::buttonOnColourId);
+            const auto accent = customAccent ? b.findColour (juce::TextButton::buttonOnColourId) : Palette::accent;
+            const auto ink = !b.isEnabled() ? Palette::faint
+                : active ? (customAccent ? accent.contrasting() : Palette::controls.app)
+                         : (customAccent ? Palette::text.interpolatedWith (accent, 0.45f) : Palette::text);
             if (static_cast<bool> (b.getProperties()["rowCcNumber"]))
             {
                 drawCcNumber (g, b.getButtonText().fromFirstOccurrenceOf (" ", false, false), bounds,
-                              ink == Palette::text ? Palette::muted : ink, ink);
+                              b.isEnabled() && !active ? Palette::muted : ink, ink);
                 return;
             }
             const float fontSize = b.getButtonText() == "M" ? 30.0f : b.getHeight() >= 60 ? 18.0f : b.getWidth() < 32 ? 10.0f : 12.0f;
@@ -1475,11 +1546,15 @@ namespace ksh::ui
             }
             setText (help, juce::dontSendNotification);
         }
-        void refresh() { showHelpFor (juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse()); }
+        void refresh()
+        {
+            const auto pointer = juce::Desktop::getInstance().getMainMouseSource();
+            showHelpFor (pointer.isMouse() ? pointer.getComponentUnderMouse() : nullptr);
+        }
         void mouseEnter (const juce::MouseEvent& e) override { mouseMove (e); }
-        void mouseMove (const juce::MouseEvent& e) override { if (e.source.canHover()) showHelpFor (e.eventComponent); }
-        void mouseDown (const juce::MouseEvent& e) override { showHelpFor (e.eventComponent); }
-        void mouseExit (const juce::MouseEvent& e) override { showHelpFor (e.source.canHover() ? e.source.getComponentUnderMouse() : nullptr); }
+        void mouseMove (const juce::MouseEvent& e) override { showHelpFor (e.source.isMouse() ? e.eventComponent : nullptr); }
+        void mouseDown (const juce::MouseEvent& e) override { mouseMove (e); }
+        void mouseExit (const juce::MouseEvent& e) override { showHelpFor (e.source.isMouse() ? e.source.getComponentUnderMouse() : nullptr); }
 
     private:
         juce::Component& owner;
@@ -2041,7 +2116,9 @@ namespace ksh::ui
             setTextEditing (false);
         }
         int value = 0, minimum = 0, maximum = 100, resetValue = 0;
-        float sensitivity = 4, horizontalDragMultiplier = 1.0f;
+        float sensitivity = 4;
+        bool verticalRangeDrag = false;
+        int dragRangeOverride = 0;
         float valueFontSize = 14, captionFontSize = 10;
         float suffixFontScale = 1.0f;
         std::optional<juce::Colour> captionColour;
@@ -2052,7 +2129,6 @@ namespace ksh::ui
         bool reserveDigitSlots = true;
         bool mixed = false, showAdjustmentArrows = false, horizontalAdjustment = false, gestureOnly = false;
         bool horizontalDragOnTouch = false, insetRowArtwork = false;
-        bool alwaysShowHorizontalArrows = false;
         std::function<juce::String (int)> format;
         double displayScale = 1.0, displayOffset = 0.0;
         int displayDecimalPlaces = 0;
@@ -2152,7 +2228,7 @@ namespace ksh::ui
                 controlSurface (g, r.reduced (0.5f), dragging || isTextEditing(), isEnabled() && (isMouseOver() || hasKeyboardFocus (false)));
             if (inlineTextDisplay)
                 return;
-            if (gestureOnly || alwaysShowHorizontalArrows || showAdjustmentArrows)
+            if (gestureOnly || showAdjustmentArrows)
             {
                 const auto centre = r.getCentre();
                 const float halfHeight = juce::jmin (9.0f, r.getHeight() * 0.25f);
@@ -2168,7 +2244,7 @@ namespace ksh::ui
                     arrows.lineTo (centre.x, tip);
                     arrows.lineTo (centre.x + wing, base);
                 }
-                if (alwaysShowHorizontalArrows || horizontalAdjustment || (horizontalDragOnTouch && draggingHorizontally))
+                if (horizontalAdjustment || (horizontalDragOnTouch && draggingHorizontally))
                     arrows.applyTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::halfPi, centre.x, centre.y));
                 g.setColour (isEnabled() ? Palette::text : Palette::faint);
                 g.strokePath (arrows, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
@@ -2268,6 +2344,9 @@ namespace ksh::ui
             const bool touchOrPen = e.source.isTouch() || e.source.isPen();
             start = value;
             draggingHorizontally = horizontalAdjustment || (horizontalDragOnTouch && touchOrPen);
+            const int dragRange = dragRangeOverride > 0 ? dragRangeOverride : maximum - minimum;
+            unitsPerDragPoint = verticalRangeDrag
+                ? static_cast<float> (dragRange) / juce::jmax (1.0f, valueFaceBounds().getHeight()) : 0.0f;
             dragging = true;
             if (onBegin)
                 onBegin();
@@ -2281,12 +2360,17 @@ namespace ksh::ui
             {
                 if (e.getDistanceFromDragStart() > 4)
                     stopTimer();
+                if (verticalRangeDrag)
+                {
+                    const float distance = e.mouseDownPosition.y - e.position.y;
+                    update (start + juce::roundToInt (distance * unitsPerDragPoint));
+                    return;
+                }
                 const auto delta = draggingHorizontally ? e.getDistanceFromDragStartX() : -e.getDistanceFromDragStartY();
                 if (std::abs (delta) > 4)
                 {
                     const float distance = static_cast<float> (std::abs (delta)) - 4.0f;
-                    const float multiplier = draggingHorizontally ? horizontalDragMultiplier : 1.0f;
-                    const int offset = static_cast<int> (std::floor (distance * multiplier / sensitivity + 0.5f));
+                    const int offset = static_cast<int> (std::floor (distance / sensitivity + 0.5f));
                     update (start + (delta < 0 ? -offset : offset));
                 }
                 else if (draggingHorizontally || horizontalDragOnTouch)
@@ -2436,6 +2520,7 @@ namespace ksh::ui
         bool draggingHorizontally = false;
        #endif
         int start = 0;
+        float unitsPerDragPoint = 0.0f;
         bool isTextEditing() const { return input.isVisible() && !input.isReadOnly(); }
         void setTextEditing (bool editing)
         {

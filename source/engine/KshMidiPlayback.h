@@ -81,6 +81,17 @@ struct HostLoopRange
     double endPpq = 0.0;
 };
 
+/** Transient audition range for the pattern shown in the editor. */
+struct PlaybackPageLoop
+{
+    int16_t source = -1;
+    uint8_t firstStep = 0;
+    uint8_t stepCount = 0;
+
+    bool appliesTo (int pattern) const { return stepCount > 0 && source == pattern; }
+    bool operator== (const PlaybackPageLoop&) const = default;
+};
+
 /** Audio-thread playback: evaluates {@link PlaybackSnapshot} live at each step boundary. */
 class MidiPlaybackRunner
 {
@@ -111,7 +122,8 @@ public:
                                      double callbackTimeMs = 0.0,
                                      std::optional<int> endGlobalStepExclusive = std::nullopt,
                                      int firstPlaybackSample = 0,
-                                     const PlaybackMacros* blockMacros = nullptr);
+                                     const PlaybackMacros* blockMacros = nullptr,
+                                     PlaybackPageLoop pageLoop = {});
 
     /** Sources currently chosen for generative modes, tagged with the engine generation they extend. */
     [[nodiscard]] GeneratedSourcesFrame generatedSourcesFrame() const;
@@ -163,6 +175,7 @@ private:
     int64_t blockStartSample = 0;
     int64_t nextBlockStartSample = 0;
     bool wasPlaying = false;
+    PlaybackPageLoop pageLoop;
     double expectedNextPpq = 0.0;
     double previousBeatsPerStep = 0.0;
     double blockStartBeat = 0.0;

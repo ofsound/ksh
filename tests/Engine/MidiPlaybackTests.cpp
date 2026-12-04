@@ -60,6 +60,41 @@ bool containsNoteOn (const juce::MidiBuffer& midi, int pitch)
 }
 } // namespace
 
+TEST_CASE ("Page loops repeat only visible MIDI steps and respect row direction", "[engine][transport][step-pager]")
+{
+    const bool reverse = GENERATE (false, true);
+    EngineFixture fixture;
+    fixture.clearAll();
+    fixture.engine.setChannelCount (2);
+    fixture.engine.setStepCount (37);
+    fixture.engine.setRate ("16n");
+    fixture.engine.setChannelLoopLength (0, 37);
+    fixture.engine.setChannelLoopLength (1, 16);
+    if (reverse)
+        fixture.engine.setChannelPlaybackMode (0, PlaybackMode::reverse);
+    for (int step : { 0, 31, 32, 36 })
+        fixture.engine.setCell (0, 0, step, Cell { .enabled = true, .velocity = 60 + step });
+    fixture.engine.setCell (0, 1, 0, Cell { .enabled = true, .velocity = 55 });
+    const auto snapshot = fixture.engine.makePlaybackSnapshot();
+    MidiPlaybackRunner runner;
+    runner.prepare (48000.0);
+    juce::MidiBuffer midi;
+
+    std::vector<int> hits;
+    for (int step = 0; step < 10; ++step)
+    {
+        midi.clear();
+        const auto result = runner.processBlock (snapshot, step * 0.25, 120.0, true, 6000, midi,
+                                                 {}, {}, 0.0, std::nullopt, 0, nullptr, { 0, 32, 5 });
+        CHECK (result.currentStepOneBased == 33 + step % 5);
+        for (const auto event : midi)
+            if (const auto message = event.getMessage(); message.isNoteOn())
+                hits.push_back (message.getVelocity());
+    }
+    const std::vector<int> expected = reverse ? std::vector { 96, 92, 96, 92 } : std::vector { 92, 96, 92, 96 };
+    CHECK (hits == expected);
+}
+
 TEST_CASE ("CC rows send zero and glide independently of note playback and block size", "[engine][transport][cc]")
 {
     const bool glide = GENERATE (false, true);

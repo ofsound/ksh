@@ -39,7 +39,7 @@ namespace ksh::ui
                                  ProjectBrowser::StorageLocations = {});
         bool isProjectBrowserOpen() const { return projectBrowser.isVisible(); }
         bool isProjectDialogOpen() const { return isProjectBrowserOpen() || discardChanges.isVisible(); }
-        void setCompactViewport (bool, int width, int height, bool phone = true);
+        void setCompactViewport (bool, int width, int height, bool phone = true, float viewportWidth = 0.0f, float viewportScale = 1.0f);
         void setCompactVisibleRows (int);
         void paint (juce::Graphics&) override;
         void paintOverChildren (juce::Graphics&) override;
@@ -58,7 +58,7 @@ namespace ksh::ui
         bool tallModeAvailable() const
         {
             const auto wrapper = controller.processor.wrapperType;
-            return allowTallMode && !layout.compact
+            return allowTallMode && !layout.compact && layout.rowLimit == Constants::maxChannels
                 && (layout.standalone || wrapper == juce::AudioProcessor::wrapperType_AudioUnit
                     || wrapper == juce::AudioProcessor::wrapperType_VST3);
         }
@@ -78,16 +78,20 @@ namespace ksh::ui
         void finishThemeGesture();
         FooterHelp footerHelp { *this };
         juce::TextButton rowOrder { "Reverse rows" }, cellDisplay { "Show values" };
+        juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Rows { "Show 16 Rows" };
         juce::TextButton lockScale { "Lock Scale" };
         juce::TextButton modifierToggle { "Shift/Option shortcuts" };
         juce::TextButton midiOutput { "MIDI Output" };
         juce::TextButton settings;
         StepPager stepPager { controller };
+        bool pagerInHeader() const;
         bool fullTabletPlugin = false, followStepPages = false;
+        std::optional<std::pair<int, uint64_t>> loopedStepPages;
         int manualPlaybackPage = -1;
         void setStepPageRange (int firstPage, int pageSpan);
         void toggleStepFollow();
+        void toggleStepPageLoop();
         void updateStepFollow();
         std::unique_ptr<juce::Component> trackColourContent;
         std::unique_ptr<juce::CallOutBox> trackColourPopup;
@@ -103,7 +107,13 @@ namespace ksh::ui
             void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
             int getMinimumScrollbarThumbSize (juce::ScrollBar&) override;
         } rowScrollLook;
-        juce::ScrollBar rowScroll { true };
+        struct RowScrollBar final : juce::ScrollBar, juce::SettableTooltipClient
+        {
+            explicit RowScrollBar (NativeEditor& owner) : juce::ScrollBar (true), editor (owner) {}
+            void mouseDown (const juce::MouseEvent&) override;
+            NativeEditor& editor;
+            bool justExitedZen = false;
+        } rowScroll { *this };
         int preferredCompactRows = 8, preferredCompactZoom = 8;
        #if JUCE_MAC
         int firstRowBeforeTallMode = 0;
@@ -111,6 +121,7 @@ namespace ksh::ui
         void scrollBarMoved (juce::ScrollBar*, double) override;
         void scrollGridRows (int);
         void layoutRowScroll();
+        void setCompactGridZen (bool);
         juce::Label layerHint;
         PreviewPanel preview;
         GeneratorInspector randomPanel;
@@ -151,8 +162,15 @@ namespace ksh::ui
             explicit JamInputRoll (const NativeEditor&);
             void paint (juce::Graphics&) override;
             bool hitTest (int, int) override;
+            void updateFlashes();
+            void visibilityChanged() override;
         private:
             const NativeEditor& editor;
+            struct Flash { JamHit hit {}; juce::Rectangle<int> dirty; };
+            std::array<Flash, Constants::maxChannels> flashes;
+            size_t consumedHits = 0;
+            double firstHitMs = 0.0, stepMs = 125.0;
+            juce::Rectangle<float> artworkForHit (const JamHit&) const;
         } jamInputRoll { *this };
         struct JamTarget { int source; uint64_t epoch; bool padsOpen; double armedAtMs; };
         std::optional<JamTarget> jamTarget;
@@ -175,8 +193,16 @@ namespace ksh::ui
         int previousScale = 100;
         std::optional<std::pair<Layout, juce::Rectangle<int>>> laidOut;
         bool syncing = false;
-        enum class Panel { none, project, pattern, feel, view, help, channel, generate };
+        enum class Panel { none, project, pattern, feel, view, help, midi, channel, generate };
         Panel panel = Panel::none;
+        juce::Component midiMenuContents;
+        juce::Viewport midiMenuViewport;
+        juce::OwnedArray<juce::Component> midiMenuRows;
+        std::vector<std::tuple<juce::String, bool, bool, bool>> midiMenuState;
+        std::vector<std::function<void()>> midiMenuActions;
+        uint32_t lastMidiPageUpdate = 0;
+        void refreshCompactMidiMenu();
+        void layoutCompactMidiMenu();
         Panel lastSettingsPanel = Panel::pattern;
         bool confirmPatternClear = false;
         int clearSource = -1;
@@ -187,7 +213,7 @@ namespace ksh::ui
         SettingsButton page;
         juce::TextButton compactAccent, compactClear { "Clear pattern..." };
         ClearFlash patternClearFlash { clear }, compactClearFlash { compactClear };
-        juce::TextButton recordOptions { "Timing options..." };
+        juce::TextButton recordOptions { "Recording timing" };
         GestureButton tempoButton;
         juce::TextButton metronomeOptions { "Metronome sound..." };
         struct TempoScrub
@@ -200,7 +226,7 @@ namespace ksh::ui
         juce::Slider tempoFader { juce::Slider::LinearHorizontal, juce::Slider::TextBoxAbove };
         juce::TextButton tempoDown { juce::String::fromUTF8 ("−") }, tempoUp { "+" };
         juce::TextButton tapTempo { "Tap" };
-        class TempoOverlay : public juce::Component
+        class ControlOverlay : public juce::Component
         {
         public:
             std::function<void()> dismiss;
@@ -211,8 +237,14 @@ namespace ksh::ui
             void mouseDown (const juce::MouseEvent&) override;
         private:
             melatonin::DropShadow panelGlow { juce::Colours::transparentBlack, 10, {}, 1 };
-        } tempoOverlay;
+        } tempoOverlay, gridLengthOverlay;
         bool tempoOpen = false;
+        juce::TextButton gridLengthButton, gridLengthDown { juce::String::fromUTF8 ("−") }, gridLengthUp { "+" };
+        juce::Slider gridLengthSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxAbove };
+        int gridLengthSource = -1;
+        uint64_t gridLengthEpoch = 0;
+        void setGridLengthOpen (bool);
+        void layoutGridLengthPopup();
         std::optional<double> optionTapStarted;
         bool lastOptionDown = false;
         bool warnedUnsupportedProjectVersion = false;
@@ -240,6 +272,7 @@ namespace ksh::ui
             std::function<void()> dismiss;
             juce::Rectangle<int> card;
             juce::RectangleList<int> rowOpeners;
+            juce::Rectangle<int> playModeLabel;
             bool hitTest (int x, int y) override { return !rowOpeners.containsPoint ({ x, y }); }
             void mouseDown (const juce::MouseEvent& event) override;
             void paint (juce::Graphics&) override;
@@ -257,7 +290,6 @@ namespace ksh::ui
         void layoutPhoneMenu (std::vector<juce::Component*>&);
         void resizedCompact();
         void setupCompactControls();
-        void configureSelectButton();
         void showPanel (Panel);
         void syncChannel();
         bool noteChooserMatches() const;
@@ -274,6 +306,7 @@ namespace ksh::ui
         void swingMenu();
         void updateSwingScale();
         void recordingMenu();
+        void addRecordingSettings (juce::PopupMenu&);
         void metronomeMenu (juce::Component&);
         void dragPattern (int source);
         static const std::array<juce::String, 8> rateNames;
