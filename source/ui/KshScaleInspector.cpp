@@ -55,6 +55,11 @@ namespace ksh::ui
         saveAs.onClick = [this]
         {
             saveEpoch = controller.processor.getUiBridge().getDocumentEpoch();
+           #if JUCE_IOS
+            ++presetRequest;
+            saveToCloud = controller.processor.getIOSProjectLibrary()->hasCloudScales();
+            saveLocation.setButtonText (saveToCloud ? "iCloud Drive" : "On This Device");
+           #endif
             name.clear();
             setStatus ({});
             setSaving (true);
@@ -82,12 +87,32 @@ namespace ksh::ui
         status.setBorderSize ({});
         for (auto* component : std::array<juce::Component*, 4> { &name, &save, &cancel, &status })
             addChildComponent (*component);
+       #if JUCE_IOS
+        addChildComponent (saveLocation);
+        saveLocation.setTitle ("Scale save location");
+        saveLocation.getProperties().set ("dropdown", true);
+        saveLocation.onClick = [this]
+        {
+            juce::PopupMenu menu;
+            menu.addItem (1, "On This Device", true, !saveToCloud);
+            menu.addItem (2, "iCloud Drive", controller.processor.getIOSProjectLibrary()->hasCloudScales(), saveToCloud);
+            showMenu (menu, saveLocation, [this] (int selected)
+            {
+                saveToCloud = selected == 2;
+                saveLocation.setButtonText (saveToCloud ? "iCloud Drive" : "On This Device");
+            });
+        };
+       #endif
     }
 
     void ScaleInspector::reset()
     {
         ++menuGeneration;
-        if (openAnchoredPopup (factory) != nullptr || openAnchoredPopup (open) != nullptr)
+        if (openAnchoredPopup (factory) != nullptr || openAnchoredPopup (open) != nullptr
+           #if JUCE_IOS
+            || openAnchoredPopup (saveLocation) != nullptr
+           #endif
+            )
             juce::PopupMenu::dismissAllActiveMenus();
         setStatus ({});
         setSaving (false);
@@ -143,7 +168,11 @@ namespace ksh::ui
 
     bool ScaleInspector::isPresetMenuTarget (const juce::Component* target) const
     {
-        for (const auto* anchor : { &factory, &open })
+        for (const auto* anchor : { &factory, &open
+                                 #if JUCE_IOS
+                                    , &saveLocation
+                                 #endif
+                                  })
             if (const auto* popup = openAnchoredPopup (*anchor); popup != nullptr
                 && (popup == target || popup->isParentOf (target)))
                 return true;
@@ -165,6 +194,12 @@ namespace ksh::ui
     void ScaleInspector::setSaving (bool enabled)
     {
         saving = enabled;
+       #if JUCE_IOS
+        if (!saving) ++presetRequest;
+        save.setEnabled (true);
+        saveLocation.setEnabled (true);
+        saveLocation.setVisible (saving && controller.processor.getIOSProjectLibrary()->hasCloudScales());
+       #endif
         for (auto& button : transposes)
             button.setVisible (!saving);
         for (auto* button : { &factory, &open, &saveAs })
@@ -200,6 +235,13 @@ namespace ksh::ui
             form.removeFromRight (gap);
             save.setBounds (form.removeFromRight (84));
             form.removeFromRight (gap);
+           #if JUCE_IOS
+            if (saveLocation.isVisible())
+            {
+                saveLocation.setBounds (form.removeFromRight (150));
+                form.removeFromRight (gap);
+            }
+           #endif
             name.setBounds (form.reduced (0, 1));
             status.setBounds (form.withY (form.getBottom() + 2).withHeight (22));
             return;
@@ -207,20 +249,31 @@ namespace ksh::ui
 
         caption = row.removeFromLeft (compact ? 64 : 84);
         row.removeFromLeft (compact ? 16 : 24);
-        presetsCaption = row.removeFromLeft (compact ? 56 : 82);
+        const int labelWidth = compact ? 76 : 96;
+        const int buttonCount = static_cast<int> (transposes.size());
+        const int groupWidth = labelWidth + buttonCount * buttonHeight + (buttonCount - 1) * gap;
+        const int presetsLabelWidth = compact ? 56 : 82;
+        const int openWidth = compact ? 78 : 96;
+        const int saveWidth = compact ? 74 : 94;
+        const int availableForPreset = row.getWidth() - groupWidth - presetsLabelWidth - openWidth - saveWidth - 3 * gap;
+        const int presetWidth = compact ? juce::jlimit (82, 168, availableForPreset) : 162;
+        if (compact)
+        {
+            const int groupSpacing = juce::jmax (0, availableForPreset - presetWidth) / 3;
+            row.removeFromLeft (groupSpacing);
+            row.removeFromRight (groupSpacing);
+        }
+        presetsCaption = row.removeFromLeft (presetsLabelWidth);
         const auto place = [&row, gap] (juce::Component& component, int width)
         {
             component.setBounds (row.removeFromLeft (width));
             row.removeFromLeft (gap);
         };
-        place (factory, compact ? 138 : 162);
-        place (open, compact ? 78 : 96);
-        place (saveAs, compact ? 74 : 94);
+        place (factory, presetWidth);
+        place (open, openWidth);
+        place (saveAs, saveWidth);
         if (!compact)
             place (done, 76);
-        const int labelWidth = compact ? 76 : 96;
-        const int buttonCount = static_cast<int> (transposes.size());
-        const int groupWidth = labelWidth + buttonCount * buttonHeight + (buttonCount - 1) * gap;
         auto transposeGroup = row.removeFromRight (groupWidth);
         transposeCaption = transposeGroup.removeFromLeft (labelWidth);
         for (auto& button : transposes)
@@ -288,26 +341,72 @@ namespace ksh::ui
 
     void ScaleInspector::showUserPresets()
     {
-        auto files = library.files();
+        juce::Array<juce::File> presets;
         juce::PopupMenu menu;
-        if (files.isEmpty())
-            menu.addItem (1, "No saved scales", false);
-        else
-            for (int i = 0; i < files.size(); ++i)
-                menu.addItem (i + 1, files.getReference (i).getFileNameWithoutExtension());
-        showMenu (menu, open, [this, presets = std::move (files)] (int selected)
+        const auto add = [&] (const juce::Array<juce::File>& files)
         {
-            const auto& file = presets.getReference (selected - 1);
-            ScaleMapping mapping;
-            if (const auto result = library.open (file, mapping); result.wasOk())
+            for (const auto& file : files)
+            {
+                auto label = file.getFileNameWithoutExtension();
+               #if JUCE_IOS
+                if (file.getParentDirectory() == ScalePresetLibrary::defaultDirectory())
+                    label += " (Previous Folder)";
+               #endif
+                presets.add (file);
+                menu.addItem (presets.size(), label);
+            }
+        };
+       #if JUCE_IOS
+        const auto storage = controller.processor.getIOSProjectLibrary();
+        for (const bool cloud : { true, false })
+        {
+            const auto files = storage->scaleFiles (cloud);
+            if (files.isEmpty()) continue;
+            if (storage->hasCloudScales()) menu.addSectionHeader (cloud ? "iCloud Drive" : "On This Device");
+            add (files);
+        }
+       #else
+        add (library.files());
+       #endif
+        if (presets.isEmpty())
+            menu.addItem (1, "No saved scales", false);
+        showMenu (menu, open, [this, entries = std::move (presets)] (int selected)
+        {
+            if (juce::isPositiveAndBelow (selected - 1, entries.size()))
+                openPreset (entries.getReference (selected - 1));
+        });
+    }
+
+    void ScaleInspector::openPreset (const juce::File& file)
+    {
+        const auto complete = [this, title = file.getFileNameWithoutExtension()] (const juce::Result& result, const ScaleMapping& mapping)
+        {
+            if (result.wasOk())
             {
                 namedScaleEpoch = controller.state.documentEpoch;
-                namedScale = std::pair { file.getFileNameWithoutExtension(), mapping };
+                namedScale = std::pair { title, mapping };
                 apply (mapping, "Open user scale");
             }
             else
                 setStatus (result.getErrorMessage(), true);
+        };
+       #if JUCE_IOS
+        const auto request = ++presetRequest;
+        const auto epoch = controller.processor.getUiBridge().getDocumentEpoch();
+        const auto revision = controller.processor.getUiBridge().getRevision();
+        const juce::Component::SafePointer<ScaleInspector> safe (this);
+        controller.processor.getIOSProjectLibrary()->openScale (file, [safe, request, epoch, revision, complete] (juce::Result result, ScaleMapping mapping)
+        {
+            if (safe != nullptr && safe->isVisible() && safe->presetRequest == request
+                && safe->controller.processor.getUiBridge().getDocumentEpoch() == epoch
+                && safe->controller.processor.getUiBridge().getRevision() == revision)
+                complete (result, mapping);
         });
+       #else
+        ScaleMapping mapping {};
+        const auto result = library.open (file, mapping);
+        complete (result, mapping);
+       #endif
     }
 
     void ScaleInspector::showFactoryPresets()
@@ -357,6 +456,7 @@ namespace ksh::ui
 
     void ScaleInspector::savePreset()
     {
+        if (!save.isEnabled()) return;
         if (saveEpoch != controller.processor.getUiBridge().getDocumentEpoch())
         {
             reset();
@@ -364,25 +464,44 @@ namespace ksh::ui
         }
         controller.refresh();
         const auto title = name.getText().trim();
-        const auto result = library.saveAs (title, captureScale (controller.state.playback.channels));
-        if (result.failed())
+        const auto mapping = captureScale (controller.state.playback.channels);
+        const auto complete = [this, title, mapping] (const juce::Result& result)
         {
-            setStatus (result.getErrorMessage(), true);
-            if (name.isShowing())
-                name.grabKeyboardFocus();
-            return;
-        }
-        setSaving (false);
-        namedScaleEpoch = controller.state.documentEpoch;
-        namedScale = std::pair { title, captureScale (controller.state.playback.channels) };
-        sync();
-        setStatus ("Scale saved");
-        if (!compactFormArea.isEmpty())
+            if (result.failed())
+            {
+                setStatus (result.getErrorMessage(), true);
+                if (name.isShowing())
+                    name.grabKeyboardFocus();
+                return;
+            }
+            setSaving (false);
+            namedScaleEpoch = controller.state.documentEpoch;
+            namedScale = std::pair { title, mapping };
+            sync();
+            setStatus ("Scale saved");
+            if (!compactFormArea.isEmpty())
+            {
+                saveAs.setButtonText ("SAVED");
+                saveFlash.startTimer (1400);
+            }
+            if (saveAs.isShowing())
+                saveAs.grabKeyboardFocus();
+        };
+       #if JUCE_IOS
+        const auto request = ++presetRequest;
+        const juce::Component::SafePointer<ScaleInspector> safe (this);
+        save.setEnabled (false);
+        saveLocation.setEnabled (false);
+        controller.processor.getIOSProjectLibrary()->saveScale (saveToCloud, title, mapping, [safe, request, epoch = saveEpoch, complete] (juce::Result result)
         {
-            saveAs.setButtonText ("SAVED");
-            saveFlash.startTimer (1400);
-        }
-        if (saveAs.isShowing())
-            saveAs.grabKeyboardFocus();
+            if (safe == nullptr || safe->presetRequest != request || safe->controller.processor.getUiBridge().getDocumentEpoch() != epoch)
+                return;
+            safe->save.setEnabled (true);
+            safe->saveLocation.setEnabled (true);
+            complete (result);
+        });
+       #else
+        complete (library.saveAs (title, mapping));
+       #endif
     }
 }

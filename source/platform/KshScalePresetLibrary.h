@@ -13,9 +13,14 @@ namespace ksh
         [[nodiscard]] juce::Array<juce::File> files() const;
         [[nodiscard]] juce::Result saveAs (const juce::String& name, const ScaleMapping&) const;
         [[nodiscard]] juce::Result open (const juce::File&, ScaleMapping&) const;
+        static juce::File defaultDirectory();
 
     private:
-        static juce::File defaultDirectory();
+       #if JUCE_IOS
+        static juce::Result coordinateAccess (const juce::File&, bool writing,
+                                              const std::function<juce::Result (const juce::File&)>&);
+       #endif
+        static juce::Result readPreset (const juce::File&, ScaleMapping&);
         juce::File root;
     };
 }

@@ -2,7 +2,6 @@
 #include "KshEditorController.h"
 #include "KshStyle.h"
 #include "KshLayout.h"
-#include "KshFooterMenu.h"
 namespace ksh::ui
 {
     class CycleEditor : public juce::Component, private juce::Timer
@@ -28,9 +27,9 @@ namespace ksh::ui
         }
         ~CycleEditor() override { handle.cancel(); }
         std::function<std::vector<Location>()> locations = [] { return std::vector<Location>(); };
+        std::function<void (bool pressed)> onPointerInteraction;
         bool inlineLayout = false;
         bool compact = false;
-        bool resetOnDoubleClickAnywhere = false;
         bool editAllSplits = false;
         int captionHeight = 0;
         bool outlinedOnBareInspector = false;
@@ -38,9 +37,8 @@ namespace ksh::ui
         {
             if (std::exchange (immediateBeatTaps, enabled) == enabled)
                 return;
-            handle.setTooltip (enabled ? "Drag for cycle length. Tap for Reset Cycle." : "Drag or use arrow keys to set cycle length");
             for (auto& bit : bits)
-                bit.setTooltip (enabled ? "Tap to change a beat. Drag active beats to move them."
+                bit.setTooltip (enabled ? "Tap to change a beat. Double-tap to reset the cycle. Drag active beats to move them."
                                         : "Drag active beats to move them. Double-click to reset the cycle.");
         }
         void setBeatAccent (std::optional<juce::Colour> colour)
@@ -157,9 +155,15 @@ namespace ksh::ui
             if (!inlineLayout)
                 text (g, "CYCLE", { 120.0f, static_cast<float> (getHeight() - 30), static_cast<float> (getWidth() - 132), 20.0f }, 10, Palette::muted, true, juce::Justification::centredRight);
         }
+        void mouseDown (const juce::MouseEvent& event) override
+        {
+            if (isEnabled() && event.mods.isLeftButtonDown() && !event.mods.isPopupMenu())
+                notifyPointerInteraction (true);
+        }
+        void mouseUp (const juce::MouseEvent&) override { notifyPointerInteraction (false); }
         void mouseDoubleClick (const juce::MouseEvent& event) override
         {
-            if (immediateBeatTaps || !resetOnDoubleClickAnywhere || !isEnabled() || !event.mods.isLeftButtonDown() || event.mods.isPopupMenu()
+            if (!isEnabled() || !event.mods.isLeftButtonDown() || event.mods.isPopupMenu()
                 || event.mouseWasDraggedSinceMouseDown() || !getLocalBounds().contains (event.getEventRelativeTo (this).getPosition())
                 || controller.editing())
                 return;
@@ -176,6 +180,11 @@ namespace ksh::ui
         static constexpr int beatPadding = 10;
         static constexpr int beatGap = 4;
         EditorController& controller;
+        void notifyPointerInteraction (bool pressed)
+        {
+            if (onPointerInteraction)
+                onPointerInteraction (pressed);
+        }
         bool immediateBeatTaps = false;
         std::optional<juce::Colour> beatAccent;
         juce::Colour accent() const { return beatAccent.value_or (Palette::accent); }
@@ -285,29 +294,6 @@ namespace ksh::ui
             endEdit();
             sync();
         }
-        void showResetMenu (juce::Component& anchor)
-        {
-            const auto list = locations();
-            if (list.empty())
-                return;
-            const auto source = controller.source();
-            const auto epoch = controller.processor.getUiBridge().getDocumentEpoch();
-            const auto split = selectedSplit();
-            const juce::Component::SafePointer<CycleEditor> safe (this);
-            juce::PopupMenu menu;
-            menu.setLookAndFeel (&getLookAndFeel());
-            menu.addItem (1, "Reset Cycle");
-            showAnchoredPopup (menu, footerMenuOptions (anchor), [safe, list, source, epoch, split] (int choice)
-            {
-                if (choice != 1 || safe == nullptr || !safe->isShowing())
-                    return;
-                safe->controller.refresh();
-                if (!safe->controller.editing() && safe->controller.source() == source
-                    && safe->controller.processor.getUiBridge().getDocumentEpoch() == epoch
-                    && safe->locations() == list && safe->selectedSplit() == split)
-                    safe->resetCycle (list);
-            }, true);
-        }
         void timerCallback() override { finishPendingClick (false); }
         void cancelBitDrag()
         {
@@ -326,7 +312,7 @@ namespace ksh::ui
                 return;
             const auto first = cycleFor (controller.cell (list.front()));
             const bool canMove = index < first.cycle && (first.cycleMask & (1 << index)) != 0;
-            if (!canMove && (!resetOnDoubleClickAnywhere || immediateBeatTaps))
+            if (!canMove && immediateBeatTaps)
                 return;
             if (canMove)
                 dragFrom = dragTo = index;
@@ -396,12 +382,14 @@ namespace ksh::ui
         int cycleLength = 1;
         int cellStride = 4;
         std::optional<std::tuple<bool, int, int, bool>> displayed;
-        class LengthHandle : public juce::Component, public juce::SettableTooltipClient
+        class LengthHandle : public juce::Component, public juce::TooltipClient
         {
         public:
-            explicit LengthHandle (CycleEditor& editor) : owner (editor)
+            explicit LengthHandle (CycleEditor& editor) : owner (editor) {}
+            juce::String getTooltip() override
             {
-                setTooltip ("Drag or use arrow keys to set cycle length");
+                return owner.immediateBeatTaps ? "Drag to change cycle length. Double-tap to reset the cycle."
+                                               : "Drag or use arrow keys to set cycle length. Double-click to reset the cycle.";
             }
             void enablementChanged() override
             {
@@ -430,6 +418,7 @@ namespace ksh::ui
                 targets = owner.locations();
                 if (targets.empty())
                     return;
+                owner.notifyPointerInteraction (true);
                 split = owner.selectedSplit();
                 if (isShowing())
                     grabKeyboardFocus();
@@ -452,8 +441,9 @@ namespace ksh::ui
                 const float width = static_cast<float> (owner.cellStride);
                 apply (juce::jlimit (1, 8, dragStartLength + juce::roundToInt ((x - dragStartX) / width)));
             }
-            void mouseUp (const juce::MouseEvent& e) override
+            void mouseUp (const juce::MouseEvent&) override
             {
+                owner.notifyPointerInteraction (false);
                 if (!isEnabled() || owner.locations() != targets || owner.selectedSplit() != split)
                 {
                     cancel();
@@ -464,9 +454,6 @@ namespace ksh::ui
                     dragging = false;
                     repaint();
                     owner.endEdit();
-                    if (owner.immediateBeatTaps && !e.mouseWasDraggedSinceMouseDown()
-                        && e.getDistanceFromDragStart() < 4 && getLocalBounds().contains (e.getPosition()))
-                        owner.showResetMenu (*this);
                 }
             }
             void mouseDoubleClick (const juce::MouseEvent& event) override { owner.mouseDoubleClick (event); }
@@ -474,11 +461,6 @@ namespace ksh::ui
             {
                 if (!isEnabled())
                     return false;
-                if (owner.immediateBeatTaps && !dragging && (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey))
-                {
-                    owner.showResetMenu (*this);
-                    return true;
-                }
                 if (key == juce::KeyPress::escapeKey && dragging)
                 {
                     cancel();
@@ -513,6 +495,7 @@ namespace ksh::ui
                 if (dragging)
                 {
                     dragging = false;
+                    owner.notifyPointerInteraction (false);
                     repaint();
                     owner.restoreLayer();
                     owner.controller.cancel();
@@ -540,6 +523,7 @@ namespace ksh::ui
                 juce::TextButton::mouseDown (e);
                 if (isEnabled() && e.mods.isLeftButtonDown())
                 {
+                    owner->notifyPointerInteraction (true);
                     if (owner->pendingClick && owner->pendingClick->index == index && e.getNumberOfClicks() >= 2)
                         owner->stopTimer();
                     else
@@ -563,6 +547,7 @@ namespace ksh::ui
             }
             void mouseUp (const juce::MouseEvent& e) override
             {
+                owner->notifyPointerInteraction (false);
                 if (suppressClick || (armedMove && owner->dragFrom < 0))
                 {
                     owner->cancelPendingClick();
@@ -574,13 +559,15 @@ namespace ksh::ui
                 else if (owner->immediateBeatTaps)
                 {
                     owner->cancelBitDrag();
+                    if (e.getNumberOfClicks() >= 2 && !e.mouseWasDraggedSinceMouseDown())
+                        setState (juce::Button::buttonNormal);
                     juce::TextButton::mouseUp (e);
                 }
                 else
                 {
                     const bool clicked = isDown() && e.mods.isLeftButtonDown() && !e.mods.isPopupMenu()
                         && !e.mouseWasDraggedSinceMouseDown() && getLocalBounds().contains (e.getPosition());
-                    if (clicked && owner->resetOnDoubleClickAnywhere && e.getNumberOfClicks() >= 2)
+                    if (clicked && e.getNumberOfClicks() >= 2)
                     {
                         // JUCE delivers mouseDoubleClick after this release.
                         setState (juce::Button::buttonNormal);
@@ -590,8 +577,7 @@ namespace ksh::ui
                         setState (juce::Button::buttonNormal);
                         owner->finishPendingClick (clicked && e.getNumberOfClicks() >= 2);
                     }
-                    else if (clicked && (armedMove || (!owner->dragLocations.empty() && owner->resetOnDoubleClickAnywhere))
-                             && e.getNumberOfClicks() == 1)
+                    else if (clicked && !owner->dragLocations.empty() && e.getNumberOfClicks() == 1)
                     {
                         // Let a double-click replace this toggle with one undoable reset.
                         setState (juce::Button::buttonNormal);
@@ -606,6 +592,7 @@ namespace ksh::ui
             {
                 if (key == juce::KeyPress::escapeKey && (owner->dragFrom >= 0 || owner->pendingClick))
                 {
+                    owner->notifyPointerInteraction (false);
                     suppressClick = true;
                     owner->cancelPendingClick();
                     owner->cancelBitDrag();

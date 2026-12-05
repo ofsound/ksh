@@ -405,15 +405,15 @@ namespace ksh::ui
         rhythm.setTitle ("Span / Split");
         rhythm.setTooltip ("Choose a step preset or edit Span and Split");
         rhythm.getProperties().set ("controlButtonFontSize", 15.0f);
-        addChildComponent (cycleButton);
-        cycleButton.setTitle ("Cycle");
-        cycleButton.setTooltip ("Show probability and cycle in the grid");
-        cycleButton.setToggleable (true);
-        cycleButton.getProperties().set ("controlButtonFontSize", 12.0f);
         stepPopup.setWantsKeyboardFocus (true);
         stepPopup.setVisible (false);
-        rhythm.onClick = [this] { toggleStepPopup(); };
-        cycleButton.onClick = [this] { setCompactCycleOverview (!compactCycleOverview); };
+        rhythm.onClick = [this]
+        {
+            if (stepPopup.isVisible())
+                closeStepPopup();
+            else
+                showStepPopup();
+        };
         for (size_t i = 0; i < rhythmPresets.size(); ++i)
         {
             auto& option = stepPopup.options[i];
@@ -587,7 +587,6 @@ namespace ksh::ui
         cycle.locations = [this] { return controller.selection (true); };
         cycle.editAllSplits = true;
         cycle.inlineLayout = true;
-        cycle.resetOnDoubleClickAnywhere = true;
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
         {
             control->valueFontSize = 22;
@@ -611,8 +610,6 @@ namespace ksh::ui
     }
     void PreviewPanel::updateHoverLayer (juce::Point<int> position)
     {
-        if (compactCycleOverview)
-            return;
         if (controller.selection (true).empty())
         {
             setHoverLayer (std::nullopt);
@@ -646,7 +643,6 @@ namespace ksh::ui
         if (!isVisible())
         {
             closeStepPopup();
-            setCompactCycleOverview (false);
             setHoverLayer (std::nullopt);
         }
     }
@@ -708,11 +704,9 @@ namespace ksh::ui
         rhythm.setVisible (touchRhythm && visible);
         remove.setVisible (visible);
         cycle.setVisible (visible);
-        cycleButton.setVisible (compact && visible);
         if (!visible)
         {
             closeStepPopup();
-            setCompactCycleOverview (false);
             glide.setVisible (false);
             setHoverLayer (std::nullopt);
         }
@@ -720,13 +714,10 @@ namespace ksh::ui
     }
     void PreviewPanel::setCompact (bool enabled, bool usePhoneLayout, bool onPhone)
     {
-        if (compact != enabled)
-            setCompactCycleOverview (false);
         compact = enabled;
         compactOnPhone = onPhone;
         cycle.compact = enabled;
         cycle.setVisible (stepInspectorVisible);
-        cycleButton.setVisible (compact && stepInspectorVisible);
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
         {
             control->valueFontSize = compact ? 17.0f : 22.0f;
@@ -747,19 +738,10 @@ namespace ksh::ui
     void PreviewPanel::cancelGesture()
     {
         closeStepPopup();
-        setCompactCycleOverview (false);
         setHoverLayer (std::nullopt);
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
             control->cancelGesture();
         cycle.cancelGesture();
-    }
-
-    void PreviewPanel::setCompactCycleOverview (bool enabled)
-    {
-        if (std::exchange (compactCycleOverview, enabled) == enabled)
-            return;
-        cycleButton.setToggleState (enabled, juce::dontSendNotification);
-        setHoverLayer (enabled ? std::optional { Layer::chance } : std::nullopt);
     }
 
     void PreviewPanel::setTouchRhythm (bool usePopup)
@@ -768,10 +750,8 @@ namespace ksh::ui
             return;
         closeStepPopup();
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
-            control->verticalRangeDrag = usePopup;
+            control->dragAcrossFullRange = usePopup;
         velocity.horizontalDragOnTouch = probability.horizontalDragOnTouch = span.horizontalDragOnTouch = !usePopup;
-        nudge.horizontalAdjustment = !usePopup;
-        nudge.setTooltip (usePopup ? "Drag up for later hits, down for earlier" : "Drag left for earlier hits, right for later");
         auto& parent = usePopup ? static_cast<juce::Component&> (stepPopup) : *this;
         parent.addChildComponent (span);
         parent.addChildComponent (roll);
@@ -787,13 +767,10 @@ namespace ksh::ui
             && controller.selection (true) == popupTargets;
     }
 
-    void PreviewPanel::toggleStepPopup()
+    void PreviewPanel::showStepPopup()
     {
-        if (stepPopup.isVisible())
-        {
-            closeStepPopup();
+        if (stepPopup.isVisible() || !rhythm.isVisible() || !isVisible())
             return;
-        }
         controller.refresh();
         auto* editor = getParentComponent();
         popupTargets = controller.selection (true);
@@ -951,8 +928,10 @@ namespace ksh::ui
                 inputX += rhythmWidth + 10;
             }
             remove.setBounds (getWidth() - 6 - side, inputY, side, side);
-            cycleButton.setBounds (inputX, inputY, 45, side);
-            const int cycleX = cycleButton.getRight() + 4;
+            const int cycleCaptionWidth = compactOnPhone
+                ? juce::GlyphArrangement::getStringWidthInt (font (nudge.captionFontSize, true), "Cycle") + 7 : nudge.captionWidth;
+            cycleCaptionBounds = { inputX, inputY, cycleCaptionWidth, side };
+            const int cycleX = cycleCaptionBounds.getRight();
             cycle.captionHeight = 0;
             cycle.setBounds (cycleX, 0, juce::jlimit (0, cycle.preferredWidth (getHeight()), remove.getX() - cycleX - 8), getHeight());
             cycle.resized();
@@ -1088,7 +1067,7 @@ namespace ksh::ui
         }
         else if (std::exchange (velocity.mixed, false))
             velocity.repaint();
-        if (!active && !compactCycleOverview)
+        if (!active)
             setHoverLayer (std::nullopt);
         std::optional<juce::Colour> accent;
         if (active)
@@ -1165,6 +1144,8 @@ namespace ksh::ui
                 surface (g, getLocalBounds().toFloat().reduced (1));
             if (glide.isVisible())
                 text (g, "Glide", glideCaptionBounds.toFloat(), velocity.captionFontSize, Palette::text, true, juce::Justification::centredLeft);
+            if (stepInspectorVisible)
+                text (g, "Cycle", cycleCaptionBounds.toFloat(), nudge.captionFontSize, Palette::text.withAlpha (cycle.getAlpha()), true, juce::Justification::centredLeft);
             return;
         }
         if (!transparent)

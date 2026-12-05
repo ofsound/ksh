@@ -21,13 +21,14 @@ namespace ksh::ui
             juce::String projectsName;
             juce::File cloudFolder;
             std::function<void (std::function<void (juce::File)>)> chooseCloudFolder;
+            bool separateLibraryFolders = false;
         };
 
         ProjectBrowser (juce::PropertiesFile&, PluginProcessor&);
         ~ProjectBrowser() override;
         void open (juce::File root, juce::File current, std::optional<Details>, ListProjects, Submit,
                    std::function<void()> importExternal = {}, bool confirmOpen = false, ReadDetails = {}, juce::File lastFolder = {},
-                   StorageLocations = {});
+                   StorageLocations = { {}, {}, {}, false });
         void dismiss();
         void setRowArea (juce::Rectangle<int>);
         void refreshCurrentProject();

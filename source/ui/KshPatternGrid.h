@@ -15,6 +15,8 @@ namespace ksh::ui
         std::function<void (int)> channelSettings;
         std::function<void (int)> rowTriggered;
         std::function<void()> layerChanged;
+        std::function<void()> openStepInspector;
+        std::function<void()> revealGridHeader;
         std::function<void (int, juce::Component&)> noteChooserRequested;
         std::function<void (int, juce::Component&)> trackColourRequested;
         std::function<void (int)> scrollRows;
@@ -24,6 +26,7 @@ namespace ksh::ui
         juce::Component* openPresetMenu() const;
         void sync();
         void setRowOutlinesVisible (bool);
+        void setCyclePreviewPressed (bool);
         juce::Rectangle<float> loopHandleBounds (int channel, bool end) const;
         void updatePlayback();
         void refreshAccent();
@@ -58,6 +61,9 @@ namespace ksh::ui
 
     private:
         EditorController& controller;
+        bool cyclePreviewVisible = false;
+        void clearCyclePreview();
+        juce::TimedCallback cyclePreviewTimer { [this] { clearCyclePreview(); } };
         static constexpr float selectionGlowExtent = 20.0f;
         // Share the cached, position-independent blur across equal-sized cells.
         melatonin::DropShadow selectionGlow {
@@ -134,6 +140,7 @@ namespace ksh::ui
         std::optional<EditorController::SplitCycleSelection> displayedSplitCycle;
         enum class Drag { none,
             pending,
+            heldSelection,
             paint,
             value,
             marquee,
@@ -148,6 +155,7 @@ namespace ksh::ui
         Location anchor, target;
         Location touchStepPreview;
         bool addedTouchStep = false;
+        bool revealHeaderOnRelease = false;
         void clearTouchStepPreview();
         void cancelTouchStepPress();
         struct VelocityEdge
@@ -180,6 +188,10 @@ namespace ksh::ui
             bool allowEmpty = false;
         };
         std::optional<PresetPress> presetPress;
+        std::optional<PresetPress> touchAddAfterDeselect;
+        std::optional<PresetPress> inspectorFlick;
+        bool isInspectorFlickCandidate (const juce::MouseEvent&, const PresetPress&) const;
+        bool finishInspectorFlick (const juce::MouseEvent&);
         double presetHoldDeadline = 0.0;
         juce::TimedCallback presetHoldTimer { [this] { openHeldPreset(); } };
         void cancelPresetHold();

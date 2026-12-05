@@ -102,11 +102,12 @@ namespace ksh::ui
         void setCompact (bool, bool usePhoneLayout = false, bool onPhone = false);
         void setTouchRhythm (bool);
         juce::Component* openStepPopup() { return stepPopup.isVisible() ? &stepPopup : nullptr; }
+        void showStepPopup();
         void closeStepPopup();
         void setDisplayedLayer (Layer);
         void cancelGesture();
-        void clearCompactCycleOverview() { setCompactCycleOverview (false); }
         void setImmediateCycleTaps (bool enabled) { cycle.setImmediateBeatTaps (enabled); }
+        void setCycleInteractionCallback (std::function<void (bool)> callback) { cycle.onPointerInteraction = std::move (callback); }
         void commitPendingCycleEdit() { cycle.commitPendingBeatClick(); }
 
     private:
@@ -135,8 +136,7 @@ namespace ksh::ui
         juce::Rectangle<int> glideCaptionBounds;
         ValueControl velocity, probability, nudge, span, roll;
         juce::TextButton rhythm { "Span / Split" };
-        juce::TextButton cycleButton { "Cycle" };
-        bool compactCycleOverview = false;
+        juce::Rectangle<int> cycleCaptionBounds;
         bool compactOnPhone = false;
         class StepPopup final : public juce::Component
         {
@@ -157,7 +157,6 @@ namespace ksh::ui
         uint64_t popupEpoch = 0;
         std::vector<Location> popupTargets;
         bool popupTargetsAreCurrent() const;
-        void toggleStepPopup();
         bool ccValueInspector = false;
         CycleEditor cycle;
         std::optional<juce::Colour> rowAccent;
@@ -169,6 +168,5 @@ namespace ksh::ui
         void resetSelectedValue (const juce::String&, int Cell::*, int);
         void updateHoverLayer (juce::Point<int>);
         void setHoverLayer (std::optional<Layer>);
-        void setCompactCycleOverview (bool);
     };
 }

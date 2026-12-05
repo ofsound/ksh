@@ -172,6 +172,19 @@ TEST_CASE ("The step pager selects contiguous views without editing the pattern"
         }));
     };
     playAt (0, 17, 104);
+    pager->updatePlayback (processor.getCurrentStepForUi());
+    const auto onBeat = pager->createComponentSnapshot (pager->getLocalBounds());
+    transport.position.setPpqPosition (0.22);
+    midi.clear();
+    processor.processBlock (audio, midi);
+    REQUIRE (processor.getCurrentStepForUi() == 17);
+    pager->updatePlayback (processor.getCurrentStepForUi());
+    const auto offBeat = pager->createComponentSnapshot (pager->getLocalBounds());
+    const int outlineX = pager->getChildComponent (1)->getBounds().getCentreX();
+    bool outlinePulsed = false;
+    for (int y = 0; y < pager->getHeight() / 2 - 9; ++y)
+        outlinePulsed |= onBeat.getPixelAt (outlineX, y).getBrightness() > offBeat.getPixelAt (outlineX, y).getBrightness();
+    CHECK (outlinePulsed);
     playAt (32, 17, 104);
     gesture (1, 1);
     gesture (1, 1, 2);
@@ -1070,7 +1083,8 @@ TEST_CASE ("Desktop and iPad standalone share a tempo popup", "[native-ui][tempo
 
 TEST_CASE ("Compact Prob shows grid cycle strips only on tall steps", "[native-ui][iphone][auv3]")
 {
-    const bool tall = GENERATE (false, true);
+    const int height = GENERATE (390, 460, 500);
+    const bool tall = height == 500;
     const bool tablet = GENERATE (false, true);
     if (tablet)
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnitv3);
@@ -1080,7 +1094,6 @@ TEST_CASE ("Compact Prob shows grid cycle strips only on tall steps", "[native-u
     juce::TemporaryFile settingsFile (".settings");
     NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
     editor.layout.touchRows = tablet;
-    const int height = tall ? 500 : 390;
     editor.setCompactViewport (true, 814, height, !tablet);
     editor.setSize (814, height);
     auto& chance = phoneButton (editor, "Prob editing layer");
@@ -1088,20 +1101,19 @@ TEST_CASE ("Compact Prob shows grid cycle strips only on tall steps", "[native-u
     CHECK (chance.getProperties()["shortcutHint"].toString().isEmpty());
     CHECK (phoneButton (editor, "Select modifier").getProperties()["shortcutHint"].toString().isEmpty());
     auto& grid = phoneGrid (editor);
-    auto& cycleButton = phoneButton (editor, "Cycle");
     CycleEditor* cycle = nullptr;
-    for (auto* control : cycleButton.getParentComponent()->getChildren())
-        if (auto* candidate = dynamic_cast<CycleEditor*> (control))
-            cycle = candidate;
+    for (auto* child : editor.getChildren())
+        if (auto* preview = dynamic_cast<PreviewPanel*> (child))
+            for (auto* control : preview->getChildren())
+            {
+                if (auto* candidate = dynamic_cast<CycleEditor*> (control))
+                    cycle = candidate;
+                if (auto* button = dynamic_cast<juce::TextButton*> (control))
+                    CHECK (button->getButtonText() != "Cycle");
+            }
     REQUIRE (cycle != nullptr);
     CHECK (cycle->isVisible());
-    CHECK (cycleButton.isEnabled());
     CHECK_FALSE (cycle->isEnabled());
-    cycleButton.onClick();
-    CHECK (grid.displayLayer() == Layer::chance);
-    CHECK (cycleButton.getToggleState());
-    CHECK_FALSE (cycle->isEnabled());
-    cycleButton.onClick();
     CHECK (grid.displayLayer() == Layer::velocity);
     chance.onClick();
 
@@ -1128,6 +1140,95 @@ TEST_CASE ("Compact Prob shows grid cycle strips only on tall steps", "[native-u
     for (auto* child : grid.getChildren())
         if (child->getTitle() == "Step presets")
             CHECK_FALSE (child->isVisible());
+    if (tall)
+    {
+        editor.setCompactViewport (true, 814, height, !tablet, 814.0f, 0.8f);
+        CHECK_FALSE (grid.layout.showsGridCycleStrip());
+    }
+}
+
+TEST_CASE ("The iPhone Cycle widget briefly reveals Probability and Cycle across the short grid", "[native-ui][iphone][cycle]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    editor.setCompactViewport (true, 814, 390);
+    editor.setSize (814, 390);
+    const Location selected { 0, 2 }, other { 1, 4 }, splitStep { 2, 6 };
+    const Cell plain { .enabled = true, .velocity = 95, .probability = 50, .cycle = 4, .cycleMask = 5 };
+    auto split = plain;
+    split.roll = 2;
+    split.splitGates[0].setCycle (2, 1);
+    split.splitGates[1].setCycle (2, 2);
+    editor.controller.begin ("Seed steps");
+    editor.controller.editCell (selected, plain);
+    editor.controller.editCell (other, plain);
+    editor.controller.editCell (splitStep, split);
+    editor.controller.commit();
+    editor.controller.selected.set (static_cast<size_t> (selected.key()));
+    editor.controller.layer = Layer::velocity;
+    editor.sync();
+
+    auto& grid = phoneGrid (editor);
+    REQUIRE_FALSE (grid.layout.showsGridCycleStrip());
+    const auto sample = [&] (Location location, float x, float y)
+    {
+        const auto cell = grid.layout.cellArtwork (grid.cellBounds (location));
+        const auto area = juce::Rectangle<int> (juce::roundToInt (cell.getX() + x * cell.getWidth()),
+                                               juce::roundToInt (cell.getY() + y * cell.getHeight()), 1, 1);
+        return grid.createComponentSnapshot (area).getPixelAt (0, 0);
+    };
+    const auto before = sample (other, 0.125f, 0.81f);
+    CHECK (sample (other, 0.375f, 0.81f) == before);
+
+    juce::Component* beat = nullptr;
+    juce::Component* handle = nullptr;
+    for (auto* panel : editor.getChildren())
+        if (dynamic_cast<PreviewPanel*> (panel) != nullptr)
+            for (auto* control : panel->getChildren())
+                if (auto* cycle = dynamic_cast<CycleEditor*> (control))
+                    for (auto* child : cycle->getChildren())
+                    {
+                        if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->getButtonText() == "2")
+                            beat = button;
+                        if (child->getTitle() == "Cycle length")
+                            handle = child;
+                    }
+    REQUIRE (beat != nullptr);
+    REQUIRE (handle != nullptr);
+    const auto beatCentre = beat->getLocalBounds().getCentre().toFloat();
+    const auto handleCentre = handle->getLocalBounds().getCentre().toFloat();
+
+    beat->mouseDown (phoneEvent (*beat, beatCentre, beatCentre));
+    const auto lit = sample (other, 0.125f, 0.81f);
+    const auto unlit = sample (other, 0.375f, 0.81f);
+    CHECK (lit.getBrightness() > unlit.getBrightness());
+    CHECK (sample (other, 0.50f, 0.50f).getBrightness() > sample (other, 0.50f, 0.20f).getBrightness());
+    CHECK (sample (splitStep, 0.16f, 0.81f).getBrightness() > sample (splitStep, 0.34f, 0.81f).getBrightness());
+    CHECK (sample (splitStep, 0.66f, 0.81f).getBrightness() < sample (splitStep, 0.84f, 0.81f).getBrightness());
+    beat->mouseUp (phoneEvent (*beat, beatCentre, beatCentre));
+    CHECK (sample (other, 0.125f, 0.81f) == lit);
+    CHECK (grid.displayLayer() == Layer::velocity);
+
+    const auto finishReveal = [&]
+    {
+        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 1500.0;
+        do
+        {
+            juce::Thread::sleep (20);
+            juce::Timer::callPendingTimersSynchronously();
+        } while (sample (other, 0.125f, 0.81f) != before && juce::Time::getMillisecondCounterHiRes() < deadline);
+        CHECK (sample (other, 0.125f, 0.81f) == before);
+    };
+    finishReveal();
+
+    handle->mouseDown (phoneEvent (*handle, handleCentre, handleCentre));
+    CHECK (sample (other, 0.125f, 0.81f) == lit);
+    handle->mouseUp (phoneEvent (*handle, handleCentre, handleCentre, 0));
+    CHECK (sample (other, 0.375f, 0.81f) == unlit);
+    CHECK (grid.displayLayer() == Layer::velocity);
 }
 
 TEST_CASE ("iPhone presets and manual span edits work across page boundaries", "[native-ui][iphone][triplets]")
@@ -1242,12 +1343,14 @@ TEST_CASE ("A second pointer cannot change or end an active grid edit", "[native
 TEST_CASE ("Touch on an empty step draws immediately and a swipe paints across the next step", "[native-ui][touch]")
 {
     const int viewport = GENERATE (0, 1, 2);
+    const auto layer = GENERATE (Layer::velocity, Layer::chance);
     PluginProcessor processor;
     NativeEditor editor (processor);
     editor.layout.touchRows = true;
     if (viewport != 0)
         editor.setCompactViewport (true, 814, 390, viewport == 2);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.controller.layer = layer;
     editor.sync();
     editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
     auto* peer = editor.getPeer();
@@ -1289,18 +1392,38 @@ TEST_CASE ("Touch on an empty step draws immediately and a swipe paints across t
     editor.controller.undo();
     CHECK_FALSE (editor.controller.cell (first).enabled);
 
-    grid.mouseDown (event (centre, centre, pressed));
-    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 1100.0;
-    while (editor.controller.selected.none() && juce::Time::getMillisecondCounterHiRes() < deadline)
+    const auto holdStep = [&] (bool allowFingerDrift = false)
     {
-        juce::Thread::sleep (10);
-        juce::Timer::callPendingTimersSynchronously();
-    }
-    CHECK (editor.controller.selection (true) == std::vector { first });
+        grid.mouseDown (event (centre, centre, pressed));
+        if (allowFingerDrift)
+            grid.mouseDrag (event (centre.translated (0.0f, 6.0f), centre, pressed));
+        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 1500.0;
+        while (editor.controller.selected.none() && juce::Time::getMillisecondCounterHiRes() < deadline)
+        {
+            juce::Thread::sleep (10);
+            juce::Timer::callPendingTimersSynchronously();
+        }
+        REQUIRE (editor.controller.selection (true) == std::vector { first });
+    };
+    holdStep();
     grid.mouseUp (event (centre, centre, 0));
     CHECK (editor.controller.cell (first).enabled);
     editor.controller.undo();
     CHECK_FALSE (editor.controller.cell (first).enabled);
+    editor.controller.selected.reset();
+    editor.sync();
+
+    holdStep();
+    const auto destination = grid.layout.cell (second).getCentre();
+    grid.mouseDrag (event (destination, centre, pressed));
+    grid.mouseUp (event (destination, centre, 0));
+    CHECK_FALSE (editor.controller.cell (first).enabled);
+    CHECK (editor.controller.cell (second).enabled);
+    CHECK (editor.controller.selection (true) == std::vector { second });
+    editor.controller.undo();
+    CHECK_FALSE (editor.controller.cell (first).enabled);
+    CHECK_FALSE (editor.controller.cell (second).enabled);
+    CHECK_FALSE (editor.controller.canUndo());
     editor.controller.selected.reset();
     editor.sync();
 
@@ -1314,6 +1437,214 @@ TEST_CASE ("Touch on an empty step draws immediately and a swipe paints across t
     editor.controller.undo();
     CHECK_FALSE (editor.controller.cell (first).enabled);
     CHECK_FALSE (editor.controller.cell (second).enabled);
+
+    editor.controller.selected.reset();
+    editor.controller.begin ("Seed previous selection");
+    editor.controller.editCell (second, Cell { .enabled = true });
+    editor.controller.commit();
+    editor.controller.selected.set (static_cast<size_t> (second.key()));
+    editor.sync();
+    grid.mouseDown (event (centre, centre, pressed));
+    grid.mouseUp (event (centre, centre, 0));
+    CHECK (editor.controller.selected.none());
+    CHECK_FALSE (editor.controller.cell (first).enabled);
+    editor.controller.selected.set (static_cast<size_t> (second.key()));
+    editor.sync();
+    holdStep (true);
+    grid.mouseUp (event (centre.translated (0.0f, 6.0f), centre, 0));
+    CHECK (editor.controller.cell (first).enabled);
+    CHECK (editor.controller.cell (second).enabled);
+    CHECK (editor.controller.selection() == std::vector { first });
+}
+
+TEST_CASE ("Vertical touch flicks open Span and Split for the starting selection", "[native-ui][step-presets][touch]")
+{
+    const int viewport = GENERATE (0, 1, 2);
+    const int targetKind = GENERATE (0, 1, 2, 3);
+    const float direction = GENERATE (-1.0f, 1.0f);
+    const bool shortFlick = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (viewport == 1 ? juce::AudioProcessor::wrapperType_AudioUnitv3
+                                                               : juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    const Location start { 2, 7 }, otherSelected { 2, 9 };
+    if (targetKind != 0)
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 3, start.step + 1, 1, 91, 50, 1, 1, targetKind == 2 ? 2 : 1 }));
+    if (targetKind == 3)
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 3, otherSelected.step + 1, 1, 85 }));
+
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    editor.layout.touchRows = true;
+    editor.setCompactViewport (viewport != 0, 814, 390, viewport == 2);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    if (targetKind == 3)
+    {
+        editor.controller.selected.set (static_cast<size_t> (start.key()));
+        editor.controller.selected.set (static_cast<size_t> (otherSelected.key()));
+    }
+    if (targetKind == 2)
+        editor.controller.layer = Layer::chance;
+    editor.sync();
+    editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    auto* peer = editor.getPeer();
+    REQUIRE (peer != nullptr);
+    const auto time = juce::Time::getCurrentTime();
+    peer->handleMouseEvent (juce::MouseInputSource::pen, {}, {}, 0.0f, 0.0f, time.toMilliseconds());
+    const auto& sources = juce::Desktop::getInstance().getMouseSources();
+    const auto pen = std::find_if (sources.begin(), sources.end(), [] (const auto& source) { return source.isPen(); });
+    REQUIRE (pen != sources.end());
+
+    auto& grid = phoneGrid (editor);
+    const auto origin = grid.cellBounds (start).getCentre();
+    const auto end = origin.translated (9.0f, direction * (shortFlick ? 20.0f : grid.layout.rowHeight() * 1.6f));
+    const auto event = [&] (juce::Point<float> position, int modifiers, int elapsed)
+    {
+        return juce::MouseEvent (*pen, position, juce::ModifierKeys (modifiers), 1, 0, 0, 0, 0, &grid, &grid,
+                                 time + juce::RelativeTime::milliseconds (elapsed), origin, time, 1, position != origin);
+    };
+    constexpr int pressed = juce::ModifierKeys::leftButtonModifier;
+    const auto initialCell = editor.controller.cell (start);
+    grid.mouseDown (event (origin, pressed, 0));
+    if (shortFlick)
+        grid.mouseDrag (event (origin.translated (4.0f, direction * 6.0f), pressed, 42));
+    // A very fast lift can be delivered with its travel only on mouse-up.
+    grid.mouseUp (event (end, 0, 130));
+
+    const Location crossed { start.channel + (direction < 0.0f ? -1 : 1), start.step };
+    CHECK_FALSE (editor.controller.cell (crossed).enabled);
+    REQUIRE (editor.controller.cell (start).enabled);
+    if (initialCell.enabled)
+        CHECK (editor.controller.cell (start) == initialCell);
+    CHECK (editor.controller.selection (true) == (targetKind == 3 ? std::vector { start, otherSelected } : std::vector { start }));
+    CHECK (editor.controller.canUndo() == (targetKind == 0));
+
+    auto& preset = phoneButton (editor, "3-hit roll");
+    REQUIRE (preset.isEnabled());
+    preset.onClick();
+    CHECK (editor.controller.cell (start).roll == 3);
+    if (targetKind == 3)
+        CHECK (editor.controller.cell (otherSelected).roll == 3);
+}
+
+TEST_CASE ("A deliberate vertical touch drag starts scrubbing before release", "[native-ui][step-presets][touch]")
+{
+    const auto layer = GENERATE (Layer::velocity, Layer::chance);
+    const float direction = GENERATE (-1.0f, 1.0f);
+    const Location step { 2, 7 };
+    PluginProcessor processor;
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 3, 8, 1, 75, 50 }));
+    NativeEditor editor (processor);
+    editor.layout.touchRows = true;
+    editor.setCompactViewport (true, 814, 390);
+    editor.setSize (814, 390);
+    editor.controller.layer = layer;
+    editor.sync();
+    editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    auto* peer = editor.getPeer();
+    REQUIRE (peer != nullptr);
+    const auto time = juce::Time::getCurrentTime();
+    peer->handleMouseEvent (juce::MouseInputSource::pen, {}, {}, 0.0f, 0.0f, time.toMilliseconds());
+    const auto& sources = juce::Desktop::getInstance().getMouseSources();
+    const auto pen = std::find_if (sources.begin(), sources.end(), [] (const auto& pointer) { return pointer.isPen(); });
+    REQUIRE (pen != sources.end());
+
+    auto& grid = phoneGrid (editor);
+    const auto origin = grid.cellBounds (step).getCentre();
+    const auto event = [&] (float travel, int modifiers, int elapsed)
+    {
+        return juce::MouseEvent (*pen, origin.translated (0.0f, direction * travel), juce::ModifierKeys (modifiers), 1, 0, 0, 0, 0,
+                                 &grid, &grid, time + juce::RelativeTime::milliseconds (elapsed), origin, time, 1, travel > 0.0f);
+    };
+    const auto value = [&]
+    {
+        const auto& cell = editor.controller.cell (step);
+        return layer == Layer::velocity ? cell.velocity : cell.probability;
+    };
+    const int initial = value();
+    constexpr int pressed = juce::ModifierKeys::leftButtonModifier;
+    grid.mouseDown (event (0.0f, pressed, 0));
+    grid.mouseDrag (event (7.0f, pressed, 105));
+    REQUIRE ((value() - initial) * direction < 0.0f);
+    // An acceleration after the scrub started must keep editing, even inside the flick time window.
+    grid.mouseDrag (event (20.0f, pressed, 145));
+    grid.mouseUp (event (20.0f, 0, 165));
+    CHECK ((value() - initial) * direction < 0.0f);
+    CHECK (editor.controller.selected.none());
+    editor.controller.undo();
+    CHECK (value() == initial);
+}
+
+TEST_CASE ("Selecting a step in touch Zen restores the header and enables drag copy", "[native-ui][touch][selection]")
+{
+    PluginProcessor processor;
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 4, 1, 92 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 5, 1, 80 }));
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    editor.setCompactViewport (true, 814, 390);
+    editor.setSize (814, 390);
+    editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    auto* peer = editor.getPeer();
+    REQUIRE (peer != nullptr);
+    const auto time = juce::Time::getCurrentTime();
+    peer->handleMouseEvent (juce::MouseInputSource::pen, {}, {}, 0.0f, 0.0f, time.toMilliseconds());
+    const auto& sources = juce::Desktop::getInstance().getMouseSources();
+    const auto pen = std::find_if (sources.begin(), sources.end(), [] (const auto& pointer) { return pointer.isPen(); });
+    REQUIRE (pen != sources.end());
+
+    const auto controls = editor.getChildren();
+    const auto scroll = std::ranges::find_if (controls, [] (const auto* child) { return child->getTitle() == "Scroll rows"; });
+    REQUIRE (scroll != controls.end());
+    const auto scrollPoint = (*scroll)->getLocalBounds().toFloat().getCentre();
+    constexpr int pressed = juce::ModifierKeys::leftButtonModifier;
+    (*scroll)->mouseDown (phoneEvent (**scroll, scrollPoint, scrollPoint, pressed, 2));
+    (*scroll)->mouseUp (phoneEvent (**scroll, scrollPoint, scrollPoint, 0, 2));
+    REQUIRE (editor.layout.compactGridZen);
+
+    auto& grid = phoneGrid (editor);
+    const Location first { 0, 3 }, second { 0, 4 }, destination { 0, 9 }, secondDestination { 0, 10 };
+    const auto centre = grid.cellBounds (first).getCentre();
+    const auto touchEvent = [&] (juce::Point<float> point, juce::Point<float> origin, int modifiers)
+    {
+        return juce::MouseEvent (*pen, point, juce::ModifierKeys (modifiers), 1, 0, 0, 0, 0, &grid, &grid,
+                                 juce::Time::getCurrentTime(), origin, time, 1, point != origin);
+    };
+    grid.mouseDown (touchEvent (centre, centre, pressed));
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 1500.0;
+    while (editor.controller.selected.none() && juce::Time::getMillisecondCounterHiRes() < deadline)
+    {
+        juce::Thread::sleep (10);
+        juce::Timer::callPendingTimersSynchronously();
+    }
+    REQUIRE (editor.controller.selection() == std::vector { first });
+    grid.mouseUp (touchEvent (centre, centre, 0));
+    CHECK_FALSE (editor.layout.compactGridZen);
+    CHECK (phoneButton (editor, "Open menu").isVisible());
+
+    editor.controller.selected.set (static_cast<size_t> (second.key()));
+    editor.controller.notify();
+    auto& copy = dynamic_cast<GestureButton&> (phoneButton (editor, "Copy"));
+    const auto copyPoint = copy.getLocalBounds().toFloat().getCentre();
+    CHECK_FALSE (copy.getToggleState());
+    copy.mouseDown (phoneEvent (copy, copyPoint, copyPoint));
+    copy.mouseUp (phoneEvent (copy, copyPoint, copyPoint, 0));
+    REQUIRE (copy.getToggleState());
+
+    const auto origin = grid.cellBounds (first).getCentre();
+    const auto end = grid.cellBounds (destination).getCentre();
+    grid.mouseDown (touchEvent (origin, origin, pressed));
+    grid.mouseDrag (touchEvent (end, origin, pressed));
+    grid.mouseUp (touchEvent (end, origin, 0));
+    CHECK (editor.controller.cell (first).velocity == 92);
+    CHECK (editor.controller.cell (second).velocity == 80);
+    CHECK (editor.controller.cell (destination).enabled);
+    CHECK (editor.controller.cell (destination).velocity == 92);
+    CHECK (editor.controller.cell (secondDestination).enabled);
+    CHECK (editor.controller.cell (secondDestination).velocity == 80);
+    editor.controller.undo();
+    CHECK_FALSE (editor.controller.cell (destination).enabled);
+    CHECK_FALSE (editor.controller.cell (secondDestination).enabled);
 }
 
 TEST_CASE ("Touch rhythm presets support CC multiselection and respect overlap", "[native-ui][step-presets][touch]")
@@ -1386,18 +1717,18 @@ TEST_CASE ("iPad can scrub velocity and open a roll near the last step's handle"
     const Location step { 0, steps - 1 };
     const auto cell = grid.cellBounds (step);
     const auto origin = cell.getCentre().withX (cell.getRight() - juce::jmin (17.0f, cell.getWidth() * 0.34f));
-    const auto event = [&] (juce::Point<float> position, int modifiers)
+    const auto event = [&] (juce::Point<float> position, int modifiers, int elapsed)
     {
         return juce::MouseEvent (*source, position, juce::ModifierKeys (modifiers), 1, 0, 0, 0, 0, &grid, &grid,
-                                 juce::Time::getCurrentTime(), origin, time, 1, position != origin);
+                                 time + juce::RelativeTime::milliseconds (elapsed), origin, time, 1, position != origin);
     };
     constexpr int pressed = juce::ModifierKeys::leftButtonModifier;
     auto& controller = editor.controller;
-    grid.mouseDown (event (origin, pressed));
+    grid.mouseDown (event (origin, pressed, 0));
     CHECK_FALSE (controller.editing());
     const auto raised = origin.translated (0, -25.0f);
-    grid.mouseDrag (event (raised, pressed));
-    grid.mouseUp (event (raised, 0));
+    grid.mouseDrag (event (raised, pressed, 270));
+    grid.mouseUp (event (raised, 0, 300));
     CHECK (controller.cell (step).velocity > 90);
     CHECK (controller.loop (0).loopLength == steps);
 
@@ -1578,7 +1909,7 @@ TEST_CASE ("iPad separates the loop grip, velocity scrub and split hold", "[nati
         const auto body = grid.layout.cellArtwork (grid.cellBounds (split));
         const auto origin = juce::Point<float> { body.getX() + body.getWidth() / 3.0f, body.getCentreY() };
         grid.mouseDown (event (origin, origin, pressed));
-        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 800.0;
+        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 500.0;
         while (editor.controller.selected.none() && juce::Time::getMillisecondCounterHiRes() < deadline)
         {
             juce::Thread::sleep (10);
@@ -1879,7 +2210,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
                 if (auto* value = dynamic_cast<ValueControl*> (control); value && value->caption == (usePhoneLayout ? "Prob" : "Chance"))
                     probability = value;
     REQUIRE (probability != nullptr);
-    CHECK (probability->verticalRangeDrag);
+    CHECK (probability->dragAcrossFullRange);
     CHECK_FALSE (probability->horizontalAdjustment);
     if (!standalone)
     {
@@ -1943,15 +2274,45 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     CHECK (phoneButton (editor, "Close menu").getRight() == grid.getRight());
     CHECK (phoneButton (editor, "Close menu").getY() == headerY);
     CHECK_FALSE (grid.isVisible());
-    phoneButton (editor, "Settings").onClick();
+    CHECK (phoneButton (editor, "Settings").getToggleState());
     CHECK (visible ("Rows"));
     CHECK (visible ("Row zoom"));
+    const auto checkRail = [&]
+    {
+        auto& first = phoneButton (editor, "Select pattern 1");
+        auto& mute = phoneButton (editor, "M");
+        CHECK (editor.getComponentAt (first.getBounds().getCentre()) == &first);
+        CHECK (editor.getComponentAt (mute.getBounds().getCentre()) == &mute);
+    };
+    if (hasPatternRail)
+        checkRail();
     if (!phone)
         capturePhone (editor, "ipad-auv3-compact-settings");
     phoneButton (editor, "Close menu").onClick();
     CHECK (grid.isVisible());
     if (hasPatternRail)
     {
+        phoneButton (editor, "Open pattern settings").onClick();
+        checkRail();
+        phoneButton (editor, "Close pattern settings").onClick();
+        auto& settings = phoneButton (editor, "Settings channel 1");
+        settings.onClick();
+        checkRail();
+        settings.onClick();
+        editor.setCompactViewport (true, 1150, 390, false);
+        editor.setSize (1150, 390);
+        settings.onClick();
+        auto& preset = phoneButton (editor, "Scale preset");
+        auto& saveScale = phoneButton (editor, "Save scale as");
+        auto& transposeFirst = phoneButton (editor, "Transpose all rows down an octave");
+        auto& transposeLast = phoneButton (editor, "Transpose all rows up an octave");
+        CHECK (preset.getX() > 210);
+        CHECK (transposeFirst.getX() - saveScale.getRight() > 150);
+        CHECK (transposeLast.getParentWidth() - transposeLast.getRight() > 90);
+        capturePhone (editor, "compact-auv3-wide-all-rows");
+        settings.onClick();
+        editor.setCompactViewport (true, 814, 390, false);
+        editor.setSize (814, 390);
         CHECK (grid.layout.visibleSteps() == 16);
         for (const int zoom : { 4, 8 })
         {
@@ -1984,8 +2345,8 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
                 CHECK (bounds.getBottom() <= mute.getY());
                 CHECK (editor.getComponentAt (bounds.getCentre()) == &button);
                 const auto face = patternButtonFace (button);
-                CHECK (face.getWidth() == Catch::Approx (face.getHeight()));
-                CHECK (face.getWidth() < bounds.getWidth());
+                CHECK (face.getWidth() > face.getHeight());
+                CHECK (face.getWidth() == Catch::Approx (bounds.getWidth() - 1));
             }
         }
         editor.controller.command ("source_steps", { 1, 64 });
@@ -2078,37 +2439,82 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     }
 }
 
-TEST_CASE ("iPad cycle taps commit before switching patterns", "[native-ui][ipad][auv3]")
+TEST_CASE ("Touch cycle taps commit on release and double taps reset without a popup", "[native-ui][iphone][ipad][auv3][cycle]")
 {
-    const bool compact = GENERATE (false, true);
-    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnitv3);
+    const int viewport = GENERATE (0, 1, 2);
+    const bool phone = viewport == 2;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (phone ? juce::AudioProcessor::wrapperType_Standalone
+                                                       : juce::AudioProcessor::wrapperType_AudioUnitv3);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 95 }));
     NativeEditor editor (processor);
     editor.layout.touchRows = true;
-    editor.setCompactViewport (compact, 814, 390, false);
+    editor.setCompactViewport (viewport != 0, 814, 390, phone);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.controller.selected.set (0);
     editor.sync();
 
     juce::Component* beat = nullptr;
+    juce::Component* handle = nullptr;
+    CycleEditor* widget = nullptr;
     for (auto* container : editor.getChildren())
         if (container->isVisible())
             for (auto* control : container->getChildren())
                 if (auto* cycle = dynamic_cast<CycleEditor*> (control); cycle != nullptr && cycle->isVisible())
+                {
+                    widget = cycle;
                     for (auto* part : cycle->getChildren())
+                    {
                         if (auto* button = dynamic_cast<juce::TextButton*> (part); button && button->getButtonText() == "2")
                             beat = button;
+                        if (part->getTitle() == "Cycle length")
+                            handle = part;
+                    }
+                }
+    REQUIRE (widget != nullptr);
     REQUIRE (beat != nullptr);
+    REQUIRE (handle != nullptr);
     const auto centre = beat->getLocalBounds().getCentre().toFloat();
     beat->mouseDown (phoneEvent (*beat, centre, centre));
     beat->mouseUp (phoneEvent (*beat, centre, centre));
     CHECK (editor.controller.cell ({ 0, 0 }).cycle == 2);
     REQUIRE (editor.controller.canUndo());
-    phoneButton (editor, "Select pattern 2").onClick();
-    phoneButton (editor, "Select pattern 1").onClick();
+    const auto handleCentre = handle->getLocalBounds().getCentre().toFloat();
+    const auto tap = phoneEvent (*handle, handleCentre, handleCentre);
+    handle->mouseDown (tap);
+    handle->mouseUp (tap);
     CHECK (editor.controller.cell ({ 0, 0 }).cycle == 2);
+    CHECK_FALSE (handle->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+    CHECK (juce::Component::getCurrentlyModalComponent() == nullptr);
+
+    const int resetArea = GENERATE (0, 1, 2);
+    auto& resetTarget = resetArea == 0 ? *handle : resetArea == 1 ? *beat : static_cast<juce::Component&> (*widget);
+    const auto resetPoint = resetArea == 2 ? widget->getLocalBounds().getCentre().toFloat().withX (1.0f)
+                                           : resetTarget.getLocalBounds().getCentre().toFloat();
+    const auto doubleTap = phoneEvent (resetTarget, resetPoint, resetPoint, juce::ModifierKeys::leftButtonModifier, 2);
+    resetTarget.mouseDown (doubleTap);
+    resetTarget.mouseUp (doubleTap);
+    resetTarget.mouseDoubleClick (doubleTap);
+    CHECK (juce::Component::getCurrentlyModalComponent() == nullptr);
+    CHECK (editor.controller.cell ({ 0, 0 }).cycle == CellDefaults::cycle);
+    CHECK (editor.controller.cell ({ 0, 0 }).cycleMask == CellDefaults::cycleMask);
+    editor.controller.undo();
+    CHECK (editor.controller.cell ({ 0, 0 }).cycle == 2);
+
+    const auto end = handleCentre.translated (static_cast<float> (beat->getWidth()), 0.0f);
+    handle->mouseDown (tap);
+    handle->mouseDrag (phoneEvent (*handle, end, handleCentre));
+    handle->mouseUp (phoneEvent (*handle, end, handleCentre, 0));
+    CHECK (editor.controller.cell ({ 0, 0 }).cycle == 3);
+    editor.controller.undo();
+    CHECK (editor.controller.cell ({ 0, 0 }).cycle == 2);
+    if (!phone)
+    {
+        phoneButton (editor, "Select pattern 2").onClick();
+        phoneButton (editor, "Select pattern 1").onClick();
+        CHECK (editor.controller.cell ({ 0, 0 }).cycle == 2);
+    }
     editor.controller.undo();
     CHECK (editor.controller.cell ({ 0, 0 }).cycle == 1);
 }
@@ -2208,7 +2614,7 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC row through the note chooser",
     REQUIRE (inspector->isVisible());
     REQUIRE_FALSE (header.empty());
     const auto inspectorBounds = inspector->getBounds();
-    const auto scaleBounds = inspectorBounds.withWidth (editor.getWidth());
+    const auto scaleBounds = inspectorBounds.withWidth (grid.getWidth());
 
     auto& opener = phoneButton (editor, "Settings channel 1");
     const auto openerBounds = editor.getLocalArea (&grid, opener.getBounds());
@@ -2507,7 +2913,7 @@ TEST_CASE ("Transparent inspector applies to step, Generate and Scale surfaces",
     }
 }
 
-TEST_CASE ("Compact Copy toggle stays available outside iPhone mode", "[native-ui][iphone]")
+TEST_CASE ("The compact Copy toggle shares the Select button on touch layouts", "[native-ui][iphone]")
 {
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 87, 75, 3, 5, 2 }));
@@ -2516,11 +2922,11 @@ TEST_CASE ("Compact Copy toggle stays available outside iPhone mode", "[native-u
     editor.setSize (814, 409);
     editor.controller.selected.set (0);
     editor.sync();
-    for (auto* child : editor.getChildren())
-        if (child->getTitle() == "Copy selected cells when dragging")
-            CHECK_FALSE (child->isVisible());
+    CHECK (dynamic_cast<GestureButton*> (&phoneButton (editor, "Copy")) != nullptr);
     editor.setCompactViewport (true, 814, 409, false);
-    phoneButton (editor, "Copy selected cells when dragging").onClick();
+    auto& copy = phoneButton (editor, "Copy");
+    CHECK (dynamic_cast<GestureButton*> (&copy) == nullptr);
+    copy.onClick();
     auto& grid = phoneGrid (editor);
     const auto first = grid.layout.cell ({ 0, 0 }).getCentre();
     const auto last = grid.layout.cell ({ 1, 4 }).getCentre();
@@ -2625,8 +3031,11 @@ TEST_CASE ("iPhone settings remember context and pattern clearing requires the s
     CHECK (menuButton.getBounds() == menuBounds);
     auto& clearButton = phoneButton (editor, "Clear pattern");
     CHECK (clearButton.isVisible());
+    CHECK (clearButton.getButtonText() == "Clear pattern");
+    CHECK_FALSE (clearButton.getProperties().contains ("phoneMenuIcon"));
     capturePhone (editor, "iphone-panel-pattern");
     phoneButton (editor, "Clear pattern").onClick();
+    CHECK_FALSE (static_cast<bool> (clearButton.getProperties()["clearPrompt"]));
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);
     editor.controller.selectSource (1);
     phoneButton (editor, "Clear pattern").onClick();
@@ -2658,7 +3067,7 @@ TEST_CASE ("iPhone settings remember context and pattern clearing requires the s
     CHECK (swingTarget->format (swingTarget->value) == "2x");
     phoneButton (editor, "Close menu").onClick();
     phoneButton (editor, "Open menu").onClick();
-    CHECK (phoneButton (editor, "Feel").getToggleState());
+    CHECK (phoneButton (editor, "Settings").getToggleState());
     phoneButton (editor, "Close menu").onClick();
     auto& rowSettings = phoneButton (editor, "Settings channel 2");
     rowSettings.onClick();
@@ -2668,8 +3077,7 @@ TEST_CASE ("iPhone settings remember context and pattern clearing requires the s
     rowSettings.onClick();
     CHECK_FALSE (rowSettings.getToggleState());
     phoneButton (editor, "Open menu").onClick();
-    CHECK (phoneButton (editor, "Feel").getToggleState());
-    phoneButton (editor, "Settings").onClick();
+    CHECK (phoneButton (editor, "Settings").getToggleState());
     auto& lockScale = phoneButton (editor, "Lock Scale");
     CHECK_FALSE (lockScale.getToggleState());
     lockScale.onClick();
@@ -2826,6 +3234,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     }
     auto& midiOutput = phoneButton (editor, "MIDI settings");
     CHECK (midiOutput.getY() == phoneButton (editor, "About").getY());
+    CHECK (phoneButton (editor, "Settings").getRight() < midiOutput.getX());
     CHECK (phoneButton (editor, "About").getRight() == menu.getRight());
     midiOutput.onClick();
     auto& midiThru = phoneButton (editor, "MIDI Thru");
@@ -3382,6 +3791,10 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     REQUIRE (rows != nullptr);
     CHECK (rowZoom->isVisible());
     CHECK (rows->isVisible());
+    const auto& lockScale = phoneButton (editor, "Lock Scale");
+    CHECK (rowZoom->getX() > lockScale.getRight());
+    CHECK (rowZoom->getY() == lockScale.getY());
+    CHECK (rowZoom->getY() < rows->getY());
     CHECK (rows->getValue() == Catch::Approx (8));
     CHECK (rowZoom->getValue() == Catch::Approx (8));
     CHECK_FALSE (editor.controller.keyboardModifiersEnabled);

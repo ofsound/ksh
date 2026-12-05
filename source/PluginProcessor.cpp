@@ -2160,18 +2160,25 @@ bool PluginProcessor::PatternRecordTransport::containsTime (double timestampMs) 
     return updatedMs > 0.0 && timestampMs >= startMs && std::abs (timestampMs - updatedMs) <= kMaxPatternRecordTransportAgeMs;
 }
 
-float PluginProcessor::getRecordingPulseForUi() const
+std::optional<float> PluginProcessor::getTransportBeatPulseForUi() const
 {
     const auto* transport = patternRecordTransport.current();
-    if (!isPatternRecordingEnabled() || transport == nullptr || !transport->playing)
-        return 1.0f;
+    if (transport == nullptr || !transport->playing)
+        return std::nullopt;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     if (!transport->containsTime (now))
-        return 1.0f;
+        return std::nullopt;
     const auto ageMs = now - transport->updatedMs;
     const double beat = transport->ppq + ageMs * transport->bpm / 60000.0;
-    const double phase = beat - std::floor (beat);
-    return static_cast<float> (0.35 + 0.65 * std::exp (-6.0 * phase));
+    return static_cast<float> (std::exp (-6.0 * (beat - std::floor (beat))));
+}
+
+float PluginProcessor::getRecordingPulseForUi() const
+{
+    if (isPatternRecordingEnabled())
+        if (const auto pulse = getTransportBeatPulseForUi())
+            return 0.35f + 0.65f * *pulse;
+    return 1.0f;
 }
 
 std::optional<ksh::PatternRecordingPosition> PluginProcessor::positionForUiTrigger (int source, int channel, double timestampMs, uint64_t* generation) const

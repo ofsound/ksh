@@ -110,7 +110,11 @@ namespace ksh::ui
             return face.reduced (stepFaceWidth * inset, face.getHeight() * inset);
         }
         float cellHeight() const { return rowHeight() - (compact ? 3.0f : 0.0f); }
-        bool showsGridCycleStrip() const { return !phoneRowControls || cellHeight() * compactViewportScale >= 40.0f; }
+        bool showsGridCycleStrip() const
+        {
+            constexpr float minimumFaceHeight = 40.0f;
+            return !phoneRowControls || cellArtwork (cell ({ 0, firstStep })).getHeight() * compactViewportScale >= minimumFaceHeight;
+        }
         float rowHeight() const
         {
             if (compact)

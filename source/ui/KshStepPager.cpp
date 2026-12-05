@@ -119,6 +119,8 @@ namespace ksh::ui
         epoch = nextEpoch;
         following = followPlayback;
         looping = loopPlayback;
+        if (!looping)
+            loopPulse = 0.0f;
         rows = nextRows;
 
         if (!changed)
@@ -148,7 +150,10 @@ namespace ksh::ui
     void StepPager::updatePlayback (int stepOneBased)
     {
         const int step = stepOneBased > 0 && stepOneBased <= stepCount ? stepOneBased - 1 : -1;
-        if (std::exchange (playingStep, step) != step && isVisible())
+        const float pulse = looping && step >= 0 ? controller.processor.getTransportBeatPulseForUi().value_or (0.0f) : 0.0f;
+        const bool stepChanged = std::exchange (playingStep, step) != step;
+        const bool pulseChanged = !juce::approximatelyEqual (std::exchange (loopPulse, pulse), pulse);
+        if ((stepChanged || pulseChanged) && isVisible())
             repaint();
     }
 
@@ -243,9 +248,9 @@ namespace ksh::ui
         g.fillRoundedRectangle (pageGroup, 6.0f);
         for (int i = 0; i < Layout::maxStepPages && pages[static_cast<size_t> (i)].isVisible(); ++i)
             paintPage (g, i, i >= first && i <= last);
-        g.setColour (Palette::accent.withAlpha (0.78f));
-        g.drawRoundedRectangle (pageGroup, 6.0f, 1.25f);
-
+        const float pulse = first == firstPage && last == firstPage + visiblePages - 1 ? loopPulse : 0.0f;
+        g.setColour (Palette::accent.brighter (0.35f * pulse).withAlpha (0.78f + 0.22f * pulse));
+        g.drawRoundedRectangle (pageGroup, 6.0f, 1.25f + 0.85f * pulse);
     }
 
     int StepPager::targetAt (int x) const

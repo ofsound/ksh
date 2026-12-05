@@ -27,12 +27,19 @@ namespace ksh::ui
         void showMenu (juce::PopupMenu&, juce::TextButton&, std::function<void (int)>);
         void setSaving (bool);
         void savePreset();
+        void openPreset (const juce::File&);
         void transpose (int);
         void apply (const ScaleMapping&, const juce::String& action);
         void setStatus (const juce::String&, bool error = false);
 
         EditorController& controller;
+       #if JUCE_IOS
+        juce::TextButton saveLocation { "On This Device" };
+        bool saveToCloud = false;
+        uint64_t presetRequest = 0;
+       #else
         ScalePresetLibrary library;
+       #endif
         static constexpr std::array offsets { -12, -1, 1, 12 };
         std::array<juce::TextButton, offsets.size()> transposes;
         juce::TextButton factory { "Custom" }, open { "OPEN" }, saveAs { "SAVE AS" },

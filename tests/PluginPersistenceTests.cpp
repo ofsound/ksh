@@ -1022,6 +1022,63 @@ TEST_CASE ("The project browser supports Save As and Open through a cloud folder
     }
 }
 
+TEST_CASE ("Separate project libraries keep previous folders available for opening", "[plugin][persistence][project-browser]")
+{
+    using ksh::ui::ProjectBrowser;
+    const juce::TemporaryFile temporary ("-project-libraries");
+    const auto root = temporary.getFile();
+    const juce::ScopeGuard cleanup { [&] { root.deleteRecursively(); } };
+    const auto local = root.getChildFile ("Local/Projects");
+    const auto cloud = root.getChildFile ("Cloud/Projects");
+    for (const auto& projects : { local, cloud })
+    {
+        REQUIRE (projects.createDirectory().wasOk());
+        REQUIRE (projects.getSiblingFile ("Scales").createDirectory().wasOk());
+        REQUIRE (projects.getSiblingFile ("Previous.kshproject").create().wasOk());
+    }
+
+    juce::PropertiesFile preferences (root.getChildFile ("settings.xml"), {});
+    PluginProcessor processor;
+    ProjectBrowser browser (preferences, processor);
+    browser.setSize (814, 409);
+    const ProjectBrowser::StorageLocations storage { "On My iPad / KSH", cloud, {}, true };
+    const auto button = [&] (const juce::String& title) -> juce::Button*
+    {
+        for (auto* child : browser.getChildren())
+            if (auto* control = dynamic_cast<juce::Button*> (child); control != nullptr && control->getTitle() == title)
+                return control;
+        return nullptr;
+    };
+    juce::File browsed;
+    const auto enumerate = [&] (const juce::File& folder)
+    {
+        browsed = folder;
+        return folder.findChildFiles (juce::File::findFiles, false, "*.kshproject");
+    };
+
+    browser.open (local, {}, std::nullopt, enumerate, {}, {}, false, {}, {}, storage);
+    CHECK (browsed == cloud);
+    auto* cloudParent = button ("iCloud Drive");
+    REQUIRE (cloudParent != nullptr);
+    auto browseParent = cloudParent->onClick;
+    browseParent();
+    CHECK (browsed == cloud.getParentDirectory());
+    for (auto* child : browser.getChildren())
+        if (auto* list = dynamic_cast<juce::ListBox*> (child))
+        {
+            auto* model = list->getListBoxModel();
+            REQUIRE (model->getNumRows() == 2);
+            CHECK (model->getNameForRow (0) == "Projects");
+            CHECK (model->getNameForRow (1) == "Previous");
+        }
+    browser.dismiss();
+
+    browser.open (local, local.getSiblingFile ("Previous.kshproject"), ProjectBrowser::Details { "New project", {}, {} },
+                  enumerate, {}, {}, false, {}, {}, storage);
+    CHECK (browsed == local);
+    REQUIRE (button ("Local Projects (current location)") != nullptr);
+}
+
 TEST_CASE ("Project arrows wrap within the current folder", "[plugin][persistence][project-browser]")
 {
     const auto root = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("ksh-cycle-projects", {});

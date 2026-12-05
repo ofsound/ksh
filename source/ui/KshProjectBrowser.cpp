@@ -298,13 +298,13 @@ namespace ksh::ui
         forward.setTooltip ("Next location");
         back.onClick = [this] { goThroughHistory (-1); };
         forward.onClick = [this] { goThroughHistory (1); };
-        home.onClick = [this] { navigate ({ libraryRoot, libraryRoot, Place::local }); };
+        home.onClick = [this] { navigate (locationForFolder (libraryRoot)); };
         cloud.onClick = [this]
         {
             if (busy) return;
             if (!locations.chooseCloudFolder)
             {
-                navigate ({ locations.cloudFolder, locations.cloudFolder, Place::cloud });
+                navigate (locationForFolder (locations.cloudFolder));
                 return;
             }
             busy = true;
@@ -368,7 +368,14 @@ namespace ksh::ui
         locations = std::move (storage);
         libraryRoot = std::move (root);
         currentFile = std::move (current);
+        saving = details.has_value();
         auto start = currentFile != juce::File() ? currentFile.getParentDirectory() : std::move (lastFolder);
+        if (saving && locations.separateLibraryFolders)
+        {
+            for (const auto& projects : { libraryRoot, locations.cloudFolder })
+                if (projects != juce::File() && isWithin (start, projects.getParentDirectory()) && !isWithin (start, projects))
+                    start = projects;
+        }
         if (start == juce::File())
             start = !locations.chooseCloudFolder && locations.cloudFolder != juce::File() ? locations.cloudFolder : libraryRoot;
         location = locationForFolder (start);
@@ -376,7 +383,6 @@ namespace ksh::ui
         readDetails = std::move (detailsReader);
         onSubmit = std::move (action);
         onImportExternal = std::move (importExternal);
-        saving = details.has_value();
         documentEpoch = processor.getUiBridge().getDocumentEpoch();
         saveFavorite.reset();
         const bool hasCloud = locations.chooseCloudFolder || locations.cloudFolder != juce::File();
@@ -865,8 +871,11 @@ namespace ksh::ui
         }
         else
         {
+            const bool managedLibrary = locations.separateLibraryFolders && !saving
+                && (location.place == Place::local || location.place == Place::cloud);
+            const auto scales = managedLibrary ? location.root.getChildFile ("Scales") : juce::File();
             for (const auto& directory : location.folder.findChildFiles (juce::File::findDirectories | juce::File::ignoreHiddenFiles, false))
-                if (!directory.isSymbolicLink()) entries.push_back ({ directory, true, {} });
+                if (!directory.isSymbolicLink() && directory != scales) entries.push_back ({ directory, true, {} });
             if (listProjects)
                 for (const auto& file : listProjects (location.folder))
                     entries.push_back ({ file, false, {} });
@@ -902,8 +911,16 @@ namespace ksh::ui
 
     ProjectBrowser::Location ProjectBrowser::locationForFolder (const juce::File& folder) const
     {
-        if (isWithin (folder, libraryRoot))
-            return { libraryRoot, folder, Place::local };
+        const auto browseRoot = [this] (const juce::File& projects)
+        {
+            return locations.separateLibraryFolders && !saving && projects != juce::File() ? projects.getParentDirectory() : projects;
+        };
+        const auto localRoot = browseRoot (libraryRoot);
+        if (isWithin (folder, localRoot))
+            return { localRoot, folder, Place::local };
+        const auto cloudRoot = browseRoot (locations.cloudFolder);
+        if (locations.separateLibraryFolders && isWithin (folder, cloudRoot))
+            return { cloudRoot, folder, Place::cloud };
         for (auto visit = history.rbegin(); visit != history.rend(); ++visit)
         {
             const auto& previous = visit->location;

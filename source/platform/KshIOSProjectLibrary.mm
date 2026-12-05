@@ -1,4 +1,5 @@
 #include "KshIOSProjectLibrary.h"
+#include "KshScalePresetLibrary.h"
 
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -42,6 +43,8 @@ namespace
         return juce::String::toHexString (bytes, CC_SHA256_DIGEST_LENGTH, 0);
     }
     NSData* bytes (const juce::MemoryBlock& data) { return [NSData dataWithBytes:data.getData() length:data.getSize()]; }
+    juce::File projectsIn (const juce::File& root) { return root.getChildFile ("Projects"); }
+    juce::File scalesIn (const juce::File& root) { return root.getChildFile ("Scales"); }
     UIViewController* presenter (juce::Component& component)
     {
         auto* peer = component.getPeer();
@@ -63,9 +66,9 @@ namespace
 
 struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
 {
-    const juce::File localFolder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KSH");
-    juce::File library = localFolder;
-    juce::Array<juce::File> cloudFiles;
+    const juce::File localRoot = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KSH");
+    juce::File cloudRoot;
+    juce::Array<juce::File> cloudProjects, cloudScales;
     NSURL* currentURL = nil;
     NSURL* pendingURL = nil;
     juce::String baseline, pendingBaseline;
@@ -102,7 +105,9 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
                     self->cancel();
                     self->currentURL = nil;
                     self->baseline.clear();
-                    self->cloudFiles.clear();
+                    self->cloudRoot = juce::File();
+                    self->cloudProjects.clear();
+                    self->cloudScales.clear();
                     [self->query stopQuery];
                     auto* centre = [NSNotificationCenter defaultCenter];
                     if (self->gathered) [centre removeObserver:self->gathered];
@@ -131,22 +136,27 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
         auto self = shared_from_this();
         const auto discovery = ++discoveryGeneration;
         dispatch_async (queue, ^{
-            auto directory = self->localFolder;
+            projectsIn (self->localRoot).createDirectory();
+            scalesIn (self->localRoot).createDirectory();
+            juce::File cloud;
            #if KSH_IOS_ICLOUD_ENABLED
             auto* manager = [NSFileManager defaultManager];
             NSURL* root = [manager URLForUbiquityContainerIdentifier:containerID];
             NSURL* documents = [root URLByAppendingPathComponent:@"Documents" isDirectory:YES];
-            NSError* error = nil;
-            const bool cloud = documents != nil && [manager createDirectoryAtURL:documents withIntermediateDirectories:YES attributes:nil error:&error];
-            if (cloud) directory = file (documents);
+            if (documents != nil)
+            {
+                const auto folder = file (documents);
+                const auto projects = projectsIn (folder).createDirectory();
+                const auto scales = scalesIn (folder).createDirectory();
+                if (projects.wasOk() && scales.wasOk()) cloud = folder;
+            }
            #endif
-            self->localFolder.createDirectory();
             dispatch_async (dispatch_get_main_queue(), ^{
                 if (self->discoveryGeneration != discovery) return;
-                self->library = directory;
+                self->cloudRoot = cloud;
                 self->ready = true;
                #if KSH_IOS_ICLOUD_ENABLED
-                if (cloud) self->startQuery();
+                if (cloud != juce::File()) self->startQuery();
                #endif
                 if (auto pending = std::exchange (self->whenReady, {})) pending();
             });
@@ -157,17 +167,21 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
     {
         query = [[NSMetadataQuery alloc] init];
         query.searchScopes = @[NSMetadataQueryUbiquitousDocumentsScope];
-        query.predicate = [NSPredicate predicateWithFormat:@"%K ENDSWITH[c] %@", NSMetadataItemFSNameKey, @".kshproject"];
+        query.predicate = [NSPredicate predicateWithFormat:@"%K ENDSWITH[c] %@ OR %K ENDSWITH[c] %@",
+            NSMetadataItemFSNameKey, @".kshproject", NSMetadataItemFSNameKey, @".kshscale"];
         std::weak_ptr<State> weak = shared_from_this();
         auto changed = ^(NSNotification*) {
             if (auto self = weak.lock())
             {
                 [self->query disableUpdates];
-                self->cloudFiles.clear();
+                self->cloudProjects.clear();
+                self->cloudScales.clear();
+                const auto scaleFolder = scalesIn (self->cloudRoot);
                 for (NSMetadataItem* item in self->query.results)
                 {
                     auto f = file ([item valueForAttribute:NSMetadataItemURLKey]);
-                    if (f.isAChildOf (self->library)) self->cloudFiles.add (f);
+                    if (f.hasFileExtension ("kshproject") && f.isAChildOf (self->cloudRoot)) self->cloudProjects.add (f);
+                    else if (f.hasFileExtension ("kshscale") && f.getParentDirectory() == scaleFolder) self->cloudScales.add (f);
                 }
                 [self->query enableUpdates];
             }
@@ -266,7 +280,7 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
         if (parent == nil) { finish ({ {}, {}, "The Files picker could not be opened." }); return; }
         auto* type = [UTType typeWithIdentifier:@"com.ofsound.ksh.project"];
         picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[type != nil ? type : UTTypeData] asCopy:NO];
-        picker.directoryURL = url (library);
+        picker.directoryURL = url (projectsIn (cloudRoot != juce::File() ? cloudRoot : localRoot));
         picker.allowsMultipleSelection = NO;
         delegate = [[KSHProjectPickerDelegate alloc] init];
         std::weak_ptr<State> weak = shared_from_this();
@@ -289,19 +303,109 @@ IOSProjectLibrary::IOSProjectLibrary() : state (std::make_shared<State>())
     state->initialise();
 }
 IOSProjectLibrary::~IOSProjectLibrary() = default;
-juce::File IOSProjectLibrary::directory() const { return state->library; }
-juce::File IOSProjectLibrary::localDirectory() const { return state->localFolder; }
+juce::File IOSProjectLibrary::directory() const { return state->cloudRoot != juce::File() ? projectsIn (state->cloudRoot) : localDirectory(); }
+juce::File IOSProjectLibrary::localDirectory() const { return projectsIn (state->localRoot); }
 juce::File IOSProjectLibrary::currentFile() const { return file (state->currentURL); }
 bool IOSProjectLibrary::busy() const { return static_cast<bool> (state->completion); }
 juce::Array<juce::File> IOSProjectLibrary::files (const juce::File& directory) const
 {
     juce::Array<juce::File> result;
-    for (const auto& f : state->cloudFiles)
+    for (const auto& f : state->cloudProjects)
         if (f.getParentDirectory() == directory) result.add (f);
     for (const auto& f : directory.findChildFiles (juce::File::findFiles | juce::File::ignoreHiddenFiles, false, "*.kshproject"))
         result.addIfNotAlreadyThere (f);
     return result;
 }
+
+juce::Result ScalePresetLibrary::coordinateAccess (const juce::File& target, bool writing,
+                                                   const std::function<juce::Result (const juce::File&)>& access)
+{
+    auto* selected = url (target);
+    if (!writing)
+    {
+        NSNumber* ubiquitous = nil;
+        [selected getResourceValue:&ubiquitous forKey:NSURLIsUbiquitousItemKey error:nil];
+        if (ubiquitous.boolValue)
+            [[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:selected error:nil];
+    }
+    auto* coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    __block auto result = juce::Result::fail (writing ? "The scale preset could not be saved."
+                                                     : "The scale preset could not be downloaded or read.");
+    NSError* error = nil;
+    auto accessor = ^(NSURL* coordinated) { result = access (file (coordinated)); };
+    if (writing)
+        [coordinator coordinateWritingItemAtURL:selected options:0 error:&error byAccessor:accessor];
+    else
+        [coordinator coordinateReadingItemAtURL:selected options:0 error:&error byAccessor:accessor];
+    return result;
+}
+
+bool IOSProjectLibrary::hasCloudScales() const { return state->cloudRoot != juce::File(); }
+
+juce::Array<juce::File> IOSProjectLibrary::scaleFiles (bool cloud) const
+{
+    if (cloud && !hasCloudScales()) return {};
+    const auto folder = scalesIn (cloud ? state->cloudRoot : state->localRoot);
+    auto files = ScalePresetLibrary (folder).files();
+    const auto additional = cloud ? state->cloudScales : ScalePresetLibrary().files();
+    for (const auto& f : additional)
+        files.addIfNotAlreadyThere (f);
+    std::sort (files.begin(), files.end(), [] (const auto& a, const auto& b)
+    {
+        const auto order = a.getFileName().compareNatural (b.getFileName());
+        return order == 0 ? a.getFullPathName() < b.getFullPathName() : order < 0;
+    });
+    return files;
+}
+
+void IOSProjectLibrary::openScale (const juce::File& selected, std::function<void (juce::Result, ScaleMapping)> done)
+{
+    const auto folder = selected.getParentDirectory();
+    const bool cloud = hasCloudScales() && folder == scalesIn (state->cloudRoot);
+    if (!cloud && folder != scalesIn (state->localRoot) && folder != ScalePresetLibrary::defaultDirectory())
+    {
+        done (juce::Result::fail ("That scale preset is unavailable."), {});
+        return;
+    }
+    auto self = state;
+    const auto discovery = self->discoveryGeneration;
+    const auto source = selected;
+    dispatch_async (self->queue, ^{
+        ScaleMapping mapping {};
+        const auto result = ScalePresetLibrary (folder).open (source, mapping);
+        dispatch_async (dispatch_get_main_queue(), ^{
+            if (cloud && self->discoveryGeneration != discovery)
+                done (juce::Result::fail ("The iCloud account changed. Open the scale again."), {});
+            else
+                done (result, mapping);
+        });
+    });
+}
+
+void IOSProjectLibrary::saveScale (bool cloud, const juce::String& name, const ScaleMapping& mapping,
+                                   std::function<void (juce::Result)> done)
+{
+    if (cloud && !hasCloudScales())
+    {
+        done (juce::Result::fail ("The iCloud scale folder is unavailable."));
+        return;
+    }
+    auto self = state;
+    const auto folder = scalesIn (cloud ? self->cloudRoot : self->localRoot);
+    const auto discovery = self->discoveryGeneration;
+    const auto title = name;
+    const auto scale = mapping;
+    dispatch_async (self->queue, ^{
+        const auto result = ScalePresetLibrary (folder).saveAs (title, scale);
+        dispatch_async (dispatch_get_main_queue(), ^{
+            if (cloud && self->discoveryGeneration != discovery)
+                done (juce::Result::fail ("The iCloud account changed. Check the scale folder before saving again."));
+            else
+                done (result);
+        });
+    });
+}
+
 void IOSProjectLibrary::cancel (bool notify) { state->cancel (notify); }
 void IOSProjectLibrary::acceptFile (const juce::File& accepted)
 {
@@ -350,7 +454,7 @@ void IOSProjectLibrary::save (const juce::File& f, juce::MemoryBlock data, bool 
     auto* selected = createOnly ? url (f) : state->currentURL;
     const auto expected = state->baseline;
     const auto operation = state->generation;
-    const bool local = f.isAChildOf (state->localFolder);
+    const bool local = f.isAChildOf (state->localRoot);
     const auto destination = f;
     dispatch_async (state->queue, ^{
         Result result;

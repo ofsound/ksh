@@ -24,7 +24,8 @@ Resize, page changes, auxiliary panel switches and focus loss cancel active edit
 
 iCloud is disabled by default (`KSH_IOS_ICLOUD_ENABLED=OFF`) so both the app
 and AUv3 can use a free Personal Team. Default project storage is the app's
-local Documents/KSH folder, visible in Files under On My iPhone/iPad. The app
+local `Documents/KSH/Projects` folder, visible in Files under On My iPhone/iPad.
+User scale presets live in the sibling `Scales` folder. The app
 does not request an iCloud container, observe account changes or run cloud
 library discovery in this mode. Use **Files / iCloud** in the Open dialog to
 open a project from iCloud Drive, or **Share / Save to Files** in Project Details
@@ -33,19 +34,23 @@ to save a copy there.
 To restore the shared library later, configure the relevant preset with
 `-DKSH_IOS_ICLOUD_ENABLED=ON` and use a paid Apple Developer Program team.
 With that option enabled, the iPhone and iPad app, including AUv3, use the fixed document container
-`iCloud.com.ofsound.ksh`. Open and first Save / Save As start in its Documents
-folder for new projects, shown as **KSH** in iCloud Drive. Use **Local Projects**
+`iCloud.com.ofsound.ksh`. It creates `Projects` and `Scales` in the **KSH** folder
+in iCloud Drive. Open and first Save / Save As start in `Projects` for new projects. Use **Local Projects**
 and **iCloud Drive** to switch between locations. Devices signed into the same Apple
 account with iCloud Drive enabled see the same library. The iPhone-only preset
 uses this same container; it does not create a separate phone library.
 
-When iCloud is unavailable, the default is the local app Documents/KSH folder,
-visible through Files under On My iPhone/iPad. Existing local projects stay
-local. When iCloud becomes available, open a local project and choose
+Scale **Save As** offers **On This Device** and **iCloud Drive** when the cloud
+folder is available. The scale **Open** menu shows both locations and includes
+local presets from the previous folder. In the project browser, use the parent
+breadcrumb to find projects saved before the `Projects` folder was introduced.
+
+When iCloud is unavailable, KSH uses the local `KSH/Projects` and `KSH/Scales`
+folders. When iCloud becomes available, open a local project and choose
 **Save As → iCloud Drive** to copy it into the shared library.
 
 On Mac, choose **Save As → iCloud Drive** and select the destination folder.
-Choose **KSH** in iCloud Drive to use the same project files as an iPhone or iPad
+Choose **KSH → Projects** in iCloud Drive to use the same project files as an iPhone or iPad
 with the shared library enabled.
 
 Cloud discovery uses a metadata query so the library includes files that have

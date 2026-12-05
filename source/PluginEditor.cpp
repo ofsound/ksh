@@ -835,6 +835,7 @@ ksh::ui::ProjectBrowser::StorageLocations PluginEditor::projectStorageLocations(
     ksh::ui::ProjectBrowser::StorageLocations storage;
    #if JUCE_IOS
     storage.projectsName = juce::SystemStats::getDeviceDescription().startsWithIgnoreCase ("iPhone") ? "On My iPhone / KSH" : "On My iPad / KSH";
+    storage.separateLibraryFolders = true;
     if (const auto folder = iosLibrary->directory(); folder != iosLibrary->localDirectory())
         storage.cloudFolder = folder;
    #elif JUCE_MAC

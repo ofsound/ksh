@@ -3,6 +3,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #if JUCE_IOS
+#include "../engine/KshScale.h"
+
 namespace ksh
 {
     // Message-thread API. Cloud discovery and coordinated file IO run off the audio thread.
@@ -34,6 +36,10 @@ namespace ksh
         void share (juce::Component&, const juce::String& name, juce::MemoryBlock, Completion);
         void restoreAccess (const juce::PropertySet&);
         void saveAccess (juce::PropertySet&) const;
+        bool hasCloudScales() const;
+        juce::Array<juce::File> scaleFiles (bool cloud) const;
+        void openScale (const juce::File&, std::function<void (juce::Result, ScaleMapping)>);
+        void saveScale (bool cloud, const juce::String& name, const ScaleMapping&, std::function<void (juce::Result)>);
 
     private:
         struct State;

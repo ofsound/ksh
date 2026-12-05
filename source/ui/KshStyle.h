@@ -419,13 +419,7 @@ namespace ksh::ui
 
     inline juce::Rectangle<float> patternButtonFace (const juce::Button& button)
     {
-        auto face = button.getLocalBounds().toFloat().reduced (0.5f);
-        if (static_cast<bool> (button.getProperties()["squarePatternFace"]))
-        {
-            const float side = juce::jmin (face.getWidth(), face.getHeight());
-            face = face.withSizeKeepingCentre (side, side);
-        }
-        return face;
+        return button.getLocalBounds().toFloat().reduced (0.5f);
     }
     inline float projectActionLabelSize (int height) { return (height >= 60 ? 18.0f : 16.0f) * footerArtworkScale; }
     inline juce::Rectangle<float> footerArtworkBounds (juce::Rectangle<float> bounds)
@@ -2117,7 +2111,7 @@ namespace ksh::ui
         }
         int value = 0, minimum = 0, maximum = 100, resetValue = 0;
         float sensitivity = 4;
-        bool verticalRangeDrag = false;
+        bool dragAcrossFullRange = false;
         int dragRangeOverride = 0;
         float valueFontSize = 14, captionFontSize = 10;
         float suffixFontScale = 1.0f;
@@ -2345,8 +2339,12 @@ namespace ksh::ui
             start = value;
             draggingHorizontally = horizontalAdjustment || (horizontalDragOnTouch && touchOrPen);
             const int dragRange = dragRangeOverride > 0 ? dragRangeOverride : maximum - minimum;
-            unitsPerDragPoint = verticalRangeDrag
-                ? static_cast<float> (dragRange) / juce::jmax (1.0f, valueFaceBounds().getHeight()) : 0.0f;
+            if (dragAcrossFullRange)
+            {
+                const auto face = valueFaceBounds();
+                const float extent = draggingHorizontally ? face.getWidth() : face.getHeight();
+                unitsPerDragPoint = static_cast<float> (dragRange) / juce::jmax (1.0f, extent);
+            }
             dragging = true;
             if (onBegin)
                 onBegin();
@@ -2360,9 +2358,10 @@ namespace ksh::ui
             {
                 if (e.getDistanceFromDragStart() > 4)
                     stopTimer();
-                if (verticalRangeDrag)
+                if (dragAcrossFullRange)
                 {
-                    const float distance = e.mouseDownPosition.y - e.position.y;
+                    const auto delta = e.position - e.mouseDownPosition;
+                    const float distance = draggingHorizontally ? delta.x : -delta.y;
                     update (start + juce::roundToInt (distance * unitsPerDragPoint));
                     return;
                 }

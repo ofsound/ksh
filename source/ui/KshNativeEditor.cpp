@@ -572,6 +572,24 @@ namespace ksh::ui
                 showNoteChooser (channel, grid.rowNoteInput (channel));
         };
         addAndMakeVisible (preview);
+        preview.setCycleInteractionCallback ([this] (bool pressed) { grid.setCyclePreviewPressed (pressed); });
+        grid.revealGridHeader = [this]
+        {
+            setCompactGridZen (false);
+            sync();
+        };
+        grid.openStepInspector = [this]
+        {
+            if (layout.compactGridZen)
+                setCompactGridZen (false);
+            if (layout.compact && panel != Panel::none)
+                showPanel (Panel::none);
+            else if (!layout.compact && layout.randomVisible)
+                showDesktopRandomizer (false);
+            else
+                sync();
+            preview.showStepPopup();
+        };
         addChildComponent (scaleInspector);
         scaleInspector.onDone = [this] { noteChooser.dismiss(); };
         scaleInspector.onApply = [this] (const ScaleMapping& mapping, const juce::String& action)
@@ -783,16 +801,33 @@ namespace ksh::ui
             button->setTooltip ("Space to play or stop");
         }
         selectMode.getProperties().set ("selectMode", true);
-        selectMode.setTitle ("Select modifier");
-        selectMode.onClick = [this] { controller.selectLatched = !controller.selectLatched; controller.notify(); };
+        const auto canToggleTouchCopy = [this] { return layout.usesTouchInspector() && controller.selected.any(); };
+        const auto toggleTouchCopy = [this]
+        {
+            grid.copySelection = !grid.copySelection;
+            controller.selectLatched = false;
+        };
+        selectMode.onClick = [this, canToggleTouchCopy, toggleTouchCopy]
+        {
+            if (canToggleTouchCopy())
+                toggleTouchCopy();
+            else
+                controller.selectLatched = !controller.selectLatched;
+            controller.notify();
+        };
         selectMode.pressed = [this] (const juce::MouseEvent& event)
         {
             if (event.mods.isLeftButtonDown() && !event.mods.isPopupMenu() && !controller.selectHeld)
                 controller.beginSelect();
         };
-        selectMode.released = [this] (const juce::MouseEvent& event)
+        selectMode.released = [this, canToggleTouchCopy, toggleTouchCopy] (const juce::MouseEvent& event)
         {
-            controller.endSelect (event.getLengthOfMousePress() >= 300, selectMode.getLocalBounds().contains (event.getPosition()));
+            const bool held = event.getLengthOfMousePress() >= 300;
+            const bool inside = selectMode.getLocalBounds().contains (event.getPosition());
+            const bool tapCopy = !held && inside && controller.selectHeld && !controller.selectUsed && canToggleTouchCopy();
+            if (tapCopy)
+                toggleTouchCopy();
+            controller.endSelect (held || tapCopy, inside);
         };
         for (int i = 0; i < 16; ++i)
         {
@@ -868,7 +903,6 @@ namespace ksh::ui
                 controller.selected.reset();
                 controller.layer = button == &velocityLayer ? Layer::velocity : Layer::chance;
                 controller.selectLatched = false;
-                preview.clearCompactCycleOverview();
                 sync();
             };
         chanceLayer.pressed = [this] (const juce::MouseEvent& e)
@@ -1348,6 +1382,8 @@ namespace ksh::ui
         if (controller.selected.any())
             for (int key = layout.channels * Constants::maxSteps; key < Constants::cellsPerPattern; ++key)
                 controller.selected.reset (static_cast<size_t> (key));
+        if (controller.selected.none())
+            grid.copySelection = false;
         show16Rows.setToggleState (expandedRows, juce::dontSendNotification);
         randomPanel.setGeneratorRowLimit (rowLimit);
         if (jamTarget && (jamTarget->source != controller.source() || jamTarget->epoch != controller.state.documentEpoch))
@@ -1381,9 +1417,8 @@ namespace ksh::ui
         {
             confirmPatternClear = false;
             patternClearFlash.cancel();
-            compactClearFlash.cancel();
         }
-        compactClear.setButtonText (confirmPatternClear ? "Confirm clear P" + juce::String (controller.source() + 1) : "Clear pattern...");
+        compactClear.setButtonText (confirmPatternClear ? "Confirm clear P" + juce::String (controller.source() + 1) : "Clear pattern");
         compactClear.setEnabled (controller.source() >= 0);
         if (patternPicker.isVisible())
             patternPicker.sync();
@@ -1647,9 +1682,6 @@ namespace ksh::ui
         generate.setBounds ((layout.standalone ? jamButton : showPads).getX() - actionGap - target, inputY, target, target);
         if (pagerWidth > 0)
             stepPager.setBounds (redoButton.getRight() + 6, inputY, pagerWidth, target);
-        for (auto& button : patterns)
-            button.getProperties().remove ("squarePatternFace");
-        mutePattern.getProperties().remove ("squarePatternFace");
         grid.setBounds (0, juce::roundToInt (layout.gridY()), getWidth(), juce::roundToInt (layout.gridHeight()));
         jamInputRoll.setBounds (grid.getBounds());
         layoutRowScroll();
@@ -1758,6 +1790,7 @@ namespace ksh::ui
                 {
                     paintControlGroup (g, { 16, 108, 324, 98 }, "Pattern grid");
                     paintControlGroup (g, { 356, 108, static_cast<float> (getWidth() - 372), 98 }, "Recording");
+                    text (g, "Grid length", { 28, 126, 120, 18 }, 12, Palette::muted, true, juce::Justification::centredLeft);
                     text (g, "Division", { 164, 126, 160, 18 }, 12, Palette::muted, true, juce::Justification::centredLeft);
                     text (g, "Record", { 372, 126, 64, 18 }, 12, Palette::muted, true);
                     text (g, "Shift steps", { 28, 224, 140, 18 }, 12, Palette::muted, true, juce::Justification::centredLeft);
@@ -1782,7 +1815,7 @@ namespace ksh::ui
                 else if (panel == Panel::help)
                 {
                     const std::array<juce::String, 5> lines {
-                        "Hold an active step to select it. Open Span / Split for presets.",
+                        "Hold a step to select it, then drag to move it.",
                         "Drag across the grid to paint. Drag up or down to edit a value.",
                         "Turn Select off to move steps. Turn Copy on to duplicate them.",
                         "Drag Velocity or Chance up or down to adjust selected steps.",
@@ -1888,6 +1921,7 @@ namespace ksh::ui
         for (auto* component = event.originalComponent; component != nullptr && component != this && isParentOf (component); component = component->getParentComponent())
             if (component == &grid || component == &stepPager || dynamic_cast<juce::Button*> (component) != nullptr
                 || dynamic_cast<ValueControl*> (component) != nullptr
+                || dynamic_cast<CycleEditor*> (component) != nullptr
                 || dynamic_cast<juce::TextEditor*> (component) != nullptr
                 || dynamic_cast<juce::Slider*> (component) != nullptr
                 || dynamic_cast<juce::ComboBox*> (component) != nullptr
@@ -2129,15 +2163,20 @@ namespace ksh::ui
         layerHint.setVisible (!layout.compact && overviewLayer (layer));
         layerHint.setText (overviewLayer (layer) ? juce::String (layer == Layer::nudge ? "Nudge" : "Split") + " / overview" : juce::String(), juce::dontSendNotification);
         const bool selecting = grid.isSelectMode() || controller.selected.any();
-        const char* selectTip = layout.phoneRowControls
-            ? "Tap a step or drag across steps to select. Drag selected steps to move them. Use the inspector to edit the selection."
+        const bool touch = layout.usesTouchInspector();
+        const bool showCopy = touch && controller.selected.any();
+        const char* selectTip = touch
+            ? "Tap a step or drag across steps to select. Drag selected steps to move them, or turn on Copy before dragging to duplicate."
             : controller.keyboardModifiersEnabled
                 ? "Click a step or drag across steps to select. Drag selected steps to move them. Option-drag to copy. Use the inspector to edit the selection."
                 : layout.compact
                     ? "Click a step or drag across steps to select. Drag selected steps to move them. Turn on Copy and drag to duplicate. Use the inspector to edit the selection."
                     : "Click a step or drag across steps to select. Drag selected steps to move them. Use the inspector to edit the selection.";
         grid.setTooltip (selecting ? selectTip : "Drag an active step edge for a velocity line. Double-click or double-tap the edge to draw velocity.");
-        selectMode.setTooltip (selecting ? selectTip : layout.usesTouchInspector()
+        selectMode.setButtonText (showCopy ? "Copy" : "Select");
+        selectMode.setTitle (showCopy ? "Copy selected cells when dragging" : "Select modifier");
+        selectMode.setTooltip (showCopy ? "Tap to toggle copying selected steps when dragging. Hold while tapping to extend the selection or solo group."
+            : selecting ? selectTip : touch
             ? "Tap to toggle Select. Hold while tapping a row's Solo or power button to edit the solo group."
             : "Hold for temporary Select");
         chanceLayer.setTooltip (layout.phoneRowControls ? "Hold for temporary Prob"
@@ -2145,12 +2184,13 @@ namespace ksh::ui
                                                                      : "Hold for temporary Chance");
         duplicate.setTooltip ("Turn on Copy, then drag selected steps to duplicate them.");
         const bool chance = layer == Layer::chance;
-        velocityLayer.setToggleState (!selecting && layer == Layer::velocity, juce::dontSendNotification);
-        chanceLayer.setToggleState (!selecting && chance, juce::dontSendNotification);
-        selectMode.setToggleState (selecting, juce::dontSendNotification);
+        const bool modifierActive = showCopy ? grid.isCopyMode() : selecting;
+        velocityLayer.setToggleState (!modifierActive && layer == Layer::velocity, juce::dontSendNotification);
+        chanceLayer.setToggleState (!modifierActive && chance, juce::dontSendNotification);
+        selectMode.setToggleState (modifierActive, juce::dontSendNotification);
         // Shared seams belong to the active segment; inactive neighbors must
         // not paint over its orange edge.
-        if (selecting)
+        if (modifierActive)
             selectMode.toFront (false);
         else if (chance)
             chanceLayer.toFront (false);

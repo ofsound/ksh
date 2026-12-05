@@ -183,6 +183,8 @@ public:
     void cancelJamCapture();
     std::optional<ksh::JamTake> finishJamCapture (double endMs);
     bool applyJamTake (const ksh::JamTake&, int source, uint64_t documentEpoch);
+    /** Message-thread beat pulse for the host or standalone transport. */
+    [[nodiscard]] std::optional<float> getTransportBeatPulseForUi() const;
     /** Message-thread recording indicator, following the published host/standalone beat. */
     [[nodiscard]] float getRecordingPulseForUi() const;
 

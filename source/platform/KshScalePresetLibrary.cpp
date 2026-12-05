@@ -1,5 +1,8 @@
 #include "KshScalePresetLibrary.h"
 
+#if JUCE_IOS
+ #include <stdio.h>
+#endif
 #if JUCE_MAC || JUCE_IOS || JUCE_LINUX || JUCE_BSD
  #include <unistd.h>
  #include <cerrno>
@@ -12,6 +15,43 @@ namespace ksh
         constexpr auto extension = ".kshscale";
         constexpr auto format = "ksh-scale";
         constexpr auto maximumBytes = 8192;
+
+        juce::Result publishPreset (const juce::File& destination, const std::string& data)
+        {
+            const auto duplicate = juce::Result::fail ("A scale already uses that name.");
+            if (destination.exists())
+                return duplicate;
+
+            juce::TemporaryFile staged (destination, juce::TemporaryFile::useHiddenFile);
+            if (!staged.getFile().replaceWithData (data.data(), data.size()))
+                return juce::Result::fail ("The scale preset could not be written.");
+
+           #if JUCE_MAC || JUCE_IOS || JUCE_LINUX || JUCE_BSD
+            // Publish a complete preset without replacing one saved by another instance.
+            const auto from = staged.getFile().getFullPathName();
+            const auto to = destination.getFullPathName();
+           #if JUCE_IOS
+            const auto published = ::renamex_np (from.toRawUTF8(), to.toRawUTF8(), RENAME_EXCL);
+           #else
+            const auto published = ::link (from.toRawUTF8(), to.toRawUTF8());
+           #endif
+            if (published == 0)
+                return juce::Result::ok();
+            if (errno == EEXIST)
+                return duplicate;
+           #else
+            static juce::InterProcessLock publishLock ("ofsound.KSH.ScalePresetLibrary");
+            const juce::InterProcessLock::ScopedLockType lock (publishLock);
+            if (lock.isLocked())
+            {
+                if (destination.exists())
+                    return duplicate;
+                if (staged.overwriteTargetFileWithTemporary())
+                    return juce::Result::ok();
+            }
+           #endif
+            return juce::Result::fail ("The scale preset could not be saved.");
+        }
     }
 
     juce::File ScalePresetLibrary::defaultDirectory()
@@ -45,39 +85,29 @@ namespace ksh
         if (root.createDirectory().failed())
             return juce::Result::fail ("The scale library is unavailable.");
         const auto destination = root.getChildFile (title + extension);
-        const auto duplicate = juce::Result::fail ("A scale already uses that name.");
-        if (destination.exists())
-            return duplicate;
-
         const auto data = nlohmann::json { { "format", format }, { "v", 1 }, { "rows", scaleRowsToJson (mapping) } }.dump();
-        juce::TemporaryFile staged (destination, juce::TemporaryFile::useHiddenFile);
-        if (!staged.getFile().replaceWithData (data.data(), data.size()))
-            return juce::Result::fail ("The scale preset could not be written.");
-
-       #if JUCE_MAC || JUCE_IOS || JUCE_LINUX || JUCE_BSD
-        // Publish a complete preset without replacing a preset saved by another instance.
-        if (::link (staged.getFile().getFullPathName().toRawUTF8(), destination.getFullPathName().toRawUTF8()) == 0)
-            return juce::Result::ok();
-        if (errno == EEXIST)
-            return duplicate;
+       #if JUCE_IOS
+        return coordinateAccess (destination, true, [&] (const auto& target) { return publishPreset (target, data); });
        #else
-        static juce::InterProcessLock publishLock ("ofsound.KSH.ScalePresetLibrary");
-        const juce::InterProcessLock::ScopedLockType lock (publishLock);
-        if (lock.isLocked())
-        {
-            if (destination.exists())
-                return duplicate;
-            if (staged.overwriteTargetFileWithTemporary())
-                return juce::Result::ok();
-        }
+        return publishPreset (destination, data);
        #endif
-        return juce::Result::fail ("The scale preset could not be saved.");
     }
 
     juce::Result ScalePresetLibrary::open (const juce::File& file, ScaleMapping& mapping) const
     {
+        if (file.getParentDirectory() != root || !file.hasFileExtension (extension))
+            return juce::Result::fail ("That scale preset is unavailable.");
+       #if JUCE_IOS
+        return coordinateAccess (file, false, [&] (const auto& source) { return readPreset (source, mapping); });
+       #else
+        return readPreset (file, mapping);
+       #endif
+    }
+
+    juce::Result ScalePresetLibrary::readPreset (const juce::File& file, ScaleMapping& mapping)
+    {
         juce::FileInputStream stream (file);
-        if (file.getParentDirectory() != root || !file.hasFileExtension (extension) || !stream.openedOk())
+        if (!stream.openedOk())
             return juce::Result::fail ("That scale preset is unavailable.");
 
         juce::MemoryBlock data;

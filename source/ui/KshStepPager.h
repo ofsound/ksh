@@ -77,6 +77,7 @@ namespace ksh::ui
         int stepCount = 0, rowCount = 0, source = -1, firstPage = 0, visiblePages = 1;
         uint64_t epoch = 0;
         int playingStep = -1, hovered = -1;
+        float loopPulse = 0.0f;
         bool following = false, looping = false, headerStyle = false, singlePageOnly = false;
     };
 }

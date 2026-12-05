@@ -211,8 +211,8 @@ namespace ksh::ui
         int selectedChannel = 0;
         juce::TextButton compactPattern, controls { "Settings" }, closePanel { "Done" }, deselect { "Done" }, duplicate { "Copy" };
         SettingsButton page;
-        juce::TextButton compactAccent, compactClear { "Clear pattern..." };
-        ClearFlash patternClearFlash { clear }, compactClearFlash { compactClear };
+        juce::TextButton compactAccent, compactClear { "Clear pattern" };
+        ClearFlash patternClearFlash { clear };
         juce::TextButton recordOptions { "Recording timing" };
         GestureButton tempoButton;
         juce::TextButton metronomeOptions { "Metronome sound..." };

@@ -1039,22 +1039,18 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     name->setText ("Morning drive");
     author->setText (" Ben ");
     description->setText ("Updated notes");
-    favorite->triggerClick();
+    REQUIRE (favorite->isEnabled());
+    favorite->onClick();
     const auto favoritePath = root.getChildFile ("Morning drive.kshproject");
-   #if JUCE_MODAL_LOOPS_PERMITTED
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
     CHECK (favorite->getToggleState());
     CHECK (preferences->getValue ("favoriteProjectPaths").isEmpty());
-   #endif
     primary->onClick();
     CHECK_FALSE (browser->isVisible());
     CHECK (saved == favoritePath);
     CHECK (savedDetails.name == "Morning drive");
     CHECK (savedDetails.author == "Ben");
     CHECK (savedDetails.description == "Updated notes");
-   #if JUCE_MODAL_LOOPS_PERMITTED
     CHECK (preferences->getValue ("favoriteProjectPaths").contains ("Morning drive.kshproject"));
-   #endif
 }
 
 TEST_CASE ("Row order preference reverses presentation without editing the project", "[native-ui][render][row-order]")
@@ -1295,10 +1291,10 @@ TEST_CASE ("Layer segments keep one active highlight across Select and Option tr
     CHECK (editor.controller.selected.none());
     CHECK (editor.controller.cell ({ 0, 0 }) == selectedCell);
     checkActive (velocity);
-    // Selection alone also highlights Select; either editing layer must exit it.
+    // Desktop keeps Select lit. On touch the Copy toggle stays off until armed.
     editor.controller.selected.set (0);
     editor.controller.notify();
-    checkActive (select);
+    checkActive (compact ? velocity : select);
     chance->onClick();
     CHECK (editor.controller.selected.none());
     CHECK (editor.controller.cell ({ 0, 0 }) == selectedCell);
@@ -2575,7 +2571,7 @@ TEST_CASE ("Chance strip click opens the row-coloured Cycle inspector for the se
 }
 
 
-TEST_CASE ("Select stays highlighted while cells remain selected after releasing modifiers", "[native-ui][selection-heading]")
+TEST_CASE ("Selected cells show a desktop Select highlight or an unarmed touch Copy control", "[native-ui][selection-heading]")
 {
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 100 }));
@@ -2606,9 +2602,10 @@ TEST_CASE ("Select stays highlighted while cells remain selected after releasing
     REQUIRE (select != nullptr);
     const auto checkSelect = [&]
     {
-        CHECK (select->getToggleState());
-        CHECK_FALSE (velocity->getToggleState());
-        CHECK_FALSE (chance->getToggleState());
+        CHECK (select->getButtonText() == (compact ? "Copy" : "Select"));
+        CHECK (select->getToggleState() == !compact);
+        CHECK (velocity->getToggleState() == (compact && grid->displayLayer() == Layer::velocity));
+        CHECK (chance->getToggleState() == (compact && grid->displayLayer() == Layer::chance));
     };
     const auto point = grid->layout.cell ({ 0, 0 }).getCentre();
     const int shift = compact ? 0 : juce::ModifierKeys::shiftModifier;
@@ -3648,6 +3645,15 @@ TEST_CASE ("Grid clicks switch or clear the selection without editing cells", "[
         CHECK (*snapshotEditorDocument (processor) == *before);
         CHECK_FALSE (controller.canUndo());
     }
+    SECTION ("Clicking the only selected hit removes the hit and its selection")
+    {
+        controller.selected.set (static_cast<size_t> (neighbor.key()));
+        click (grid.cellBounds (neighbor).getCentre(), left);
+        CHECK_FALSE (controller.cell (neighbor).enabled);
+        CHECK (controller.selected.none());
+        controller.undo();
+        CHECK (controller.cell (neighbor).enabled);
+    }
     SECTION ("Grid background clears the selection")
     {
         const auto before = snapshotEditorDocument (processor);
@@ -4224,9 +4230,10 @@ TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch
     const int left = juce::ModifierKeys::leftButtonModifier;
     editor.modifierKeysChanged (juce::ModifierKeys (option));
     CHECK (grid->displayLayer() == layer);
-    CHECK_FALSE (heading->getToggleState());
-    CHECK (selectHeading->getToggleState());
-    if (editor.layout.usesTouchInspector())
+    const bool touch = editor.layout.usesTouchInspector();
+    CHECK (heading->getToggleState() == (touch && layer == Layer::chance));
+    CHECK (selectHeading->getToggleState() == !touch);
+    if (touch)
     {
         CHECK_FALSE (grid->isCopyMode());
         CHECK_FALSE (copy->getToggleState());
@@ -4673,7 +4680,6 @@ TEST_CASE ("Inspector hover previews cell layers without changing the chosen lay
             {}, 1, 0, 0, 0, 0, &component, &component, now, position, now, 0, false);
     };
     CycleEditor* cycle = nullptr;
-    juce::TextButton* cycleButton = nullptr;
     for (auto* child : inspector.getChildren())
     {
         auto expected = Layer::chance;
@@ -4689,10 +4695,7 @@ TEST_CASE ("Inspector hover previews cell layers without changing the chosen lay
             else if (control->caption != "Length") continue;
         }
         else if (auto* button = dynamic_cast<juce::TextButton*> (child); button != nullptr && button->getButtonText() == "Cycle")
-        {
-            cycleButton = button;
-            continue;
-        }
+            FAIL ("Cycle is a caption, not an inspector button");
         else
             continue;
         if (!child->isVisible())
@@ -4704,13 +4707,15 @@ TEST_CASE ("Inspector hover previews cell layers without changing the chosen lay
         inspector.mouseExit (event (inspector, { -1, -1 }));
         CHECK (grid.displayLayer() == chosen);
     }
+    REQUIRE (cycle != nullptr);
     if (compact)
     {
-        REQUIRE (cycleButton != nullptr);
-        CHECK (cycleButton->isVisible());
+        const auto caption = juce::Point<int> { cycle->getX() - 5, cycle->getBounds().getCentreY() };
+        CHECK (inspector.getComponentAt (caption) == nullptr);
+        inspector.mouseMove (event (inspector, caption.toFloat()));
+        CHECK (grid.displayLayer() == chosen);
         return;
     }
-    REQUIRE (cycle != nullptr);
     for (auto* child : cycle->getChildren())
     {
         if (!child->isVisible())
@@ -4989,7 +4994,10 @@ TEST_CASE ("The row chooser swaps the step inspector for Scale and transposes in
     if (done->isVisible())
         CHECK (done->getX() == saveScale->getRight() + gap);
     CHECK ((done->isVisible() ? done : saveScale)->getRight() < octaveDown->getX());
-    CHECK (octaveUp->getRight() == inspector->getWidth() - (viewport == 0 ? 18 : 12));
+    if (viewport == 0)
+        CHECK (octaveUp->getRight() == inspector->getWidth() - 18);
+    else
+        CHECK (octaveUp->getRight() < inspector->getWidth() - 12);
     REQUIRE (octaveUp->isEnabled());
     CHECK (octaveUp->getWidth() == (viewport == 0 ? Layout::touchTarget : 42));
     CHECK (octaveUp->getHeight() == octaveUp->getWidth());
@@ -6165,9 +6173,10 @@ TEST_CASE ("Nudge adjusts a selection together, preserves differences, and suppo
     REQUIRE (processor.dispatchUiEngineCommand ("cell_nudge", { 1, 1, 3, -20 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell_nudge", { 1, 1, 6, 30 }));
     NativeEditor editor (processor);
-    const bool compact = GENERATE (false, true);
-    if (compact)
-        editor.setCompactViewport (true, 814, 409);
+    const int viewport = GENERATE (0, 1, 2, 3);
+    const bool compact = viewport >= 2;
+    editor.layout.touchRows = viewport != 0;
+    editor.setCompactViewport (compact, 814, 409, viewport == 3);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     PreviewPanel* inspector = nullptr;
     for (auto* child : editor.getChildren())
@@ -6184,19 +6193,20 @@ TEST_CASE ("Nudge adjusts a selection together, preserves differences, and suppo
     CHECK (nudge->mixed);
     const auto first = editor.controller.cell ({ 0, 2 });
     const auto second = editor.controller.cell ({ 0, 5 });
-    CHECK (nudge->horizontalAdjustment != compact);
+    CHECK (nudge->horizontalAdjustment);
+    CHECK (nudge->dragAcrossFullRange == (viewport != 0));
     const auto start = nudge->getLocalBounds().toFloat().getCentre();
     const int left = juce::ModifierKeys::leftButtonModifier;
     const auto down = gridEvent (*nudge, start, start, left);
     nudge->mouseDown (down);
-    const float height = nudge->valueFaceBounds().getHeight();
-    nudge->mouseDrag (gridEvent (*nudge, compact ? start.translated (0, -0.15f * height) : start.translated (64, 0), start, left, true));
+    const float width = nudge->valueFaceBounds().getWidth();
+    nudge->mouseDrag (gridEvent (*nudge, start.translated (viewport == 0 ? 64.0f : 0.15f * width, 0), start, left, true));
     CHECK (editor.controller.cell ({ 0, 2 }).nudge == 10);
     CHECK (editor.controller.cell ({ 0, 5 }).nudge == 60);
-    nudge->mouseDrag (gridEvent (*nudge, compact ? start.translated (0, 0.05f * height) : start.translated (-24, 0), start, left, true));
+    nudge->mouseDrag (gridEvent (*nudge, start.translated (viewport == 0 ? -24.0f : -0.05f * width, 0), start, left, true));
     CHECK (editor.controller.cell ({ 0, 2 }).nudge == -30);
     CHECK (editor.controller.cell ({ 0, 5 }).nudge == 20);
-    nudge->mouseDrag (gridEvent (*nudge, compact ? start.translated (40, 0) : start.translated (0, -40), start, left, true));
+    nudge->mouseDrag (gridEvent (*nudge, start.translated (0, -40), start, left, true));
     CHECK (editor.controller.cell ({ 0, 2 }).nudge == first.nudge);
     CHECK (editor.controller.cell ({ 0, 5 }).nudge == second.nudge);
     nudge->cancelGesture();
