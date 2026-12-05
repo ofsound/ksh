@@ -327,17 +327,18 @@ void PluginEditor::updateNativeSize()
     using ksh::ui::UiScale;
     float scale = UiScale::factor (processorRef.getProjectUiScalePercent());
    #if !JUCE_IOS
-    const bool tall = layout.tallMode && layout.visibleRows() > ksh::ui::Layout::defaultVisibleRows;
+    const bool expanded = layout.wideMode || (layout.tallMode && layout.visibleRows() > ksh::ui::Layout::defaultVisibleRows);
     const bool usePluginDefault = !processorRef.hasStandaloneTransport() && processorRef.getUserUiScalePercent() == 0;
-    if (tall || usePluginDefault)
+    const juce::Displays::Display* display = nullptr;
+    if (expanded || usePluginDefault)
     {
         const auto& displays = juce::Desktop::getInstance().getDisplays();
-        const auto* display = getPeer() != nullptr ? displays.getDisplayForRect (getScreenBounds()) : displays.getPrimaryDisplay();
+        display = getPeer() != nullptr ? displays.getDisplayForRect (getScreenBounds()) : displays.getPrimaryDisplay();
         if (display != nullptr)
         {
             const auto work = display->userBounds;
-            scale = tall ? UiScale::fitToDesktop (scale, layout.width(), layout.height(), work.getWidth(), work.getHeight())
-                         : UiScale::pluginDefaultFactor (layout.width(), layout.height(), work.getWidth(), work.getHeight());
+            scale = expanded ? UiScale::fitToDesktop (scale, layout.width(), layout.height(), work.getWidth(), work.getHeight())
+                             : UiScale::pluginDefaultFactor (layout.width(), layout.height(), work.getWidth(), work.getHeight());
         }
     }
    #endif
@@ -357,7 +358,14 @@ void PluginEditor::updateNativeSize()
     }
     const auto bounds = sizeAtScale (scale);
     if (bounds != getLocalBounds())
+    {
         setSize (bounds.getWidth(), bounds.getHeight());
+       #if JUCE_MAC
+        if (layout.wideMode && display != nullptr && processorRef.hasStandaloneTransport())
+            if (auto* window = findParentComponentOfClass<juce::DocumentWindow>(); window != nullptr && window->isOnDesktop())
+                window->setTopLeftPosition (window->getBounds().constrainedWithin (display->userBounds.toNearestInt()).getPosition());
+       #endif
+    }
     else
         resized();
 }
@@ -704,7 +712,7 @@ void PluginEditor::resized()
    #else
     auto available = getLocalBounds().toFloat();
    #if JUCE_MAC
-    if (nativeView != nullptr && nativeView->layout.tallMode && !processorRef.hasStandaloneTransport())
+    if (nativeView != nullptr && (nativeView->layout.tallMode || nativeView->layout.wideMode) && !processorRef.hasStandaloneTransport())
         if (auto* parent = getParentComponent(); parent != nullptr && !parent->getLocalBounds().isEmpty())
             available = available.getIntersection (getLocalArea (parent, parent->getLocalBounds().toFloat()));
    #endif
@@ -715,7 +723,7 @@ void PluginEditor::resized()
 #if JUCE_MAC
 void PluginEditor::parentSizeChanged()
 {
-    if (nativeView != nullptr && nativeView->layout.tallMode && !processorRef.hasStandaloneTransport())
+    if (nativeView != nullptr && (nativeView->layout.tallMode || nativeView->layout.wideMode) && !processorRef.hasStandaloneTransport())
     {
         const juce::ScopedValueSetter<bool> updating (updatingNativeSize, true);
         resized();

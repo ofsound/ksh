@@ -829,8 +829,7 @@ private:
         if (nativeView == nullptr)
             return;
 
-        if (mainWindow->isFullScreen())
-            kshDeferIPhoneEdgeGestures (nativeView);
+        kshDeferIPhoneEdgeGestures (nativeView);
        #if defined (KSH_IPAD_SYSTEM_OVERLAYS)
         kshHideIPadSystemOverlays (nativeView);
        #endif

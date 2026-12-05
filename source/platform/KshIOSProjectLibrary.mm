@@ -45,6 +45,7 @@ namespace
     NSData* bytes (const juce::MemoryBlock& data) { return [NSData dataWithBytes:data.getData() length:data.getSize()]; }
     juce::File projectsIn (const juce::File& root) { return root.getChildFile ("Projects"); }
     juce::File scalesIn (const juce::File& root) { return root.getChildFile ("Scales"); }
+    juce::File colorsIn (const juce::File& root) { return root.getChildFile ("Colors"); }
     UIViewController* presenter (juce::Component& component)
     {
         auto* peer = component.getPeer();
@@ -68,7 +69,7 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
 {
     const juce::File localRoot = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KSH");
     juce::File cloudRoot;
-    juce::Array<juce::File> cloudProjects, cloudScales;
+    juce::Array<juce::File> cloudProjects, cloudScales, cloudColors;
     NSURL* currentURL = nil;
     NSURL* pendingURL = nil;
     juce::String baseline, pendingBaseline;
@@ -108,6 +109,7 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
                     self->cloudRoot = juce::File();
                     self->cloudProjects.clear();
                     self->cloudScales.clear();
+                    self->cloudColors.clear();
                     [self->query stopQuery];
                     auto* centre = [NSNotificationCenter defaultCenter];
                     if (self->gathered) [centre removeObserver:self->gathered];
@@ -138,6 +140,7 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
         dispatch_async (queue, ^{
             projectsIn (self->localRoot).createDirectory();
             scalesIn (self->localRoot).createDirectory();
+            colorsIn (self->localRoot).createDirectory();
             juce::File cloud;
            #if KSH_IOS_ICLOUD_ENABLED
             auto* manager = [NSFileManager defaultManager];
@@ -149,6 +152,7 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
                 const auto projects = projectsIn (folder).createDirectory();
                 const auto scales = scalesIn (folder).createDirectory();
                 if (projects.wasOk() && scales.wasOk()) cloud = folder;
+                if (cloud != juce::File()) colorsIn (cloud).createDirectory();
             }
            #endif
             dispatch_async (dispatch_get_main_queue(), ^{
@@ -167,8 +171,8 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
     {
         query = [[NSMetadataQuery alloc] init];
         query.searchScopes = @[NSMetadataQueryUbiquitousDocumentsScope];
-        query.predicate = [NSPredicate predicateWithFormat:@"%K ENDSWITH[c] %@ OR %K ENDSWITH[c] %@",
-            NSMetadataItemFSNameKey, @".kshproject", NSMetadataItemFSNameKey, @".kshscale"];
+        query.predicate = [NSPredicate predicateWithFormat:@"%K ENDSWITH[c] %@ OR %K ENDSWITH[c] %@ OR %K ENDSWITH[c] %@",
+            NSMetadataItemFSNameKey, @".kshproject", NSMetadataItemFSNameKey, @".kshscale", NSMetadataItemFSNameKey, @".kshcolors"];
         std::weak_ptr<State> weak = shared_from_this();
         auto changed = ^(NSNotification*) {
             if (auto self = weak.lock())
@@ -176,12 +180,15 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
                 [self->query disableUpdates];
                 self->cloudProjects.clear();
                 self->cloudScales.clear();
+                self->cloudColors.clear();
                 const auto scaleFolder = scalesIn (self->cloudRoot);
+                const auto colorFolder = colorsIn (self->cloudRoot);
                 for (NSMetadataItem* item in self->query.results)
                 {
                     auto f = file ([item valueForAttribute:NSMetadataItemURLKey]);
                     if (f.hasFileExtension ("kshproject") && f.isAChildOf (self->cloudRoot)) self->cloudProjects.add (f);
                     else if (f.hasFileExtension ("kshscale") && f.getParentDirectory() == scaleFolder) self->cloudScales.add (f);
+                    else if (f.hasFileExtension ("kshcolors") && f.getParentDirectory() == colorFolder) self->cloudColors.add (f);
                 }
                 [self->query enableUpdates];
             }
@@ -317,7 +324,7 @@ juce::Array<juce::File> IOSProjectLibrary::files (const juce::File& directory) c
     return result;
 }
 
-juce::Result ScalePresetLibrary::coordinateAccess (const juce::File& target, bool writing,
+juce::Result coordinatePresetAccess (const juce::File& target, bool writing,
                                                    const std::function<juce::Result (const juce::File&)>& access)
 {
     auto* selected = url (target);
@@ -329,8 +336,8 @@ juce::Result ScalePresetLibrary::coordinateAccess (const juce::File& target, boo
             [[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:selected error:nil];
     }
     auto* coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
-    __block auto result = juce::Result::fail (writing ? "The scale preset could not be saved."
-                                                     : "The scale preset could not be downloaded or read.");
+    __block auto result = juce::Result::fail (writing ? "The preset could not be saved."
+                                                     : "The preset could not be downloaded or read.");
     NSError* error = nil;
     auto accessor = ^(NSURL* coordinated) { result = access (file (coordinated)); };
     if (writing)
@@ -400,6 +407,65 @@ void IOSProjectLibrary::saveScale (bool cloud, const juce::String& name, const S
         dispatch_async (dispatch_get_main_queue(), ^{
             if (cloud && self->discoveryGeneration != discovery)
                 done (juce::Result::fail ("The iCloud account changed. Check the scale folder before saving again."));
+            else
+                done (result);
+        });
+    });
+}
+
+juce::Array<juce::File> IOSProjectLibrary::colorFiles (bool cloud) const
+{
+    if (cloud && !hasCloudScales()) return {};
+    auto files = ColorPresetLibrary (colorsIn (cloud ? state->cloudRoot : state->localRoot)).files();
+    if (cloud)
+        for (const auto& item : state->cloudColors)
+            files.addIfNotAlreadyThere (item);
+    std::sort (files.begin(), files.end(), [] (const auto& a, const auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    return files;
+}
+
+void IOSProjectLibrary::openColors (const juce::File& selected, std::function<void (juce::Result, ColorPreset)> done)
+{
+    auto self = state;
+    const auto file = selected;
+    const auto folder = file.getParentDirectory();
+    const bool cloud = hasCloudScales() && folder == colorsIn (self->cloudRoot);
+    if (!cloud && folder != colorsIn (self->localRoot))
+    {
+        done (juce::Result::fail ("That color scheme is unavailable."), {});
+        return;
+    }
+    const auto discovery = self->discoveryGeneration;
+    dispatch_async (self->queue, ^{
+        ColorPreset preset;
+        const auto result = ColorPresetLibrary (folder, true).open (file, preset);
+        dispatch_async (dispatch_get_main_queue(), ^{
+            if (cloud && self->discoveryGeneration != discovery)
+                done (juce::Result::fail ("The iCloud account changed. Open the color scheme again."), {});
+            else
+                done (result, preset);
+        });
+    });
+}
+
+void IOSProjectLibrary::saveColors (bool cloud, const juce::String& name, const ColorPreset& colors,
+                                   std::function<void (juce::Result)> done)
+{
+    if (cloud && !hasCloudScales())
+    {
+        done (juce::Result::fail ("The iCloud Colors folder is unavailable."));
+        return;
+    }
+    auto self = state;
+    const auto folder = colorsIn (cloud ? self->cloudRoot : self->localRoot);
+    const auto discovery = self->discoveryGeneration;
+    const auto title = name;
+    const auto preset = colors;
+    dispatch_async (self->queue, ^{
+        const auto result = ColorPresetLibrary (folder, true).saveAs (title, preset);
+        dispatch_async (dispatch_get_main_queue(), ^{
+            if (cloud && self->discoveryGeneration != discovery)
+                done (juce::Result::fail ("The iCloud account changed. Check the Colors folder before saving again."));
             else
                 done (result);
         });

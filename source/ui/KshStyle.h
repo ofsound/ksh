@@ -644,10 +644,15 @@ namespace ksh::ui
             return isFooterMenu (options) || (anchor != nullptr && anchor->getProperties().contains ("mutedMenuHeader"));
         }
 
-        static juce::Font patternCellFont (int height)
+        static juce::Font extraBoldFont (float height)
         {
             static const auto typeface = juce::Typeface::createSystemTypefaceFor (BinaryData::GantariExtrabold_ttf, BinaryData::GantariExtrabold_ttfSize);
-            return juce::Font (juce::FontOptions (typeface).withHeight (height >= 60 ? 23.0f : 15.0f * 1.18f));
+            return juce::Font (juce::FontOptions (typeface).withHeight (height));
+        }
+
+        static juce::Font patternCellFont (int height)
+        {
+            return extraBoldFont (height >= 60 ? 23.0f : 15.0f * 1.18f);
         }
 
         static float tempoDigitWidth (const juce::Font& valueFont)
@@ -662,13 +667,16 @@ namespace ksh::ui
                                       float valueSize, float unitSize, float gap, float unitOffset, juce::Colour ink)
         {
             const auto value = label.upToFirstOccurrenceOf (" ", false, false);
-            const float digitWidth = tempoDigitWidth (font (valueSize, true));
+            const auto valueFont = extraBoldFont (valueSize * 1.18f);
+            const float digitWidth = tempoDigitWidth (valueFont);
             const float unitWidth = juce::GlyphArrangement::getStringWidth (font (unitSize, true), "BPM") + 2.0f;
             auto readout = bounds.withSizeKeepingCentre (3.0f * digitWidth + gap + unitWidth, bounds.getHeight());
             auto digits = readout.removeFromLeft (3.0f * digitWidth);
             digits.removeFromLeft (static_cast<float> (juce::jmax (0, 3 - value.length())) * digitWidth);
+            g.setFont (valueFont);
+            g.setColour (ink);
             for (const auto digit : value)
-                text (g, juce::String::charToString (digit), digits.removeFromLeft (digitWidth), valueSize, ink, true);
+                g.drawText (juce::String::charToString (digit), digits.removeFromLeft (digitWidth), juce::Justification::centred, true);
             text (g, "BPM", readout.withTrimmedLeft (gap).translated (0, unitOffset), unitSize, Palette::muted, true);
         }
 
@@ -728,7 +736,10 @@ namespace ksh::ui
         {
             auto* label = juce::LookAndFeel_V4::createSliderTextBox (slider);
             if (slider.getProperties().contains ("rowCountStepper"))
+            {
                 label->getProperties().set ("rowCountStepper", true);
+                label->setInterceptsMouseClicks (false, false);
+            }
             if (static_cast<bool> (slider.getProperties()["tempoReadout"]))
                 label->getProperties().set ("tempoReadout", true);
             if (static_cast<bool> (slider.getProperties()["wideTempoFader"]))
@@ -756,8 +767,12 @@ namespace ksh::ui
             if (label.getProperties().contains ("rowCountStepper"))
             {
                 const auto bounds = label.getLocalBounds().toFloat().reduced (0.5f);
-                controlSurface (g, bounds);
-                text (g, label.getText(), bounds, 13.0f, label.isEnabled() ? Palette::text : Palette::faint, true);
+                const auto* slider = label.getParentComponent();
+                const bool plain = slider != nullptr && static_cast<bool> (slider->getProperties()["phoneRowStepper"]);
+                if (!plain)
+                    controlSurface (g, bounds);
+                text (g, label.getText(), bounds, 13.0f, label.isEnabled() ? Palette::text : Palette::faint, true,
+                      plain ? juce::Justification::centredLeft : juce::Justification::centred);
                 return;
             }
             if (!label.getProperties().contains ("tempoReadout") || label.isBeingEdited())
@@ -773,52 +788,40 @@ namespace ksh::ui
         void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
                                float minSliderPos, float maxSliderPos, juce::Slider::SliderStyle style, juce::Slider& slider) override
         {
-            if (static_cast<bool> (slider.getProperties()["generatorFader"]))
-            {
-                const bool compact = height <= 44;
-                const bool enabled = slider.isEnabled();
-                const bool active = enabled && (slider.isMouseButtonDown() || slider.hasKeyboardFocus (false));
-                const auto bounds = slider.getLocalBounds().toFloat();
-                const float captionHeight = compact ? 14.0f : 20.0f;
-                text (g, slider.getTitle(), bounds.withHeight (captionHeight).withTrimmedLeft (7.0f), compact ? 11.0f : 14.0f,
-                      enabled ? Palette::text : Palette::faint, true, juce::Justification::centredLeft);
-
-                const float centreY = bounds.withTrimmedTop (captionHeight).getCentreY();
-                const juce::Rectangle<float> track (static_cast<float> (x) - 4.0f, centreY - 3.5f, static_cast<float> (width) + 8.0f, 7.0f);
-                g.setColour (Palette::controls.app);
-                g.fillRoundedRectangle (track, 3.5f);
-                g.setColour (Palette::controls.border.withAlpha (0.65f));
-                g.drawRoundedRectangle (track.reduced (0.5f), 3.0f, 1.0f);
-                g.setColour (Palette::accent.withAlpha (enabled ? 0.8f : 0.22f));
-                g.fillRoundedRectangle (track.reduced (1.0f).withRight (sliderPos), 2.5f);
-                const auto thumb = juce::Rectangle<float> (compact ? 12.0f : 15.0f, compact ? 18.0f : 24.0f).withCentre ({ sliderPos, centreY });
-                controlSurface (g, thumb, active, enabled && slider.isMouseOver(), enabled ? 1.0f : 0.45f);
-                g.setColour (enabled ? Palette::text : Palette::faint);
-                g.drawVerticalLine (juce::roundToInt (sliderPos), centreY - 3.0f, centreY + 3.0f);
-                return;
-            }
-            if (!static_cast<bool> (slider.getProperties()["wideTempoFader"]))
+            const bool generator = static_cast<bool> (slider.getProperties()["generatorFader"]);
+            if (!generator && !static_cast<bool> (slider.getProperties()["wideTempoFader"]))
             {
                 juce::LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos, minSliderPos, maxSliderPos, style, slider);
                 return;
             }
 
-            const float centreY = static_cast<float> (y) + static_cast<float> (height) * 0.5f;
+            const bool enabled = !generator || slider.isEnabled();
+            float centreY = static_cast<float> (y) + static_cast<float> (height) * 0.5f;
+            if (generator)
+            {
+                const bool compact = height <= 44;
+                const auto bounds = slider.getLocalBounds().toFloat();
+                const float captionHeight = compact ? 14.0f : 20.0f;
+                text (g, slider.getTitle(), bounds.withHeight (captionHeight).withTrimmedLeft (7.0f), compact ? 11.0f : 14.0f,
+                      enabled ? Palette::text : Palette::faint, true, juce::Justification::centredLeft);
+                centreY = bounds.withTrimmedTop (captionHeight).getCentreY();
+            }
+
             const auto track = juce::Rectangle<float> (static_cast<float> (x) - 6.0f, centreY - 5.0f, static_cast<float> (width) + 12.0f, 10.0f);
             g.setColour (Palette::controls.app);
             g.fillRoundedRectangle (track, 5.0f);
             g.setColour (Palette::controls.border);
             g.drawRoundedRectangle (track.reduced (0.5f), 5.0f, 1.0f);
-            g.setColour (Palette::accent.withAlpha (0.78f));
+            g.setColour (Palette::accent.withAlpha (enabled ? 0.78f : 0.22f));
             g.fillRoundedRectangle (track.reduced (2.0f).withRight (sliderPos), 3.0f);
 
             const auto thumb = juce::Rectangle<float> (16.0f, 28.0f).withCentre ({ sliderPos, centreY });
-            const bool active = slider.isMouseButtonDown() || slider.hasKeyboardFocus (false);
+            const bool active = enabled && (slider.isMouseButtonDown() || slider.hasKeyboardFocus (false));
             g.setColour (active ? Palette::accent : Palette::controls.raised);
             g.fillRoundedRectangle (thumb, 5.0f);
             g.setColour (active ? Palette::text : Palette::muted);
             g.drawRoundedRectangle (thumb.reduced (0.5f), 5.0f, 1.0f);
-            g.setColour (active ? Palette::controls.app : Palette::text);
+            g.setColour (active ? Palette::controls.app : enabled ? Palette::text : Palette::faint);
             g.drawLine (sliderPos, centreY - 5.0f, sliderPos, centreY + 5.0f, 1.5f);
         }
         juce::Font getPopupMenuFont() override { return font (labelFontSize); }
@@ -1176,9 +1179,19 @@ namespace ksh::ui
                 const float halfHeight = stepPage ? 3.0f : 5.0f;
                 const float halfWidth = halfHeight * 0.5f;
                 juce::Path chevron;
-                chevron.startNewSubPath (centre.x - direction * halfWidth, centre.y - halfHeight);
-                chevron.lineTo (centre.x + direction * halfWidth, centre.y);
-                chevron.lineTo (centre.x - direction * halfWidth, centre.y + halfHeight);
+                if (static_cast<bool> (b.getProperties()["stepPagerTrigger"]))
+                {
+                    const float drop = static_cast<bool> (b.getProperties()["stepPopupOpen"]) ? -1.5f : 1.5f;
+                    chevron.startNewSubPath (centre.x - 3.0f, centre.y - drop);
+                    chevron.lineTo (centre.x, centre.y + drop);
+                    chevron.lineTo (centre.x + 3.0f, centre.y - drop);
+                }
+                else
+                {
+                    chevron.startNewSubPath (centre.x - direction * halfWidth, centre.y - halfHeight);
+                    chevron.lineTo (centre.x + direction * halfWidth, centre.y);
+                    chevron.lineTo (centre.x - direction * halfWidth, centre.y + halfHeight);
+                }
                 g.setColour (ink);
                 g.strokePath (chevron, juce::PathStrokeType (stepPage ? 1.5f : 2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 text (g, b.getButtonText(), content, fontSize, ink, true);

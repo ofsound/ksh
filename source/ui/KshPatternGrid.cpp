@@ -738,10 +738,9 @@ namespace ksh::ui
         const int boundary = loop.loopStart + (end ? loop.loopLength : 0);
         if (!layout.stepVisible (boundary - (end ? 1 : 0)))
             return {};
-        const auto first = layout.cell ({ channel, loop.loopStart });
-        const float edge = velocityEdgeX ({ channel, boundary });
-        const float x = edge + (end ? Layout::rowVelocityGutter : -Layout::loopEdgeSpace);
-        return { x, first.getCentreY() - Layout::touchTarget * 0.5f, Layout::loopGripWidth, Layout::touchTarget };
+        const auto slot = layout.cell ({ channel, boundary });
+        const float x = slot.getX() + (end ? Layout::rowVelocityGutter : -Layout::loopEdgeSpace);
+        return { x, slot.getCentreY() - Layout::touchTarget * 0.5f, Layout::loopGripWidth, Layout::touchTarget };
     }
     std::optional<bool> PatternGrid::loopHandleAt (juce::Point<float> point) const
     {
@@ -1371,15 +1370,12 @@ namespace ksh::ui
             const auto range = controller.loop (ch);
             const auto index = static_cast<size_t> (ch);
             const bool muted = controller.source() >= 0 && p.sourceChannelMutes[static_cast<size_t> (controller.source())][index];
-            const auto loopEdges = layout.compact ? std::pair<float, float> {} : std::pair {
-                velocityEdgeX ({ ch, range.loopStart }), velocityEdgeX ({ ch, range.loopStart + range.loopLength }) };
             if (displayedLoopStart[index] != range.loopStart || displayedLoopLength[index] != range.loopLength
-                || displayedLoopEdges[index] != loopEdges || displayedMutes[index] != muted)
+                || displayedMutes[index] != muted)
                 repaint (layout.cell ({ ch, 0 }).withX (layout.gridLeft()).withWidth (layout.gridWidth())
                              .expanded (Layout::loopEdgeSpace + 2.0f, selectionGlowExtent).getSmallestIntegerContainer());
             displayedLoopStart[index] = range.loopStart;
             displayedLoopLength[index] = range.loopLength;
-            displayedLoopEdges[index] = loopEdges;
             displayedMutes[index] = muted;
             r.mute.setToggleState (controller.source() >= 0 && !muted, juce::dontSendNotification);
             if (r.mute.getProperties().set ("soloActive", solo.test (index)))
@@ -1802,11 +1798,14 @@ namespace ksh::ui
             }
         };
         const auto now = juce::Time::getMillisecondCounterHiRes();
-        for (int step = layout.firstStep; step < layout.firstStep + layout.visibleSteps(); ++step)
+        const int headerStride = layout.compact && layout.visibleStepPages() > 1 && layout.cellWidth() < 18.0f ? 4 : 1;
+        for (int step = layout.firstStep; step < layout.firstStep + layout.visibleSteps(); step += headerStride)
         {
             auto r = layout.cell ({ 0, step });
             r.setY (headingY);
             r.setHeight (16.0f);
+            if (headerStride > 1)
+                r = r.withSizeKeepingCentre (r.getWidth() * static_cast<float> (headerStride), r.getHeight());
             text (g, juce::String (step + 1), r, layout.compact ? 10.0f : 12.0f, step + 1 == controller.playingStep ? Palette::accent : Palette::muted);
         }
         for (int ch = 0; ch < layout.channels; ++ch)

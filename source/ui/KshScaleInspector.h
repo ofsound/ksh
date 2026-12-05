@@ -16,7 +16,7 @@ namespace ksh::ui
         void reset();
         void sync();
         bool isPresetMenuTarget (const juce::Component*) const;
-        void setAreas (juce::Rectangle<int> inspectorBounds, juce::Rectangle<int> compactFormBounds = {});
+        void setAreas (juce::Rectangle<int> inspectorBounds, juce::Rectangle<int> compactFormBounds = {}, bool wide = false);
         void resized() override;
         void paint (juce::Graphics&) override;
         bool keyPressed (const juce::KeyPress&) override;
@@ -48,7 +48,7 @@ namespace ksh::ui
         juce::Label status;
         juce::TimedCallback saveFlash { [this] { saveFlash.stopTimer(); saveAs.setButtonText ("SAVE AS"); } };
         juce::Rectangle<int> inspectorArea, compactFormArea, caption, presetsCaption, transposeCaption;
-        bool saving = false;
+        bool saving = false, wideMode = false;
         uint64_t saveEpoch = 0, menuGeneration = 0;
         uint64_t namedScaleEpoch = 0;
         std::optional<std::pair<juce::String, ScaleMapping>> namedScale;

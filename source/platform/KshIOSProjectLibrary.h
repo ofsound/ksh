@@ -4,6 +4,7 @@
 
 #if JUCE_IOS
 #include "../engine/KshScale.h"
+#include "KshScalePresetLibrary.h"
 
 namespace ksh
 {
@@ -40,6 +41,9 @@ namespace ksh
         juce::Array<juce::File> scaleFiles (bool cloud) const;
         void openScale (const juce::File&, std::function<void (juce::Result, ScaleMapping)>);
         void saveScale (bool cloud, const juce::String& name, const ScaleMapping&, std::function<void (juce::Result)>);
+        juce::Array<juce::File> colorFiles (bool cloud) const;
+        void openColors (const juce::File&, std::function<void (juce::Result, ColorPreset)>);
+        void saveColors (bool cloud, const juce::String&, const ColorPreset&, std::function<void (juce::Result)>);
 
     private:
         struct State;

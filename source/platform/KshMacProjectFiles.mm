@@ -1,4 +1,5 @@
 #include "KshMacProjectFiles.h"
+#include "KshScalePresetLibrary.h"
 #import <Foundation/Foundation.h>
 
 namespace ksh
@@ -26,6 +27,34 @@ namespace ksh
     {
         const auto home = juce::String::fromUTF8 (NSHomeDirectoryForUser (NSUserName()).fileSystemRepresentation);
         return home.isNotEmpty() ? juce::File (home).getChildFile ("Library/Mobile Documents/com~apple~CloudDocs") : juce::File();
+    }
+
+    juce::File MacProjectFiles::iCloudColorsDirectory()
+    {
+        const auto drive = iCloudDriveDirectory();
+        if (drive == juce::File())
+            return {};
+        const auto shared = drive.getSiblingFile ("iCloud~com~ofsound~ksh").getChildFile ("Documents");
+        if (shared.isDirectory())
+            return shared.getChildFile ("Colors");
+        return drive.isDirectory() ? drive.getChildFile ("KSH").getChildFile ("Colors") : juce::File();
+    }
+
+    juce::Result coordinatePresetAccess (const juce::File& file, bool writing,
+                                         const std::function<juce::Result (const juce::File&)>& access)
+    {
+        auto* url = fileURL (file);
+        if (!writing && [[NSFileManager defaultManager] isUbiquitousItemAtURL:url])
+            [[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:url error:nil];
+        auto* coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        __block auto result = juce::Result::fail ("The preset file could not be accessed.");
+        NSError* error = nil;
+        auto accessor = ^(NSURL* coordinated) { result = access (fileFromURL (coordinated)); };
+        if (writing)
+            [coordinator coordinateWritingItemAtURL:url options:0 error:&error byAccessor:accessor];
+        else
+            [coordinator coordinateReadingItemAtURL:url options:0 error:&error byAccessor:accessor];
+        return result;
     }
 
     juce::String MacProjectFiles::makeBookmark (const juce::File& file)

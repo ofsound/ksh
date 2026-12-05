@@ -43,12 +43,15 @@ namespace ksh::ui
         static constexpr int toolbarCaptionSpace = 24;
         static constexpr int fullWidth = 1400;
         static constexpr int fullHeight = fullWidth * 3 / 4;
+        static constexpr int fullGridStart = 288 - (loopEdgeSpace - rowEndHandleSpace);
+        static constexpr int fullGridWidth = fullWidth - fullGridStart - loopEdgeSpace - rowClearWidth;
         static constexpr float cellInsetY = 0.8f;
         static constexpr float fullCellInsetX = 1.0f;
         static constexpr int compactHeaderHeight = 34;
         static constexpr int compactInspectorHeight = 48;
         static constexpr int compactInspectorGap = 7;
         static constexpr int compactStepsPerPage = 16;
+        static constexpr int wideModePages = 2;
         static constexpr int maxStepPages = (Constants::maxSteps + compactStepsPerPage - 1) / compactStepsPerPage;
         static constexpr int compactRowClearWidth = 28;
         static constexpr int compactRowClearLeadingGap = 4;
@@ -66,13 +69,14 @@ namespace ksh::ui
         float compactWidth = 814.0f, compactHeight = 409.0f;
         float compactViewportScale = 1.0f;
         int firstStep = 0;
-        int stepPageSpan = 0; // Zero fits the entire pattern in the full editor.
+        int stepPageSpan = 0; // Zero uses the default view for the current layout.
+        int compactStepPageSpan = 1;
         bool phoneRowControls = false, compactOnPhone = false, compactGridZen = false, wideCompactVelocity = false;
         bool usesTouchInspector() const { return touchRows || phoneRowControls; }
         bool hasVelocityLines() const { return !compact || wideCompactVelocity; }
         int compactHeaderTopInset = 0;
         bool settingsInHeader = false;
-        bool tallMode = false;
+        bool tallMode = false, wideMode = false;
         int compactVisibleRows = defaultVisibleRows, firstRow = 0;
         JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
         bool operator== (const Layout&) const = default;
@@ -80,7 +84,14 @@ namespace ksh::ui
         int stepPageCount() const { return (steps + compactStepsPerPage - 1) / compactStepsPerPage; }
         int visibleStepPages() const
         {
-            return compact ? 1 : stepPageSpan == 0 ? stepPageCount() : juce::jmin (stepPageSpan, stepPageCount());
+            if (compact)
+                return phoneRowControls ? juce::jmin (compactStepPageSpan, stepPageCount()) : 1;
+            const int defaultSpan = wideMode ? wideModePages : stepPageCount();
+            return juce::jmin (stepPageSpan == 0 ? defaultSpan : stepPageSpan, stepPageCount());
+        }
+        static int firstPageContaining (int page, int span, int pageCount)
+        {
+            return juce::jmin ((page / span) * span, pageCount - span);
         }
         int visibleSteps() const { return juce::jmin (visibleStepPages() * compactStepsPerPage, steps - firstStep); }
         static int beatAccentStride (double beatsPerStep)
@@ -96,6 +107,8 @@ namespace ksh::ui
                                             : toolbarY() + 2 * toolbarPadding + toolbarCaptionSpace + touchTarget + (previewHeight - inspectorHeight()); }
         float cellWidth() const
         {
+            if (!compact && wideMode)
+                return gridWidth() / static_cast<float> (juce::jmax (wideModePages, visibleStepPages()) * compactStepsPerPage);
             const int columns = !compact && visibleStepPages() == stepPageCount()
                 ? juce::jmax (compactStepsPerPage, steps) : visibleStepPages() * compactStepsPerPage;
             return gridWidth() / static_cast<float> (columns);
@@ -119,7 +132,7 @@ namespace ksh::ui
         {
             if (compact)
                 return (gridHeight() - cellsY() - compactInspectorGap) / static_cast<float> (compactVisibleRows);
-            return gridWidth() / 16.0f - 2.0f * (fullCellInsetX - cellInsetY);
+            return static_cast<float> (fullGridWidth) / compactStepsPerPage - 2.0f * (fullCellInsetX - cellInsetY);
         }
         bool clearInRowSettings() const { return compact && phoneRowControls && (compactOnPhone || maxFirstRow() > 0); }
         int compactClearSpace() const
@@ -141,18 +154,18 @@ namespace ksh::ui
         int compactPatternRailWidth() const { return compact && phoneRowControls && !compactOnPhone ? 120 : 0; }
         float gridLeft() const
         {
-            const float left = compact ? 104.0f : 288.0f - (loopEdgeSpace - rowEndHandleSpace);
+            const float left = compact ? 104.0f : static_cast<float> (fullGridStart);
             if (compact && phoneRowControls)
                 return left;
             return left - static_cast<float> (rowEndPadding() - rowGridOffset());
         }
         float gridWidth() const
         {
-            const int rowEndSpace = compact ? compactClearSpace()
-                                            : loopEdgeSpace + rowClearWidth;
-            return width() - gridLeft() - static_cast<float> (compactPatternRailWidth() + rowEndSpace + rowEndPadding() - rowGridOffset());
+            if (!compact)
+                return static_cast<float> (fullGridWidth * (wideMode ? wideModePages : 1));
+            return width() - gridLeft() - static_cast<float> (compactPatternRailWidth() + compactClearSpace() + rowEndPadding() - rowGridOffset());
         }
-        float width() const { return compact ? compactWidth : static_cast<float> (fullWidth); }
+        float width() const { return compact ? compactWidth : static_cast<float> (fullWidth + (wideMode ? (wideModePages - 1) * fullGridWidth : 0)); }
         float cellsY() const { return compact ? 18.0f : 30.0f; }
         float gridHeight() const
         {

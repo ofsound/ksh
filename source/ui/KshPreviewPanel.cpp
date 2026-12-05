@@ -697,11 +697,12 @@ namespace ksh::ui
         controller.commit();
         sync();
     }
-    void PreviewPanel::setInspectorBounds (juce::Rectangle<int> bounds)
+    void PreviewPanel::setInspectorBounds (juce::Rectangle<int> bounds, bool wide)
     {
-        if (inspectorBounds == bounds)
+        if (inspectorBounds == bounds && wideMode == wide)
             return;
         inspectorBounds = bounds;
+        wideMode = wide;
         resized();
         repaint();
     }
@@ -729,6 +730,8 @@ namespace ksh::ui
     {
         compact = enabled;
         compactOnPhone = onPhone;
+        rhythm.setButtonText (compact ? "Span/Split" : "Span / Split");
+        rhythm.getProperties().set ("controlButtonFontSize", compact ? 11.0f : 15.0f);
         cycle.compact = enabled;
         cycle.setVisible (stepInspectorVisible);
         for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
@@ -891,25 +894,33 @@ namespace ksh::ui
         }
     }
 
+    void GeneratorInspector::setWideMode (bool wide)
+    {
+        if (std::exchange (wideMode, wide) != wide)
+            resized();
+    }
+
     void GeneratorInspector::resized()
     {
         const bool compact = getHeight() <= Layout::compactInspectorHeight;
         auto content = getLocalBounds().reduced (compact ? 8 : 18, compact ? 1 : 8);
-        content = content.withSizeKeepingCentre (juce::jmin (content.getWidth(), compact ? 540 : 660), content.getHeight());
+        const int maxWidth = compact ? 540 : wideMode ? 860 : 660;
+        content = content.withSizeKeepingCentre (juce::jmin (content.getWidth(), maxWidth), content.getHeight());
         const int buttonHeight = juce::jmin (content.getHeight(), compact ? 42 : 54);
-        constexpr int buttonGap = 5;
+        const int buttonGap = wideMode ? 10 : 5;
+        const int reseedGap = wideMode ? 20 : 12;
         const int reseedWidth = compact ? 82 : 100;
-        auto controls = content.removeFromRight (reseedWidth + 12 + 3 * buttonHeight + 2 * buttonGap);
+        auto controls = content.removeFromRight (reseedWidth + reseedGap + 3 * buttonHeight + 2 * buttonGap);
         controls = controls.withSizeKeepingCentre (controls.getWidth(), buttonHeight);
         reseed.setBounds (controls.removeFromRight (reseedWidth));
-        controls.removeFromRight (12);
+        controls.removeFromRight (reseedGap);
         for (auto& button : grooveButtons)
         {
             button.setBounds (controls.removeFromLeft (buttonHeight));
             controls.removeFromLeft (buttonGap);
         }
-        constexpr int faderGap = 16;
-        content.removeFromRight (20);
+        const int faderGap = wideMode ? 26 : 16;
+        content.removeFromRight (wideMode ? 32 : 20);
         content = content.withSizeKeepingCentre (content.getWidth(), juce::jmin (content.getHeight(), compact ? 44 : 62));
         density.setBounds (content.removeFromLeft (juce::jmax (0, (content.getWidth() - faderGap) / 2)));
         content.removeFromLeft (faderGap);
@@ -931,6 +942,7 @@ namespace ksh::ui
         {
             constexpr int side = 42;
             constexpr int inputY = (Layout::compactInspectorHeight - side) / 2;
+            const int controlGap = touchRhythm ? 8 : 10;
             int inputX = 6;
             for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
             {
@@ -939,31 +951,31 @@ namespace ksh::ui
                 control->valueWidth = side;
                 const int width = control->captionWidth + side;
                 control->setBounds (inputX, inputY, width, side);
-                inputX += width + 10;
+                inputX += width + controlGap;
                 if (control == &velocity && glide.isVisible())
                 {
                     const int captionWidth = juce::GlyphArrangement::getStringWidthInt (font (velocity.captionFontSize, true), "Glide") + 6;
                     glideCaptionBounds = { inputX, inputY, captionWidth, side };
                     glide.setBounds (glideCaptionBounds.getRight(), inputY, side, side);
-                    inputX = glide.getRight() + 10;
+                    inputX = glide.getRight() + controlGap;
                 }
             }
             if (touchRhythm)
             {
-                constexpr int rhythmWidth = 104;
+                constexpr int rhythmWidth = 68;
                 rhythm.setBounds (inputX, inputY, rhythmWidth, side);
-                inputX += rhythmWidth + 10;
+                inputX += rhythmWidth + controlGap;
             }
             remove.setBounds (getWidth() - 6 - side, inputY, side, side);
             constexpr int copyWidth = 48;
             copy.setBounds (remove.getX() - 6 - copyWidth, inputY, copyWidth, side);
-            const int cycleCaptionWidth = compactOnPhone
+            const int cycleCaptionWidth = compactOnPhone || touchRhythm
                 ? juce::GlyphArrangement::getStringWidthInt (font (nudge.captionFontSize, true), "Cycle") + 7 : nudge.captionWidth;
             cycleCaptionBounds = { inputX, inputY, cycleCaptionWidth, side };
             const int cycleX = cycleCaptionBounds.getRight();
             cycle.captionHeight = 0;
             const int cycleRight = copy.isVisible() ? copy.getX() : remove.getX();
-            cycle.setBounds (cycleX, 0, juce::jlimit (0, cycle.preferredWidth (getHeight()), cycleRight - cycleX - 8), getHeight());
+            cycle.setBounds (cycleX, 0, juce::jlimit (0, cycle.preferredWidth (getHeight()), cycleRight - cycleX - (touchRhythm ? 4 : 8)), getHeight());
             cycle.resized();
             if (stepPopup.isVisible())
                 stepPopup.resized();
@@ -974,7 +986,7 @@ namespace ksh::ui
         constexpr int inputHeight = Layout::touchTarget;
         const bool transparent = static_cast<bool> (getProperties()[transparentInspectorProperty]);
         const int captionHeight = transparent ? 28 : 24;
-        constexpr int minimumGap = 10;
+        const int minimumGap = wideMode ? 16 : 10;
         const auto inputs = std::array { &velocity, &probability, &nudge, &span, &roll };
         constexpr int glideSide = 42;
         const bool showGlide = glide.isVisible();
@@ -983,8 +995,8 @@ namespace ksh::ui
         const int gapCount = inputCount + 1; // Include the gaps before Cycle and Delete.
         const int captionY = inspectorBounds.getCentreY() - (captionHeight + inputHeight) / 2 - 2;
         const int inputY = captionY + captionHeight;
-        const int left = inspectorBounds.getX() + 16;
-        remove.setBounds (inspectorBounds.getRight() - 76, inputY, inputHeight, inputHeight);
+        const int left = inspectorBounds.getX() + (wideMode ? 28 : 16);
+        remove.setBounds (inspectorBounds.getRight() - (wideMode ? 90 : 76), inputY, inputHeight, inputHeight);
         copy.setBounds (remove.getX() - minimumGap - inputHeight, inputY, inputHeight, inputHeight);
         int inputWidth = inputHeight;
         for (const auto* control : inputs)
@@ -993,10 +1005,16 @@ namespace ksh::ui
         const int cycleSpace = cycleRight - left - static_cast<int> (inputs.size()) * inputWidth - (showGlide ? glideSide : 0);
         const int cycleWidth = juce::jlimit (0, cycle.preferredWidth (inputHeight + 8), cycleSpace - gapCount * minimumGap);
         const int gapSpace = juce::jmax (0, cycleSpace - cycleWidth);
-        const auto inputX = [left, inputWidth, gapSpace, gapCount, showGlide] (int index)
+        const int rhythmSlot = showGlide ? 4 : 3;
+        const int extraGapSpace = juce::jmax (0, gapSpace - gapCount * minimumGap);
+        const auto inputX = [&] (int index)
         {
             const int reserved = showGlide && index > 1 ? inputWidth - glideSide : 0;
-            return left + index * inputWidth + index * gapSpace / gapCount - reserved;
+            // In Wide Mode give the rhythm and Cycle groups wider leading gaps.
+            const int spacing = wideMode
+                ? index * minimumGap + (index + (index >= rhythmSlot) + (index >= inputCount)) * extraGapSpace / (gapCount + 2)
+                : index * gapSpace / gapCount;
+            return left + index * inputWidth + spacing - reserved;
         };
         for (size_t index = 0; index < inputs.size(); ++index)
         {

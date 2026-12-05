@@ -179,11 +179,12 @@ namespace ksh::ui
         return false;
     }
 
-    void ScaleInspector::setAreas (juce::Rectangle<int> inspectorBounds, juce::Rectangle<int> compactFormBounds)
+    void ScaleInspector::setAreas (juce::Rectangle<int> inspectorBounds, juce::Rectangle<int> compactFormBounds, bool wide)
     {
-        const bool changed = inspectorArea != inspectorBounds || compactFormArea != compactFormBounds;
+        const bool changed = inspectorArea != inspectorBounds || compactFormArea != compactFormBounds || wideMode != wide;
         inspectorArea = inspectorBounds;
         compactFormArea = compactFormBounds;
+        wideMode = wide;
         const auto bounds = saving ? inspectorArea.getUnion (compactFormArea) : inspectorArea;
         if (bounds != getBounds())
             setBounds (bounds);
@@ -206,7 +207,7 @@ namespace ksh::ui
             button->setVisible (!saving);
         for (auto* component : std::array<juce::Component*, 3> { &name, &save, &cancel })
             component->setVisible (saving);
-        setAreas (inspectorArea, compactFormArea);
+        setAreas (inspectorArea, compactFormArea, wideMode);
         resized();
         repaint();
     }
@@ -218,9 +219,9 @@ namespace ksh::ui
         auto body = getLocalBounds();
         if (saving && compact)
             body = compactFormArea.translated (-getX(), -getY());
-        body = body.reduced (compact ? 12 : 18, 0);
+        body = body.reduced (compact ? 12 : wideMode ? 28 : 18, 0);
         const int buttonHeight = compact ? 42 : Layout::touchTarget;
-        const int gap = compact ? 4 : 8;
+        const int gap = compact ? 4 : wideMode ? 14 : 8;
         factory.getProperties().set ("dropdownFontSize", compact ? 13 : 16);
         for (auto& button : transposes)
             button.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 16.0f);
@@ -248,7 +249,7 @@ namespace ksh::ui
         }
 
         caption = row.removeFromLeft (compact ? 64 : 84);
-        row.removeFromLeft (compact ? 16 : 24);
+        row.removeFromLeft (compact ? 16 : wideMode ? 36 : 24);
         const int labelWidth = compact ? 76 : 96;
         const int buttonCount = static_cast<int> (transposes.size());
         const int groupWidth = labelWidth + buttonCount * buttonHeight + (buttonCount - 1) * gap;
@@ -256,7 +257,7 @@ namespace ksh::ui
         const int openWidth = compact ? 78 : 96;
         const int saveWidth = compact ? 74 : 94;
         const int availableForPreset = row.getWidth() - groupWidth - presetsLabelWidth - openWidth - saveWidth - 3 * gap;
-        const int presetWidth = compact ? juce::jlimit (82, 168, availableForPreset) : 162;
+        const int presetWidth = compact ? juce::jlimit (82, 168, availableForPreset) : wideMode ? 192 : 162;
         if (compact)
         {
             const int groupSpacing = juce::jmax (0, availableForPreset - presetWidth) / 3;
@@ -274,6 +275,8 @@ namespace ksh::ui
         place (saveAs, saveWidth);
         if (!compact)
             place (done, 76);
+        if (wideMode)
+            row.removeFromRight (juce::jmax (0, row.getWidth() - groupWidth) / 4);
         auto transposeGroup = row.removeFromRight (groupWidth);
         transposeCaption = transposeGroup.removeFromLeft (labelWidth);
         for (auto& button : transposes)

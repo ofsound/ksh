@@ -228,6 +228,38 @@ TEST_CASE ("User scale presets round-trip independently of project data", "[plug
     CHECK (read == saved);
 }
 
+TEST_CASE ("Color presets round-trip global settings and all sixteen track colors", "[plugin][persistence][colors]")
+{
+    const juce::TemporaryFile temporaryFolder ("-colors");
+    const auto folder = temporaryFolder.getFile();
+    const juce::ScopeGuard cleanup { [&] { folder.deleteRecursively(); } };
+    const ColorPresetLibrary library (folder);
+    ColorPreset saved;
+    saved.blue = false;
+    saved.accents[0] = juce::Colour (0xffbc4759u);
+    saved.backgroundBrightness = -23;
+    saved.backgroundTint = 19;
+    saved.textBrightness = -15;
+    for (size_t row = 0; row < saved.tracks.size(); ++row)
+        saved.tracks[row] = juce::Colour (0xff401280u + static_cast<juce::uint32> (row * 0x080402u));
+    REQUIRE (library.saveAs ("After Hours", saved).wasOk());
+    REQUIRE (library.files().size() == 1);
+
+    auto loaded = saved;
+    loaded.tracks.back() = juce::Colours::black;
+    CHECK (library.saveAs ("After Hours", loaded).failed());
+    CHECK (library.saveAs ("../escape", loaded).failed());
+    const auto preset = library.files().getFirst();
+    REQUIRE (library.open (preset, loaded).wasOk());
+    CHECK (loaded == saved);
+
+    auto damaged = nlohmann::json::parse (preset.loadFileAsString().toStdString());
+    damaged["tracks"].erase (damaged["tracks"].size() - 1);
+    REQUIRE (preset.replaceWithText (damaged.dump()));
+    CHECK (library.open (preset, loaded).failed());
+    CHECK (loaded == saved);
+}
+
 TEST_CASE ("Factory scales keep octave voicing and skip CC rows", "[plugin][scale]")
 {
     const ScalePitches major { 0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26 };

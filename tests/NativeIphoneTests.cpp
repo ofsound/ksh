@@ -58,6 +58,28 @@ namespace
         REQUIRE (stream->truncate().wasOk());
         REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds(), true, 2.0f), *stream));
     }
+
+    StepPager& openPhoneStepPager (NativeEditor& editor)
+    {
+        auto* popup = editor.findChildWithID ("stepPagerPopup");
+        REQUIRE (popup != nullptr);
+        if (!popup->isVisible())
+            phoneButton (editor, "Switch step page").onClick();
+        CHECK (popup->isVisible());
+        auto* pager = dynamic_cast<StepPager*> (popup->findChildWithID ("stepPager"));
+        REQUIRE (pager != nullptr);
+        REQUIRE (pager->isVisible());
+        return *pager;
+    }
+
+    void showPhoneStepPage (NativeEditor& editor, int page)
+    {
+        auto& pager = openPhoneStepPager (editor);
+        auto& target = dynamic_cast<juce::Button&> (*pager.getChildComponent (page));
+        REQUIRE (target.isVisible());
+        target.onClick();
+        CHECK_FALSE (pager.isVisible());
+    }
 }
 
 TEST_CASE ("The step pager selects contiguous views without editing the pattern", "[native-ui][step-pager]")
@@ -202,6 +224,120 @@ TEST_CASE ("The step pager selects contiguous views without editing the pattern"
     CHECK (editor.layout.settingsInHeader == tablet);
 }
 
+#if JUCE_MAC
+TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[native-ui][step-pager]")
+{
+    const auto wrapper = GENERATE (juce::AudioProcessor::wrapperType_Standalone,
+                                   juce::AudioProcessor::wrapperType_AudioUnit, juce::AudioProcessor::wrapperType_VST3);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (wrapper);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    juce::TemporaryFile settingsFile (".settings");
+    juce::PropertiesFile::Options options;
+    options.millisecondsBeforeSaving = -1;
+    auto preferences = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), options);
+    PluginEditor window (processor, false, preferences);
+    auto* editor = dynamic_cast<NativeEditor*> (window.getChildComponent (0));
+    REQUIRE (editor != nullptr);
+    auto* pager = dynamic_cast<StepPager*> (editor->findChildWithID ("stepPager"));
+    REQUIRE (pager != nullptr);
+    const auto standard = editor->layout;
+    const auto windowBounds = window.getLocalBounds();
+    const int zoom = processor.getUserUiScalePercent();
+    const auto choosePage = [&] (int page)
+    {
+        dynamic_cast<juce::Button&> (*pager->getChildComponent (page)).onClick();
+    };
+    const auto gesture = [&] (int start, int end, int clicks = 1)
+    {
+        const auto from = pager->getChildComponent (start)->getBounds().toFloat().getCentre();
+        const auto to = pager->getChildComponent (end)->getBounds().toFloat().getCentre();
+        pager->mouseDown (phoneEvent (*pager, from, from, juce::ModifierKeys::leftButtonModifier, clicks));
+        if (from != to)
+            pager->mouseDrag (phoneEvent (*pager, to, from));
+        pager->mouseUp (phoneEvent (*pager, to, from, 0, clicks));
+    };
+
+    editor->controller.command ("source_steps", { 1, 64 });
+    choosePage (1);
+    REQUIRE (editor->layout.firstStep == 16);
+    const auto& firstPattern = phoneButton (*editor, "Select pattern 1");
+    const auto& secondPattern = phoneButton (*editor, "Select pattern 2");
+    const auto& undo = phoneButton (*editor, "undo");
+    const auto& generate = phoneButton (*editor, "Generate");
+    const auto& record = phoneButton (*editor, "Arm Record");
+    const auto& quantize = phoneButton (*editor, "Record quantization on");
+    const auto& settings = phoneButton (*editor, "Settings");
+    const auto controlBounds = [&]
+    {
+        return std::array { firstPattern.getBounds(), secondPattern.getBounds(), undo.getBounds(),
+                            generate.getBounds(), record.getBounds(), settings.getBounds(), pager->getBounds(), quantize.getBounds() };
+    };
+    const auto ordinaryBounds = controlBounds();
+    processor.markDocumentClean();
+    editor->setWideMode (true);
+    CHECK (preferences->getBoolValue ("wideMode"));
+    CHECK (editor->layout.visibleRows() == 8);
+    CHECK (editor->layout.visibleSteps() == 32);
+    CHECK (editor->layout.gridWidth() == Catch::Approx (standard.gridWidth() * 2.0f));
+    CHECK (editor->layout.height() == Catch::Approx (standard.height()));
+    CHECK (editor->layout.cellWidth() == Catch::Approx (standard.cellWidth()));
+    CHECK (secondPattern.getX() - firstPattern.getRight() > ordinaryBounds[1].getX() - ordinaryBounds[0].getRight());
+    CHECK (generate.getX() - undo.getRight() > ordinaryBounds[3].getX() - ordinaryBounds[2].getRight());
+    CHECK (quantize.getX() - record.getRight() > ordinaryBounds[7].getX() - ordinaryBounds[4].getRight());
+    CHECK (settings.getX() - pager->getRight() > ordinaryBounds[5].getX() - ordinaryBounds[6].getRight());
+    const auto& grid = phoneGrid (*editor);
+    CHECK (grid.layout.cell ({ 0, 15 }).getRight() == Catch::Approx (grid.layout.cell ({ 0, 16 }).getX()));
+    CHECK (grid.layout.at (grid.layout.cell ({ 0, 16 }).getCentre()) == Location { 0, 16 });
+    CHECK (processor.getUserUiScalePercent() == zoom);
+    if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        CHECK (window.getWidth() <= display->userBounds.getWidth());
+
+    gesture (1, 3);
+    CHECK (grid.layout.firstStep == 16);
+    CHECK (grid.layout.visibleSteps() == 48);
+    gesture (2, 2);
+    gesture (2, 2, 2);
+    CHECK (pager->getDescription().contains ("Looping visible steps"));
+    CHECK (grid.layout.firstStep == 16);
+    CHECK (grid.layout.visibleSteps() == 48);
+    gesture (2, 2);
+    gesture (2, 2, 2);
+    CHECK_FALSE (pager->getDescription().contains ("Looping visible steps"));
+
+    choosePage (3);
+    CHECK (grid.layout.firstStep == 32);
+    CHECK (grid.layout.visibleSteps() == 32);
+    preferences->setValue ("show16Rows", true);
+    editor->sync();
+    editor->setTallMode (true);
+    CHECK (grid.layout.visibleRows() == 16);
+    CHECK (grid.layout.visibleSteps() == 32);
+    CHECK (grid.layout.cellWidth() == Catch::Approx (standard.cellWidth()));
+    capturePhone (*editor, wrapper == juce::AudioProcessor::wrapperType_Standalone ? "standalone-wide-and-tall" : "plugin-wide-and-tall");
+
+    editor->setTallMode (false);
+    preferences->setValue ("show16Rows", false);
+    editor->sync();
+    editor->setWideMode (false);
+    CHECK (window.getLocalBounds() == windowBounds);
+    CHECK (controlBounds() == ordinaryBounds);
+    CHECK (grid.layout.firstStep == 16);
+    CHECK (grid.layout.visibleSteps() == 16);
+    CHECK_FALSE (processor.isDocumentModified());
+
+    editor->controller.command ("source_steps", { 1, 48 });
+    editor->setWideMode (true);
+    choosePage (2);
+    CHECK (grid.layout.firstStep == 16);
+    CHECK (grid.layout.visibleSteps() == 32);
+    editor->controller.command ("source_steps", { 1, 16 });
+    CHECK (grid.layout.firstStep == 0);
+    CHECK (grid.layout.visibleSteps() == 16);
+    CHECK (grid.layout.cellWidth() == Catch::Approx (standard.cellWidth()));
+}
+#endif
+
 TEST_CASE ("Page follow works with host playback and waits for an active grid edit", "[native-ui][step-pager]")
 {
     const bool compact = GENERATE (false, true);
@@ -227,8 +363,10 @@ TEST_CASE ("Page follow works with host playback and waits for an active grid ed
     {
         if (compact)
         {
-            auto& page = dynamic_cast<SettingsButton&> (phoneButton (editor, "Switch step page"));
-            page.showSettings();
+            auto& pager = openPhoneStepPager (editor);
+            auto& follow = dynamic_cast<juce::Button&> (*pager.findChildWithID ("followPlayback"));
+            follow.onClick();
+            CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
         }
         else
         {
@@ -836,8 +974,18 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     CHECK (finish->getBounds() == footer);
     CHECK (finish->getRight() < settings.getX());
     CHECK (phoneButton (editor, "MIDI").isVisible());
-    capturePhone (editor, touch ? "ipad-jam-footer" : "desktop-jam-footer");
     juce::Thread::sleep (850);
+
+    editor.sync();
+    const auto moving = inputRoll->createComponentSnapshot (inputRoll->getLocalBounds());
+    const int startX = juce::roundToInt (hitArtwork.getCentreX());
+    CHECK (moving.getPixelAt (startX, hitY) == waiting.getPixelAt (startX, hitY));
+    bool foundMovingHit = false;
+    for (int x = startX + 2 * juce::roundToInt (hitArtwork.getWidth()); x < moving.getWidth(); ++x)
+        if (moving.getPixelAt (x, hitY) != running.getPixelAt (x, hitY))
+            foundMovingHit = true;
+    CHECK (foundMovingHit);
+    capturePhone (editor, touch ? "ipad-jam-footer" : "desktop-jam-footer");
 
     const auto point = finish->getLocalBounds().toFloat().getCentre();
     finish->mouseDown (phoneEvent (*finish, point, point));
@@ -1263,7 +1411,7 @@ TEST_CASE ("iPhone presets and manual span edits work across page boundaries", "
     CHECK (editor.controller.cell (step).span == 8);
     CHECK (editor.controller.cell (step).roll == 3);
 
-    phoneButton (editor, "Switch step page").onClick();
+    showPhoneStepPage (editor, 1);
     auto& grid = phoneGrid (editor);
     REQUIRE (grid.layout.firstStep == 16);
     editor.controller.selected.set (static_cast<size_t> (step.key()));
@@ -1960,38 +2108,64 @@ TEST_CASE ("iPhone step pages edit the correct cells and cancel a resized gestur
 {
     PluginProcessor processor;
     const int steps = GENERATE (32, 60, 64);
-    REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, steps }));
     NativeEditor editor (processor);
     editor.setCompactViewport (true, 814, 409);
     editor.setSize (814, 409);
     auto& grid = phoneGrid (editor);
+    const auto selectBounds = phoneButton (editor, "Select modifier").getBounds();
+    const auto gridBounds = grid.getBounds();
+    editor.controller.command ("source_steps", { 1, steps });
+    REQUIRE (grid.layout.steps == steps);
+    CHECK (phoneButton (editor, "Select modifier").getBounds() == selectBounds);
     auto& page = phoneButton (editor, "Switch step page");
     const auto pageCount = juce::String ((steps + 15) / 16);
     CHECK (page.getButtonText() == "1:" + pageCount);
     for (int start = 16; start < steps; start += 16)
     {
-        page.onClick();
+        showPhoneStepPage (editor, start / 16);
         REQUIRE (grid.layout.firstStep == start);
         CHECK (page.getButtonText() == juce::String (start / 16 + 1) + ":" + pageCount);
         CHECK (grid.layout.visibleSteps() == juce::jmin (16, steps - start));
     }
     const int lastPage = grid.layout.firstStep;
-    page.onClick();
+    showPhoneStepPage (editor, 0);
     REQUIRE (grid.layout.firstStep == 0);
     CHECK (page.getButtonText() == "1:" + pageCount);
-    for (int start = 0; start < lastPage; start += 16)
-        page.onClick();
+    auto& pager = openPhoneStepPager (editor);
+    const auto firstTile = pager.getChildComponent (0)->getBounds().toFloat().getCentre();
+    const auto lastTile = pager.getChildComponent ((steps - 1) / Layout::compactStepsPerPage)->getBounds().toFloat().getCentre();
+    pager.mouseDown (phoneEvent (pager, firstTile, firstTile));
+    pager.mouseDrag (phoneEvent (pager, lastTile, firstTile));
+    pager.mouseUp (phoneEvent (pager, lastTile, firstTile, 0));
+    CHECK_FALSE (pager.isVisible());
+    CHECK (grid.layout.visibleSteps() == steps);
+    CHECK (grid.getBounds() == gridBounds);
+    auto& loopPager = openPhoneStepPager (editor);
+    const auto tap = [&] (int clicks)
+    {
+        loopPager.mouseDown (phoneEvent (loopPager, firstTile, firstTile, juce::ModifierKeys::leftButtonModifier, clicks));
+        loopPager.mouseUp (phoneEvent (loopPager, firstTile, firstTile, 0, clicks));
+    };
+    tap (1);
+    tap (2);
+    CHECK (loopPager.getDescription().contains ("Looping visible steps"));
+    CHECK (grid.layout.visibleSteps() == steps);
+    tap (1);
+    tap (2);
+    CHECK_FALSE (loopPager.getDescription().contains ("Looping visible steps"));
+    capturePhone (editor, "iphone-step-pager");
+    showPhoneStepPage (editor, lastPage / 16);
     REQUIRE (grid.layout.firstStep == lastPage);
     const Location lastStep { 0, steps - 1 };
     REQUIRE (grid.layout.at (grid.layout.cell (lastStep).getCentre()) == lastStep);
     CHECK_FALSE (grid.layout.at ({ grid.layout.gridLeft() - 1, grid.layout.cell (lastStep).getCentreY() }).valid());
-    auto tap = [&] (Location location)
+    auto tapCell = [&] (Location location)
     {
         const auto point = grid.layout.cell (location).getCentre();
         grid.mouseDown (phoneEvent (grid, point, point));
         grid.mouseUp (phoneEvent (grid, point, point));
     };
-    tap (lastStep);
+    tapCell (lastStep);
     CHECK (editor.controller.cell (lastStep).enabled);
     CHECK_FALSE (editor.controller.cell ({ 0, 0 }).enabled);
     CHECK_FALSE (editor.controller.cell ({ 1, steps - 1 }).enabled);
@@ -2384,17 +2558,15 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
             }
         }
         editor.controller.command ("source_steps", { 1, 64 });
-        auto* stepPager = editor.findChildWithID ("stepPager");
-        REQUIRE (stepPager != nullptr);
-        CHECK (stepPager->isVisible());
-        CHECK (stepPager->getX() > phoneButton (editor, "redo").getRight());
-        CHECK (stepPager->getRight() < phoneButton (editor, "Generate").getX());
+        auto* stepPager = &openPhoneStepPager (editor);
+        CHECK (editor.getLocalArea (stepPager, stepPager->getLocalBounds()).getY() > phoneButton (editor, "Close step pager").getBottom());
+        CHECK (editor.getLocalArea (stepPager, stepPager->getLocalBounds()).getRight() <= grid.getRight());
+        capturePhone (editor, "ipad-auv3-compact-pager");
         const auto fourthPage = stepPager->getChildComponent (3)->getBounds().toFloat().getCentre();
         stepPager->mouseDown (phoneEvent (*stepPager, fourthPage, fourthPage));
         stepPager->mouseUp (phoneEvent (*stepPager, fourthPage, fourthPage, 0));
         CHECK (grid.layout.firstStep == 48);
         CHECK (grid.layout.visibleSteps() == 16);
-        capturePhone (editor, "ipad-auv3-compact-pager");
         editor.controller.command ("source_steps", { 1, 16 });
         CHECK_FALSE (stepPager->isVisible());
 
@@ -2509,6 +2681,18 @@ TEST_CASE ("Touch cycle taps commit on release and double taps reset without a p
     REQUIRE (widget != nullptr);
     REQUIRE (beat != nullptr);
     REQUIRE (handle != nullptr);
+    if (viewport != 0)
+    {
+        const auto& rhythm = phoneButton (editor, "Span / Split");
+        const auto& copy = phoneButton (editor, "Copy selected cells when dragging");
+        CHECK (rhythm.getButtonText() == "Span/Split");
+        CHECK (rhythm.getHeight() >= 42);
+        CHECK (rhythm.getWidth() < 80);
+        CHECK (widget->getX() > rhythm.getRight());
+        CHECK (widget->getRight() <= copy.getX());
+        CHECK (beat->getWidth() >= (phone ? 28 : 14));
+        capturePhone (editor, phone ? "iphone-cycle-inspector" : "compact-auv3-cycle-inspector");
+    }
     const auto centre = beat->getLocalBounds().getCentre().toFloat();
     beat->mouseDown (phoneEvent (*beat, centre, centre));
     beat->mouseUp (phoneEvent (*beat, centre, centre));
@@ -3307,6 +3491,12 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     auto& gridLength = phoneButton (editor, "Grid Length");
     CHECK (gridLength.getButtonText() == "32 steps");
     CHECK (gridLength.getHeight() >= 44);
+    const auto patternPanel = editor.createComponentSnapshot (editor.getLocalBounds());
+    const int panelSampleX = editor.getWidth() / 2;
+    CHECK (patternPanel.getPixelAt (panelSampleX, gridLength.getBottom() + 32) == Palette::shell);
+    CHECK (patternPanel.getPixelAt (panelSampleX, editor.getHeight() - 24) == Palette::shell);
+    CHECK (patternPanel.getPixelAt (panelSampleX, editor.getHeight() - 8) != Palette::shell);
+    capturePhone (editor, "iphone-pattern-menu");
     gridLength.onClick();
     auto& increase = phoneButton (editor, "Increase grid length by one step");
     increase.onClick();
@@ -3835,11 +4025,40 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     CHECK (rowZoom->isVisible());
     CHECK (rows->isVisible());
     const auto& lockScale = phoneButton (editor, "Lock Scale");
-    CHECK (rowZoom->getX() > lockScale.getRight());
-    CHECK (rowZoom->getY() == lockScale.getY());
-    CHECK (rowZoom->getY() < rows->getY());
+    CHECK (rows->getX() > lockScale.getRight());
+    CHECK (rowZoom->getX() > rows->getRight());
+    CHECK (rowZoom->getY() == rows->getY());
+    CHECK (rows->getY() < phoneButton (editor, "Channel colors").getY());
     CHECK (rows->getValue() == Catch::Approx (8));
     CHECK (rowZoom->getValue() == Catch::Approx (8));
+    for (auto* stepper : { rows, rowZoom })
+    {
+        juce::Label* readout = nullptr;
+        juce::Button* increment = nullptr;
+        juce::Button* decrement = nullptr;
+        for (auto* child : stepper->getChildren())
+        {
+            if (auto* label = dynamic_cast<juce::Label*> (child))
+                readout = label;
+            if (auto* button = dynamic_cast<juce::Button*> (child))
+            {
+                const int direction = static_cast<int> (button->getProperties()["stepper"]);
+                if (direction < 0) decrement = button;
+                if (direction > 0) increment = button;
+            }
+        }
+        REQUIRE (readout != nullptr);
+        REQUIRE (decrement != nullptr);
+        REQUIRE (increment != nullptr);
+        const juce::String label = stepper == rows ? "Rows " : "Zoom ";
+        CHECK_FALSE (readout->isEditable());
+        CHECK (readout->getText() == label + "8");
+        decrement->onClick();
+        CHECK (readout->getText() == label + "7");
+        increment->onClick();
+        CHECK (readout->getText() == label + "8");
+    }
+    capturePhone (editor, "iphone-settings-rows");
     CHECK_FALSE (editor.controller.keyboardModifiersEnabled);
     CHECK (std::ranges::none_of (editor.getChildren(), [] (const auto* child)
     {
@@ -3900,7 +4119,7 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     editor.controller.undo();
     CHECK_FALSE (editor.controller.cell ({ channel, 0 }).enabled);
     capturePhone (editor, reversed ? "iphone-four-rows-reversed" : "iphone-four-rows");
-    phoneButton (editor, "Switch step page").onClick();
+    showPhoneStepPage (editor, 1);
     CHECK (grid.layout.firstStep == 16);
     CHECK (grid.layout.at (grid.layout.cell ({ channel, 16 }).getCentre()) == Location { channel, 16 });
     REQUIRE (processor.dispatchUiEngineCommand ("channels", { 4 }));

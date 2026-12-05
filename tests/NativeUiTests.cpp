@@ -818,6 +818,30 @@ TEST_CASE ("Standalone transport swaps Play and Stop in one position with clicks
     checkTransport (false);
 }
 
+TEST_CASE ("R toggles pattern record arm on desktop standalone", "[native-ui][record]")
+{
+    const bool standalone = GENERATE (false, true);
+    const bool touch = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (standalone ? juce::AudioProcessor::wrapperType_Standalone
+                                                           : juce::AudioProcessor::wrapperType_VST3);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    editor.layout.touchRows = touch;
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    editor.sync();
+
+    const bool available = standalone && !touch;
+    const juce::KeyPress key ('r', {}, 'r');
+    CHECK_FALSE (processor.isPatternRecordingEnabled());
+    CHECK_FALSE (editor.keyPressed (juce::KeyPress ('R', juce::ModifierKeys::commandModifier, 'r')));
+    CHECK (editor.keyPressed (key) == available);
+    CHECK (processor.isPatternRecordingEnabled() == available);
+    CHECK (editor.keyPressed (key) == available);
+    CHECK_FALSE (processor.isPatternRecordingEnabled());
+}
+
 TEST_CASE ("Discard confirmation fills the project overlay and only proceeds on explicit discard", "[native-ui][discard][render]")
 {
     PluginProcessor processor;
@@ -2923,6 +2947,44 @@ TEST_CASE ("Velocity edge hints require a neighboring hit and two active steps i
         CHECK (grid.getMouseCursor() != juce::MouseCursor::CrosshairCursor);
         grid.cancelGesture();
     }
+}
+
+TEST_CASE ("Loop handles stay on their step boundaries when edge hits shift", "[native-ui][nudge]")
+{
+    const bool customLoop = GENERATE (false, true);
+    const int nudge = GENERATE (-40, 40);
+    const int start = customLoop ? 14 : 0;
+    const int length = customLoop ? 11 : 16;
+    const int end = start + length;
+    const Location first { 0, start }, last { 0, end - 2 };
+    PluginProcessor processor;
+    REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, customLoop ? 32 : 16 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_loop_length", { 1, length, start + 1 }));
+    EditorController controller (processor);
+    PatternGrid grid (controller);
+    grid.layout.wideMode = customLoop;
+    grid.setSize (juce::roundToInt (grid.layout.width()), juce::roundToInt (grid.layout.gridHeight()));
+    const auto editEdgeHits = [&] (int shift)
+    {
+        controller.begin ("Edit edge hits");
+        controller.editCell (first, Cell { .enabled = true, .nudge = shift });
+        controller.editCell (last, Cell { .enabled = true, .roll = 3, .nudge = -shift, .span = 2 });
+        controller.commit();
+        grid.sync();
+    };
+    editEdgeHits (0);
+    const auto startGrip = grid.loopHandleBounds (0, false);
+    const auto endGrip = grid.loopHandleBounds (0, true);
+    REQUIRE (startGrip.getRight() == Catch::Approx (grid.layout.cell (first).getX() - Layout::rowVelocityGutter));
+    REQUIRE (endGrip.getX() == Catch::Approx (grid.layout.cell ({ 0, end }).getX() + Layout::rowVelocityGutter));
+
+    editEdgeHits (nudge);
+    const float shift = static_cast<float> (nudge) * grid.layout.cellWidth() / 100.0f;
+    CHECK (grid.cellBounds (first).getX() == Catch::Approx (grid.layout.cell (first).getX() + shift));
+    CHECK (grid.cellBounds (last).getRight() == Catch::Approx (grid.layout.cell ({ 0, end }).getX() - shift));
+    CHECK (grid.loopHandleBounds (0, false) == startGrip);
+    CHECK (grid.loopHandleBounds (0, true) == endGrip);
+    CHECK (controller.loop (0) == LoopRange { start, length });
 }
 
 TEST_CASE ("Velocity lines can start beside either loop handle", "[native-ui]")
@@ -7134,7 +7196,9 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         for (int step = 0; step < 16; step += channel % 4 + 2)
             REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, channel + 1, step + 1, 1, 80 + step * 2, 100, 1, 1, 1 }));
     }
-    NativeEditor editor (processor);
+    juce::TemporaryFile settings (".settings");
+    auto preferences = std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {});
+    NativeEditor editor (processor, std::move (preferences));
     editor.setSize (Layout::fullWidth, Layout::fullHeight);
     editor.setVisible (true);
     if (standalone)

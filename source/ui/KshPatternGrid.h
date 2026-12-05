@@ -261,7 +261,6 @@ namespace ksh::ui
         std::pair<int, int> displayedSwing { -1, -1 };
         Selection displayedSelection;
         std::array<int, Constants::maxChannels> displayedLoopStart {}, displayedLoopLength {};
-        std::array<std::pair<float, float>, Constants::maxChannels> displayedLoopEdges {};
         std::array<bool, Constants::maxChannels> displayedMutes {};
         int displayedSteps = -1;
         int displayedBeatStride = 4;

@@ -65,6 +65,7 @@ namespace ksh::ui
         void sync();
         void cancelGesture() { generator.cancelGesture(); }
         void setGeneratorRowLimit (int limit) { generator.rowLimit = limit; }
+        void setWideMode (bool wide);
         void visibilityChanged() override;
         void paint (juce::Graphics&) override;
         void resized() override;
@@ -77,6 +78,7 @@ namespace ksh::ui
         juce::Slider* activeFader = nullptr;
         std::array<juce::TextButton, drumGrooves.size()> grooveButtons;
         juce::TextButton reseed { "Reseed" };
+        bool wideMode = false;
     };
 
     class PreviewPanel : public juce::Component
@@ -98,7 +100,7 @@ namespace ksh::ui
         void updatePlayback();
         void paint (juce::Graphics&) override;
         void resized() override;
-        void setInspectorBounds (juce::Rectangle<int>);
+        void setInspectorBounds (juce::Rectangle<int>, bool wide = false);
         void setStepInspectorVisible (bool);
         void setCompact (bool, bool usePhoneLayout = false, bool onPhone = false);
         void setTouchRhythm (bool);
@@ -126,6 +128,7 @@ namespace ksh::ui
         EditorController& controller;
         bool compact = false;
         bool stepInspectorVisible = true;
+        bool wideMode = false;
         juce::Rectangle<int> inspectorBounds;
         juce::TextButton remove { juce::String::fromUTF8 ("×") };
         juce::TextButton copy { "Copy" };
