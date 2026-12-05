@@ -337,6 +337,12 @@ namespace ksh::ui
         return outline;
     }
 
+    inline juce::Colour popupAccent (const juce::Component* anchor)
+    {
+        return anchor != nullptr && anchor->isColourSpecified (juce::PopupMenu::highlightedTextColourId)
+            ? anchor->findColour (juce::PopupMenu::highlightedTextColourId) : Palette::accent;
+    }
+
     inline void paintPopupPanel (juce::Graphics& g, const juce::Path& outline, juce::Colour accent, melatonin::DropShadow& glow,
                                  float accentTint = 0.08f)
     {
@@ -626,13 +632,6 @@ namespace ksh::ui
             paintPopupPanel (g, popupPanelOutline (bounds, 7.0f, anchorBounds), accent, popupGlow);
         }
 
-        static juce::Colour popupAccent (const juce::PopupMenu::Options& options)
-        {
-            const auto* anchor = options.getTopLevelTargetComponent();
-            return anchor != nullptr && anchor->isColourSpecified (juce::PopupMenu::highlightedTextColourId)
-                ? anchor->findColour (juce::PopupMenu::highlightedTextColourId) : Palette::accent;
-        }
-
         static bool isFooterMenu (const juce::PopupMenu::Options& options)
         {
             const auto* anchor = options.getTopLevelTargetComponent();
@@ -869,13 +868,14 @@ namespace ksh::ui
         }
         void drawPopupMenuBackgroundWithOptions (juce::Graphics& g, int width, int height, const juce::PopupMenu::Options& options) override
         {
+            const auto accent = popupAccent (options.getTopLevelTargetComponent());
             if (auto* anchor = options.getTargetComponent())
                 if (const auto* popup = openAnchoredPopup (*anchor))
                 {
-                    paintMenuBackground (g, width, height, popupAccent (options), popup->getLocalArea (anchor, anchor->getLocalBounds()).toFloat());
+                    paintMenuBackground (g, width, height, accent, popup->getLocalArea (anchor, anchor->getLocalBounds()).toFloat());
                     return;
                 }
-            paintMenuBackground (g, width, height, popupAccent (options));
+            paintMenuBackground (g, width, height, accent);
         }
         void drawPopupMenuItemWithOptions (juce::Graphics& g, const juce::Rectangle<int>& area, bool highlighted, const juce::PopupMenu::Item& item, const juce::PopupMenu::Options& options) override
         {
@@ -888,7 +888,7 @@ namespace ksh::ui
             }
 
             const auto bounds = area.toFloat().reduced (popupContentInset - 8.0f, 1.0f);
-            const auto accent = popupAccent (options);
+            const auto accent = popupAccent (options.getTopLevelTargetComponent());
             if (highlighted && item.isEnabled)
             {
                 g.setColour (Palette::controls.raised);
@@ -964,7 +964,7 @@ namespace ksh::ui
                                                    static_cast<float> (b.getProperties()["tempoPulse"]));
                 juce::Path outline;
                 outline.addRoundedRectangle (face, 5.0f);
-                paintPopupPanel (g, outline, Palette::accent, popupButtonGlow, 0.08f + activity * 0.18f);
+                paintPopupPanel (g, outline, popupAccent (&b), popupButtonGlow, 0.08f + activity * 0.18f);
                 return;
             }
             if (b.isEnabled() && static_cast<bool> (b.getProperties()["clearPrompt"]))

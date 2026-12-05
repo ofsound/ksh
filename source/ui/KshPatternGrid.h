@@ -15,7 +15,7 @@ namespace ksh::ui
         std::function<void (int)> channelSettings;
         std::function<void (int)> rowTriggered;
         std::function<void()> layerChanged;
-        std::function<void()> openStepInspector;
+        std::function<void (bool fillEmptySelection)> openStepInspector;
         std::function<void()> revealGridHeader;
         std::function<void (int, juce::Component&)> noteChooserRequested;
         std::function<void (int, juce::Component&)> trackColourRequested;

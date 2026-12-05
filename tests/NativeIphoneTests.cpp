@@ -1460,7 +1460,7 @@ TEST_CASE ("Touch on an empty step draws immediately and a swipe paints across t
 TEST_CASE ("Vertical touch flicks open Span and Split for the starting selection", "[native-ui][step-presets][touch]")
 {
     const int viewport = GENERATE (0, 1, 2);
-    const int targetKind = GENERATE (0, 1, 2, 3);
+    const int targetKind = GENERATE (0, 1, 2, 3, 4);
     const float direction = GENERATE (-1.0f, 1.0f);
     const bool shortFlick = GENERATE (false, true);
     juce::AudioProcessor::setTypeOfNextNewPlugin (viewport == 1 ? juce::AudioProcessor::wrapperType_AudioUnitv3
@@ -1468,9 +1468,10 @@ TEST_CASE ("Vertical touch flicks open Span and Split for the starting selection
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     const Location start { 2, 7 }, otherSelected { 2, 9 };
-    if (targetKind != 0)
+    const bool fillSelection = targetKind == 4;
+    if (targetKind != 0 && !fillSelection)
         REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 3, start.step + 1, 1, 91, 50, 1, 1, targetKind == 2 ? 2 : 1 }));
-    if (targetKind == 3)
+    if (targetKind == 3 || fillSelection)
         REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 3, otherSelected.step + 1, 1, 85 }));
 
     juce::TemporaryFile settingsFile (".settings");
@@ -1478,11 +1479,15 @@ TEST_CASE ("Vertical touch flicks open Span and Split for the starting selection
     editor.layout.touchRows = true;
     editor.setCompactViewport (viewport != 0, 814, 390, viewport == 2);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
-    if (targetKind == 3)
+    if (targetKind == 3 || fillSelection)
     {
         editor.controller.selected.set (static_cast<size_t> (start.key()));
         editor.controller.selected.set (static_cast<size_t> (otherSelected.key()));
     }
+    if (fillSelection)
+        for (int channel = 2; channel < 6; ++channel)
+            for (int step = 7; step < 12; ++step)
+                editor.controller.selected.set (static_cast<size_t> (Location { channel, step }.key()));
     if (targetKind == 2)
         editor.controller.layer = Layer::chance;
     editor.sync();
@@ -1513,6 +1518,37 @@ TEST_CASE ("Vertical touch flicks open Span and Split for the starting selection
 
     const Location crossed { start.channel + (direction < 0.0f ? -1 : 1), start.step };
     CHECK_FALSE (editor.controller.cell (crossed).enabled);
+    if (fillSelection)
+    {
+        const auto blanks = editor.controller.emptySelection();
+        REQUIRE (blanks.size() == 19);
+        CHECK_FALSE (editor.controller.canUndo());
+        CHECK_FALSE (phoneButton (editor, "16th triplet").isEnabled());
+        auto& preset = phoneButton (editor, "3-hit roll");
+        REQUIRE (preset.isEnabled());
+        if (shortFlick)
+        {
+            auto* popup = preset.getParentComponent();
+            const auto children = popup->getChildren();
+            const auto split = std::ranges::find_if (children, [] (const auto* child) { return child->getTitle() == "Selected split"; });
+            REQUIRE (split != children.end());
+            REQUIRE ((*split)->isEnabled());
+            (*split)->createAccessibilityHandler()->getValueInterface()->setValue (3.0);
+        }
+        else
+            preset.onClick();
+        for (const auto location : blanks)
+        {
+            CHECK (editor.controller.cell (location).enabled);
+            CHECK (editor.controller.cell (location).roll == 3);
+        }
+        CHECK (editor.controller.cell (otherSelected).roll == 1);
+        CHECK_FALSE (editor.controller.cell ({ 2, 12 }).enabled);
+        editor.controller.undo();
+        CHECK (editor.controller.emptySelection() == blanks);
+        CHECK_FALSE (editor.controller.canUndo());
+        return;
+    }
     REQUIRE (editor.controller.cell (start).enabled);
     if (initialCell.enabled)
         CHECK (editor.controller.cell (start) == initialCell);
@@ -1624,11 +1660,9 @@ TEST_CASE ("Selecting a step in touch Zen restores the header and enables drag c
 
     editor.controller.selected.set (static_cast<size_t> (second.key()));
     editor.controller.notify();
-    auto& copy = dynamic_cast<GestureButton&> (phoneButton (editor, "Copy"));
-    const auto copyPoint = copy.getLocalBounds().toFloat().getCentre();
+    auto& copy = phoneButton (editor, "Copy");
     CHECK_FALSE (copy.getToggleState());
-    copy.mouseDown (phoneEvent (copy, copyPoint, copyPoint));
-    copy.mouseUp (phoneEvent (copy, copyPoint, copyPoint, 0));
+    copy.onClick();
     REQUIRE (copy.getToggleState());
 
     const auto origin = grid.cellBounds (first).getCentre();
@@ -2913,20 +2947,29 @@ TEST_CASE ("Transparent inspector applies to step, Generate and Scale surfaces",
     }
 }
 
-TEST_CASE ("The compact Copy toggle shares the Select button on touch layouts", "[native-ui][iphone]")
+TEST_CASE ("Compact Copy keeps the Select control and layer indicators independent", "[native-ui][iphone][selection-heading]")
 {
+    const bool phone = GENERATE (false, true);
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 87, 75, 3, 5, 2 }));
     NativeEditor editor (processor);
-    editor.setCompactViewport (true, 814, 409);
+    editor.setCompactViewport (true, 814, 409, phone);
     editor.setSize (814, 409);
     editor.controller.selected.set (0);
     editor.sync();
-    CHECK (dynamic_cast<GestureButton*> (&phoneButton (editor, "Copy")) != nullptr);
-    editor.setCompactViewport (true, 814, 409, false);
     auto& copy = phoneButton (editor, "Copy");
-    CHECK (dynamic_cast<GestureButton*> (&copy) == nullptr);
+    auto& select = dynamic_cast<GestureButton&> (phoneButton (editor, "Select modifier"));
+    CHECK (&copy != &select);
+    CHECK (select.getButtonText() == "Select");
+    CHECK (select.getToggleState());
+    CHECK_FALSE (phoneButton (editor, "Velocity editing layer").getToggleState());
+    const auto centre = select.getLocalBounds().toFloat().getCentre();
+    select.mouseDown (phoneEvent (select, centre, centre));
+    select.mouseUp (phoneEvent (select, centre, centre, 0));
+    CHECK (editor.controller.selectLatched);
+    CHECK_FALSE (copy.getToggleState());
     copy.onClick();
+    CHECK (copy.getToggleState());
     auto& grid = phoneGrid (editor);
     const auto first = grid.layout.cell ({ 0, 0 }).getCentre();
     const auto last = grid.layout.cell ({ 1, 4 }).getCentre();

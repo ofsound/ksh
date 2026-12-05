@@ -156,10 +156,11 @@ namespace ksh::ui
                 repaintAnchor();
             press = next;
             const auto& editor = owner.controller;
-            targets = editor.cell (press.location).enabled && editor.selected.test (static_cast<size_t> (press.location.key()))
-                ? editor.selection (true) : std::vector<Location> {};
+            const bool inSelection = editor.selected.test (static_cast<size_t> (press.location.key()));
+            fillingEmptySelection = inSelection && !editor.cell (press.location).enabled;
+            targets = inSelection ? (fillingEmptySelection ? editor.emptySelection() : editor.selection (true)) : std::vector<Location> {};
             selectionAtOpen.reset();
-            if (targets.size() > 1)
+            if (fillingEmptySelection || targets.size() > 1)
                 selectionAtOpen = editor.selected;
             else
                 targets = { press.location };
@@ -387,8 +388,7 @@ namespace ksh::ui
 
             const auto wouldChange = [&] (Location location)
             {
-                const auto& saved = editor.cell (location);
-                const auto cell = saved.enabled || editor.isControllerRow (location.channel) ? saved : Cell {};
+                const auto& cell = editor.cell (location);
                 return !cell.enabled || cell.span != length || cell.roll != preset.split;
             };
             if (std::ranges::none_of (targets, wouldChange))
@@ -404,10 +404,7 @@ namespace ksh::ui
                 {
                     if (!wouldChange (location))
                         continue;
-                    auto cell = editor.cell (location);
-                    if (!cell.enabled && !editor.isControllerRow (location.channel))
-                        cell = {};
-                    cell.enabled = true;
+                    auto cell = editor.cellForRhythmEdit (location);
                     cell.span = length;
                     cell.roll = preset.split;
                     editor.editCell (location, cell);
@@ -423,17 +420,18 @@ namespace ksh::ui
         {
             const auto& editor = owner.controller;
             return owner.canSetPreset (press) && (!selectionAtOpen
-                || (editor.selected == *selectionAtOpen && editor.selection (true) == targets));
+                || (editor.selected == *selectionAtOpen
+                    && (fillingEmptySelection ? editor.emptySelection() : editor.selection (true)) == targets));
         }
 
         bool allowedSpan (int length) const
         {
-            return length == 1 || std::ranges::all_of (targets, [&] (Location location) { return owner.controller.canFitSpan (location, length); });
+            return owner.controller.canFitSpans (targets, length);
         }
 
         bool canEditGlide() const
         {
-            return owner.controller.isControllerRow (press.location.channel);
+            return owner.controller.isControllerRow (press.location.channel) && (!fillingEmptySelection || targets.size() == 1);
         }
 
         PresetButton* itemAt (juce::Point<int> position)
@@ -459,6 +457,7 @@ namespace ksh::ui
         PresetButton glide { "Glide" };
         std::vector<Location> targets;
         std::optional<Selection> selectionAtOpen;
+        bool fillingEmptySelection = false;
         PresetPress press {};
         juce::Colour accent;
         juce::Path panelOutline;
@@ -2849,9 +2848,11 @@ namespace ksh::ui
         addedTouchStep = false;
         drag = Drag::none;
         controller.clearSplitCycleSelection();
-        if (!controller.cell (start->location).enabled)
-            toggleCellsFromClick (start->location, false);
         const auto key = static_cast<size_t> (start->location.key());
+        const bool empty = !controller.cell (start->location).enabled;
+        const bool fillEmptySelection = empty && initialSelection.test (key) && initialSelection.count() > 1;
+        if (empty && !fillEmptySelection)
+            toggleCellsFromClick (start->location, false);
         controller.selected = initialSelection.test (key) ? initialSelection : Selection {};
         controller.selected.set (key);
         controller.commit();
@@ -2859,7 +2860,7 @@ namespace ksh::ui
         updateCursor();
         repaint();
         if (openStepInspector)
-            openStepInspector();
+            openStepInspector (fillEmptySelection);
         return true;
     }
 

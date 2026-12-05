@@ -986,6 +986,7 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     load->onClick();
     CHECK (action == 1);
     REQUIRE (browser->isVisible());
+    CHECK (list->getVerticalScrollBar().getSingleStepSize() == Catch::Approx (list->getRowHeight() / 2));
     CHECK (list->getSelectedRow() == -1);
     for (auto* field : { name, author, description, readOnlyDescription })
         CHECK_FALSE (field->isVisible());
@@ -1291,10 +1292,10 @@ TEST_CASE ("Layer segments keep one active highlight across Select and Option tr
     CHECK (editor.controller.selected.none());
     CHECK (editor.controller.cell ({ 0, 0 }) == selectedCell);
     checkActive (velocity);
-    // Desktop keeps Select lit. On touch the Copy toggle stays off until armed.
+    // A selected step keeps Select lit after the modifier is released.
     editor.controller.selected.set (0);
     editor.controller.notify();
-    checkActive (compact ? velocity : select);
+    checkActive (select);
     chance->onClick();
     CHECK (editor.controller.selected.none());
     CHECK (editor.controller.cell ({ 0, 0 }) == selectedCell);
@@ -2441,6 +2442,54 @@ TEST_CASE ("Rhythm menu edits apply to all selected hits in a single undo", "[na
     CHECK (controller.selected == selection);
 }
 
+TEST_CASE ("A desktop preset fills every selected blank in one undo", "[native-ui][step-presets]")
+{
+    PluginProcessor processor;
+    const Location occupied { 2, 7 }, unselected { 1, 10 }, anchor { 1, 4 };
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 3, 8, 1, 76 }));
+    EditorController controller (processor);
+    PatternGrid grid (controller);
+    grid.setSize (1338, 554);
+    grid.sync();
+    const auto start = grid.layout.cell (anchor).getCentre();
+    const auto end = grid.layout.cell ({ 4, 8 }).getCentre();
+    constexpr int shift = juce::ModifierKeys::shiftModifier;
+    constexpr int left = juce::ModifierKeys::leftButtonModifier;
+    grid.mouseDown (gridEvent (grid, start, start, shift | left));
+    grid.mouseDrag (gridEvent (grid, end, start, shift | left, true));
+    grid.mouseUp (gridEvent (grid, end, start, shift, true));
+    const auto blanks = controller.emptySelection();
+    REQUIRE (blanks.size() == 19);
+    REQUIRE (controller.selected.test (static_cast<size_t> (occupied.key())));
+
+    grid.mouseDown (gridEvent (grid, start, start, juce::ModifierKeys::rightButtonModifier));
+    grid.mouseUp (gridEvent (grid, start, start, 0));
+    auto* menu = grid.openPresetMenu();
+    REQUIRE (menu != nullptr);
+    CHECK_FALSE (controller.canUndo());
+    for (auto* entry : menu->getChildren())
+        if (auto* button = dynamic_cast<juce::TextButton*> (entry))
+        {
+            if (button->getButtonText() == "16th triplet")
+                CHECK_FALSE (button->isEnabled());
+            if (button->getButtonText() == "3-hit roll")
+            {
+                REQUIRE (button->isEnabled());
+                button->onClick();
+            }
+        }
+    for (const auto location : blanks)
+    {
+        CHECK (controller.cell (location).enabled);
+        CHECK (controller.cell (location).roll == 3);
+    }
+    CHECK (controller.cell (occupied).roll == 1);
+    CHECK_FALSE (controller.cell (unselected).enabled);
+    controller.undo();
+    CHECK (controller.emptySelection() == blanks);
+    CHECK_FALSE (controller.canUndo());
+}
+
 TEST_CASE ("Step presets dismiss on clicks elsewhere in the editor", "[native-ui][step-presets]")
 {
     PluginProcessor processor;
@@ -2571,7 +2620,7 @@ TEST_CASE ("Chance strip click opens the row-coloured Cycle inspector for the se
 }
 
 
-TEST_CASE ("Selected cells show a desktop Select highlight or an unarmed touch Copy control", "[native-ui][selection-heading]")
+TEST_CASE ("Selected cells highlight Select on desktop and touch", "[native-ui][selection-heading]")
 {
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 100 }));
@@ -2602,10 +2651,10 @@ TEST_CASE ("Selected cells show a desktop Select highlight or an unarmed touch C
     REQUIRE (select != nullptr);
     const auto checkSelect = [&]
     {
-        CHECK (select->getButtonText() == (compact ? "Copy" : "Select"));
-        CHECK (select->getToggleState() == !compact);
-        CHECK (velocity->getToggleState() == (compact && grid->displayLayer() == Layer::velocity));
-        CHECK (chance->getToggleState() == (compact && grid->displayLayer() == Layer::chance));
+        CHECK (select->getButtonText() == "Select");
+        CHECK (select->getToggleState());
+        CHECK_FALSE (velocity->getToggleState());
+        CHECK_FALSE (chance->getToggleState());
     };
     const auto point = grid->layout.cell ({ 0, 0 }).getCentre();
     const int shift = compact ? 0 : juce::ModifierKeys::shiftModifier;
@@ -4231,8 +4280,8 @@ TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch
     editor.modifierKeysChanged (juce::ModifierKeys (option));
     CHECK (grid->displayLayer() == layer);
     const bool touch = editor.layout.usesTouchInspector();
-    CHECK (heading->getToggleState() == (touch && layer == Layer::chance));
-    CHECK (selectHeading->getToggleState() == !touch);
+    CHECK_FALSE (heading->getToggleState());
+    CHECK (selectHeading->getToggleState());
     if (touch)
     {
         CHECK_FALSE (grid->isCopyMode());

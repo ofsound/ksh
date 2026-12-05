@@ -289,6 +289,7 @@ namespace ksh::ui
             sync();
         };
         duplicate.onClick = [this] { grid.copySelection = !grid.copySelection; sync(); };
+        preview.onCopySelection = duplicate.onClick;
         page.onClick = [this]
         {
             const int current = layout.firstStep / Layout::compactStepsPerPage;

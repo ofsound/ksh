@@ -173,6 +173,18 @@ namespace ksh::ui
             && rollSpanFits (state.playback.sources[static_cast<size_t> (pattern)][static_cast<size_t> (location.channel)],
                              loop (location.channel), location.step, span);
     }
+    bool EditorController::canFitSpans (std::span<const Location> targets, int span) const
+    {
+        // Selection targets are ordered by row and step.
+        Location previous;
+        for (auto location : targets)
+        {
+            if ((location.channel == previous.channel && location.step < previous.step + span) || !canFitSpan (location, span))
+                return false;
+            previous = location;
+        }
+        return !targets.empty();
+    }
     std::vector<Location> EditorController::selection (bool enabledOnly) const
     {
         std::vector<Location> result;
@@ -184,6 +196,19 @@ namespace ksh::ui
                     result.push_back (location);
             }
         return result;
+    }
+    std::vector<Location> EditorController::emptySelection() const
+    {
+        auto targets = selection();
+        std::erase_if (targets, [this] (Location location) { return cell (location).enabled; });
+        return targets;
+    }
+    Cell EditorController::cellForRhythmEdit (Location location) const
+    {
+        const auto& saved = cell (location);
+        auto value = saved.enabled || isControllerRow (location.channel) ? saved : Cell {};
+        value.enabled = true;
+        return value;
     }
     bool EditorController::glidesToNext (Location location) const
     {

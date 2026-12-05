@@ -89,6 +89,7 @@ namespace ksh::ui
         std::function<void (bool)> onThemeGesture;
         std::function<void (bool, std::optional<juce::Colour>)> onAccentColourEdited;
         std::function<void (Palette::BackgroundTone)> onBackgroundToneEdited;
+        std::function<void()> onCopySelection;
         void mouseEnter (const juce::MouseEvent&) override;
         void mouseMove (const juce::MouseEvent&) override;
         void mouseExit (const juce::MouseEvent&) override;
@@ -101,8 +102,9 @@ namespace ksh::ui
         void setStepInspectorVisible (bool);
         void setCompact (bool, bool usePhoneLayout = false, bool onPhone = false);
         void setTouchRhythm (bool);
+        void setCopyMode (bool enabled) { copy.setToggleState (enabled, juce::dontSendNotification); }
         juce::Component* openStepPopup() { return stepPopup.isVisible() ? &stepPopup : nullptr; }
-        void showStepPopup();
+        void showStepPopup (bool fillEmptySelection = false);
         void closeStepPopup();
         void setDisplayedLayer (Layer);
         void cancelGesture();
@@ -126,6 +128,7 @@ namespace ksh::ui
         bool stepInspectorVisible = true;
         juce::Rectangle<int> inspectorBounds;
         juce::TextButton remove { juce::String::fromUTF8 ("×") };
+        juce::TextButton copy { "Copy" };
         class GlideButton final : public juce::TextButton
         {
         public:
@@ -149,12 +152,14 @@ namespace ksh::ui
             PreviewPanel& owner;
             std::array<juce::TextButton, rhythmPresets.size()> options;
             juce::Rectangle<int> card, trigger;
+            int dividerY = 0;
             juce::Path outline;
             melatonin::DropShadow glow { juce::Colours::transparentBlack, 10, {}, 1 };
         } stepPopup { *this };
         bool touchRhythm = false;
         int popupSource = -1;
         uint64_t popupEpoch = 0;
+        std::optional<Selection> popupFillSelection;
         std::vector<Location> popupTargets;
         bool popupTargetsAreCurrent() const;
         bool ccValueInspector = false;

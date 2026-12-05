@@ -613,7 +613,10 @@ namespace ksh::ui
         emptyBounds = contents;
         list.setBounds (contents.reduced (1));
         list.setRowHeight (juce::jmax (44, target));
-        list.getViewport()->setScrollBarThickness (compact ? 16 : 24);
+        auto* viewport = list.getViewport();
+        // The tall listing rows need a smaller wheel increment than a full row.
+        viewport->setSingleStepSizes (20, list.getRowHeight() / 2);
+        viewport->setScrollBarThickness (compact ? 16 : 24);
     }
 
     void ProjectBrowser::layoutPreview()

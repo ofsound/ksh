@@ -142,7 +142,10 @@ namespace ksh::ui
         const Cell& cell (Location p) const;
         LoopRange loop (int channel) const;
         bool canFitSpan (Location, int span) const;
+        bool canFitSpans (std::span<const Location>, int span) const;
         std::vector<Location> selection (bool enabledOnly = false) const;
+        std::vector<Location> emptySelection() const;
+        Cell cellForRhythmEdit (Location) const;
         bool glidesToNext (Location) const;
         void toggleCcGlide (const std::vector<Location>&);
         void selectSource (int sourceIndex, bool copy = false);

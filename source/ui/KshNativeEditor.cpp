@@ -578,7 +578,7 @@ namespace ksh::ui
             setCompactGridZen (false);
             sync();
         };
-        grid.openStepInspector = [this]
+        grid.openStepInspector = [this] (bool fillEmptySelection)
         {
             if (layout.compactGridZen)
                 setCompactGridZen (false);
@@ -588,7 +588,7 @@ namespace ksh::ui
                 showDesktopRandomizer (false);
             else
                 sync();
-            preview.showStepPopup();
+            preview.showStepPopup (fillEmptySelection);
         };
         addChildComponent (scaleInspector);
         scaleInspector.onDone = [this] { noteChooser.dismiss(); };
@@ -801,33 +801,16 @@ namespace ksh::ui
             button->setTooltip ("Space to play or stop");
         }
         selectMode.getProperties().set ("selectMode", true);
-        const auto canToggleTouchCopy = [this] { return layout.usesTouchInspector() && controller.selected.any(); };
-        const auto toggleTouchCopy = [this]
-        {
-            grid.copySelection = !grid.copySelection;
-            controller.selectLatched = false;
-        };
-        selectMode.onClick = [this, canToggleTouchCopy, toggleTouchCopy]
-        {
-            if (canToggleTouchCopy())
-                toggleTouchCopy();
-            else
-                controller.selectLatched = !controller.selectLatched;
-            controller.notify();
-        };
+        selectMode.setTitle ("Select modifier");
+        selectMode.onClick = [this] { controller.selectLatched = !controller.selectLatched; controller.notify(); };
         selectMode.pressed = [this] (const juce::MouseEvent& event)
         {
             if (event.mods.isLeftButtonDown() && !event.mods.isPopupMenu() && !controller.selectHeld)
                 controller.beginSelect();
         };
-        selectMode.released = [this, canToggleTouchCopy, toggleTouchCopy] (const juce::MouseEvent& event)
+        selectMode.released = [this] (const juce::MouseEvent& event)
         {
-            const bool held = event.getLengthOfMousePress() >= 300;
-            const bool inside = selectMode.getLocalBounds().contains (event.getPosition());
-            const bool tapCopy = !held && inside && controller.selectHeld && !controller.selectUsed && canToggleTouchCopy();
-            if (tapCopy)
-                toggleTouchCopy();
-            controller.endSelect (held || tapCopy, inside);
+            controller.endSelect (event.getLengthOfMousePress() >= 300, selectMode.getLocalBounds().contains (event.getPosition()));
         };
         for (int i = 0; i < 16; ++i)
         {
@@ -2164,33 +2147,28 @@ namespace ksh::ui
         layerHint.setText (overviewLayer (layer) ? juce::String (layer == Layer::nudge ? "Nudge" : "Split") + " / overview" : juce::String(), juce::dontSendNotification);
         const bool selecting = grid.isSelectMode() || controller.selected.any();
         const bool touch = layout.usesTouchInspector();
-        const bool showCopy = touch && controller.selected.any();
         const char* selectTip = touch
-            ? "Tap a step or drag across steps to select. Drag selected steps to move them, or turn on Copy before dragging to duplicate."
+            ? "Tap a step or drag across steps to select. Drag selected steps to move them. Use Copy in the inspector to duplicate by dragging."
             : controller.keyboardModifiersEnabled
                 ? "Click a step or drag across steps to select. Drag selected steps to move them. Option-drag to copy. Use the inspector to edit the selection."
                 : layout.compact
                     ? "Click a step or drag across steps to select. Drag selected steps to move them. Turn on Copy and drag to duplicate. Use the inspector to edit the selection."
                     : "Click a step or drag across steps to select. Drag selected steps to move them. Use the inspector to edit the selection.";
         grid.setTooltip (selecting ? selectTip : "Drag an active step edge for a velocity line. Double-click or double-tap the edge to draw velocity.");
-        selectMode.setButtonText (showCopy ? "Copy" : "Select");
-        selectMode.setTitle (showCopy ? "Copy selected cells when dragging" : "Select modifier");
-        selectMode.setTooltip (showCopy ? "Tap to toggle copying selected steps when dragging. Hold while tapping to extend the selection or solo group."
-            : selecting ? selectTip : touch
-            ? "Tap to toggle Select. Hold while tapping a row's Solo or power button to edit the solo group."
-            : "Hold for temporary Select");
+        selectMode.setTooltip (touch ? "Tap to toggle Select. Hold while tapping a step or a row's Solo or power button to extend the selection or solo group."
+                                     : selecting ? selectTip : "Hold for temporary Select");
         chanceLayer.setTooltip (layout.phoneRowControls ? "Hold for temporary Prob"
                                 : controller.keyboardModifiersEnabled ? "Hold here or hold Option for temporary Chance"
                                                                      : "Hold for temporary Chance");
         duplicate.setTooltip ("Turn on Copy, then drag selected steps to duplicate them.");
+        preview.setCopyMode (grid.isCopyMode());
         const bool chance = layer == Layer::chance;
-        const bool modifierActive = showCopy ? grid.isCopyMode() : selecting;
-        velocityLayer.setToggleState (!modifierActive && layer == Layer::velocity, juce::dontSendNotification);
-        chanceLayer.setToggleState (!modifierActive && chance, juce::dontSendNotification);
-        selectMode.setToggleState (modifierActive, juce::dontSendNotification);
+        velocityLayer.setToggleState (!selecting && layer == Layer::velocity, juce::dontSendNotification);
+        chanceLayer.setToggleState (!selecting && chance, juce::dontSendNotification);
+        selectMode.setToggleState (selecting, juce::dontSendNotification);
         // Shared seams belong to the active segment; inactive neighbors must
         // not paint over its orange edge.
-        if (modifierActive)
+        if (selecting)
             selectMode.toFront (false);
         else if (chance)
             chanceLayer.toFront (false);
