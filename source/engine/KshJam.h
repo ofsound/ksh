@@ -11,7 +11,17 @@ struct JamHit
     double timestampMs = 0.0;
     int row = 0;
     int velocity = 100;
+    int pitch = -1; // MIDI input supplies a pitch. Pads and drum keys supply a row.
 };
+
+struct JamRow
+{
+    int pitch = -1;
+    int hitsInOtherPatterns = 0;
+    bool controller = false;
+};
+
+using JamRows = std::array<JamRow, Constants::maxChannels>;
 
 struct JamTake
 {
@@ -21,16 +31,24 @@ struct JamTake
         int subdivision = Constants::defaultSwingSubdivisionIndex;
     };
 
-    static constexpr size_t maxHits = 1024;
+    static constexpr size_t maxHits = Constants::maxSteps * Constants::maxChannels * Constants::maxRoll;
     static constexpr double maxDurationMs = 48000.0;
     double bpm = 120.0;
     int steps = 16;
     SourcePattern pattern {};
+    std::array<int, Constants::maxChannels> pitches = []
+    {
+        std::array<int, Constants::maxChannels> notes;
+        notes.fill (-1);
+        return notes;
+    }();
     int droppedHits = 0;
+    int droppedPitches = 0;
     std::optional<Swing> swing;
+    [[nodiscard]] int requiredRows() const;
 };
 
 /** Hits use one monotonic clock. The finish press marks the next downbeat. */
 [[nodiscard]] std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, double previousTempo,
-                                                    int swing, int swingSubdivision, int quantizeStrength = 0);
+                                                    int swing, int swingSubdivision, int quantizeStrength = 0, const JamRows& = {});
 }

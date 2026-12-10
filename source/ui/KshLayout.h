@@ -43,6 +43,7 @@ namespace ksh::ui
         static constexpr int toolbarCaptionSpace = 24;
         static constexpr int fullWidth = 1400;
         static constexpr int fullHeight = fullWidth * 3 / 4;
+        static constexpr int wideInspectorWidth = 1200;
         static constexpr int fullGridStart = 288 - (loopEdgeSpace - rowEndHandleSpace);
         static constexpr int fullGridWidth = fullWidth - fullGridStart - loopEdgeSpace - rowClearWidth;
         static constexpr float cellInsetY = 0.8f;

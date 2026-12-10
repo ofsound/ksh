@@ -1,14 +1,117 @@
 #include "KshJam.h"
 #include "KshMath.h"
 
+#include <bitset>
 #include <limits>
 #include <span>
+#include <tuple>
 
 namespace ksh
 {
 namespace
 {
     constexpr int maxInferredSwing = 20;
+    constexpr int midiPitchCount = 128;
+
+    std::array<int, midiPitchCount> assignPitches (std::span<const JamHit> hits, const JamRows& layout,
+                                                   double origin, double stepMs, JamTake& take)
+    {
+        struct PitchUse
+        {
+            std::bitset<Constants::maxSteps> steps;
+            std::bitset<Constants::maxSteps / 4> beats;
+            int hits = 0;
+            int velocity = 0;
+        };
+        std::array<PitchUse, midiPitchCount> use {};
+        std::vector<int> pitches;
+        std::bitset<Constants::maxChannels> occupied;
+        for (const auto& hit : hits)
+        {
+            if (hit.pitch < 0)
+            {
+                occupied.set (static_cast<size_t> (hit.row));
+                continue;
+            }
+            auto& stats = use[static_cast<size_t> (hit.pitch)];
+            if (stats.hits++ == 0)
+                pitches.push_back (hit.pitch);
+            stats.velocity += hit.velocity;
+            const double position = (hit.timestampMs - origin) / stepMs;
+            const int step = clampInt (static_cast<int> (std::lround (position)), 0, take.steps - 1);
+            stats.steps.set (static_cast<size_t> (step));
+            if (step % 4 == 0 && std::abs (position - step) <= 0.5)
+                stats.beats.set (static_cast<size_t> (step / 4));
+        }
+        // Give recurring pitches and attacks on the beat priority over isolated notes.
+        // Attack count, velocity and order of first appearance break ties.
+        const auto importance = [&use] (int pitch)
+        {
+            const auto& stats = use[static_cast<size_t> (pitch)];
+            return std::tuple { stats.steps.count(), stats.beats.count(), stats.hits, stats.velocity };
+        };
+        std::stable_sort (pitches.begin(), pitches.end(), [&] (int a, int b) { return importance (a) > importance (b); });
+
+        std::array<int, midiPitchCount> rows;
+        rows.fill (-1);
+        const auto matchingRow = [&] (int pitch, bool reserved)
+        {
+            for (size_t row = 0; row < layout.size(); ++row)
+                if (occupied.test (row) == reserved && !layout[row].controller && layout[row].pitch == pitch)
+                    return static_cast<int> (row);
+            return -1;
+        };
+        int freeRows = Constants::maxChannels - static_cast<int> (occupied.count());
+        std::erase_if (pitches, [&] (int pitch)
+        {
+            if (const int padRow = matchingRow (pitch, true); padRow >= 0)
+            {
+                rows[static_cast<size_t> (pitch)] = padRow;
+                return false;
+            }
+            if (freeRows > 0)
+            {
+                --freeRows;
+                return false;
+            }
+            ++take.droppedPitches;
+            return true;
+        });
+
+        // Claim matching note rows before reassigning any, so an unfamiliar pitch
+        // cannot displace a note that was already mapped in the project.
+        for (const int pitch : pitches)
+        {
+            auto& row = rows[static_cast<size_t> (pitch)];
+            if (row < 0)
+                if (const int matching = matchingRow (pitch, false); matching >= 0)
+                {
+                    row = matching;
+                    occupied.set (static_cast<size_t> (row));
+                }
+        }
+        for (const int pitch : pitches)
+        {
+            auto& row = rows[static_cast<size_t> (pitch)];
+            if (row < 0)
+            {
+                // Use note rows first, then prefer rows with the least material
+                // in other patterns because row assignments are shared.
+                const auto preference = [&layout] (size_t index)
+                {
+                    return std::tuple { layout[index].controller, layout[index].hitsInOtherPatterns };
+                };
+                size_t best = layout.size();
+                for (size_t index = 0; index < layout.size(); ++index)
+                    if (!occupied.test (index) && (best == layout.size() || preference (index) < preference (best)))
+                        best = index;
+                row = static_cast<int> (best);
+                occupied.set (best);
+            }
+            take.pitches[static_cast<size_t> (row)] = pitch;
+        }
+        return rows;
+    }
 
     double inferTempo (std::span<const JamHit> hits, double duration, double previousTempo, int& measures)
     {
@@ -19,8 +122,13 @@ namespace
             {
                 const double phase = (hit.timestampMs - start) / tapInterval;
                 const auto index = static_cast<double> (&hit - hits.data());
-                return hit.row == hits.front().row && std::abs (phase - index) < 0.16;
+                return hit.row == hits.front().row && hit.pitch == hits.front().pitch && std::abs (phase - index) < 0.16;
             });
+        // A chord supplies one timing observation, regardless of how many notes it has.
+        std::vector<double> onsets;
+        for (const auto& hit : hits)
+            if (onsets.empty() || hit.timestampMs - onsets.back() > 8.0)
+                onsets.push_back (hit.timestampMs);
         const double preferredTempo = std::clamp (previousTempo, 90.0, 145.0);
         double bestScore = std::numeric_limits<double>::infinity();
         double bestTempo = 0.0;
@@ -30,9 +138,9 @@ namespace
             if (bpm < 20.0 || bpm > 300.0)
                 continue;
             double rhythmicError = 0.0;
-            for (const auto& hit : hits)
+            for (const double onset : onsets)
             {
-                const double beat = (hit.timestampMs - start) * bpm / 60000.0;
+                const double beat = (onset - start) * bpm / 60000.0;
                 const double straight = beat - std::round (beat * 4.0) / 4.0;
                 const double triplet = beat - std::round (beat * 3.0) / 3.0;
                 rhythmicError += std::min (straight * straight, triplet * triplet + 0.0004);
@@ -41,7 +149,7 @@ namespace
             const double tapDistance = std::log2 (bpm * tapInterval / 60000.0);
             // Three bars must fit a little better than a common loop length.
             const double lengthPenalty = bars == 3 ? 0.0015 : 0.0;
-            const double score = rhythmicError / static_cast<double> (hits.size()) + 0.006 * tempoDistance * tempoDistance
+            const double score = rhythmicError / static_cast<double> (onsets.size()) + 0.006 * tempoDistance * tempoDistance
                                  + (steadyTaps ? 0.08 * tapDistance * tapDistance : 0.0) + lengthPenalty;
             if (score < bestScore)
             {
@@ -191,12 +299,13 @@ namespace
 
 /** Hits use one monotonic clock. The finish press marks the next downbeat. */
 std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, double previousTempo,
-                                     int swing, int swingSubdivision, int quantizeStrength)
+                                     int swing, int swingSubdivision, int quantizeStrength, const JamRows& layout)
 {
     std::erase_if (hits, [endMs] (const JamHit& hit)
     {
         return !std::isfinite (hit.timestampMs) || hit.timestampMs >= endMs
-               || hit.row < 0 || hit.row >= Constants::maxChannels;
+               || (hit.pitch == -1 ? hit.row < 0 || hit.row >= Constants::maxChannels
+                                   : hit.pitch < 0 || hit.pitch >= midiPitchCount);
     });
     if (hits.empty() || hits.size() > JamTake::maxHits || !std::isfinite (endMs))
         return std::nullopt;
@@ -212,11 +321,18 @@ std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, do
         return std::nullopt;
     take.steps = measures * 16;
     const double stepMs = 15000.0 / take.bpm;
-    std::array<std::vector<JamHit>, Constants::maxChannels> rows;
-    for (auto hit : hits)
-    {
+    for (auto& hit : hits)
         hit.velocity = clampInt (hit.velocity, 1, 127);
-        rows[static_cast<size_t> (hit.row)].push_back (hit);
+    const auto pitchRows = assignPitches (hits, layout, origin, stepMs, take);
+    const auto omittedHits = std::erase_if (hits, [&pitchRows] (const JamHit& hit)
+    {
+        return hit.pitch >= 0 && pitchRows[static_cast<size_t> (hit.pitch)] < 0;
+    });
+    std::array<std::vector<JamHit>, Constants::maxChannels> rows;
+    for (const auto& hit : hits)
+    {
+        const int row = hit.pitch < 0 ? hit.row : pitchRows[static_cast<size_t> (hit.pitch)];
+        rows[static_cast<size_t> (row)].push_back (hit);
     }
     const int timingStrength = 100 - clampInt (quantizeStrength, 0, 100);
     const auto fitPattern = [&] (JamTake::Swing feel, SourcePattern& pattern, int& dropped)
@@ -258,6 +374,18 @@ std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, do
                 trySwing (*candidate);
             }
     }
+    take.droppedHits += static_cast<int> (omittedHits);
+    for (size_t row = 0; row < take.pattern.size(); ++row)
+        if (std::none_of (take.pattern[row].begin(), take.pattern[row].end(), [](const Cell& cell) { return cell.enabled; }))
+            take.pitches[row] = -1;
     return take;
+}
+
+int JamTake::requiredRows() const
+{
+    for (size_t row = pattern.size(); row > 0; --row)
+        if (std::any_of (pattern[row - 1].begin(), pattern[row - 1].end(), [](const Cell& cell) { return cell.enabled; }))
+            return static_cast<int> (row);
+    return 0;
 }
 }

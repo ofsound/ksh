@@ -64,6 +64,7 @@ namespace ksh::ui
         explicit GeneratorInspector (EditorController&);
         void sync();
         void cancelGesture() { generator.cancelGesture(); }
+        void generatePattern() { generator.apply(); }
         void setGeneratorRowLimit (int limit) { generator.rowLimit = limit; }
         void setWideMode (bool wide);
         void visibilityChanged() override;
@@ -77,7 +78,6 @@ namespace ksh::ui
         juce::Slider chaos { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
         juce::Slider* activeFader = nullptr;
         std::array<juce::TextButton, drumGrooves.size()> grooveButtons;
-        juce::TextButton reseed { "Reseed" };
         bool wideMode = false;
     };
 

@@ -11,7 +11,7 @@ namespace ksh::ui
     public:
         explicit ScaleInspector (EditorController&);
 
-        std::function<void()> onDone;
+        std::function<void()> onDismiss;
         std::function<void (const ScaleMapping&, const juce::String&)> onApply;
         void reset();
         void sync();
@@ -43,7 +43,7 @@ namespace ksh::ui
         static constexpr std::array offsets { -12, -1, 1, 12 };
         std::array<juce::TextButton, offsets.size()> transposes;
         juce::TextButton factory { "Custom" }, open { "OPEN" }, saveAs { "SAVE AS" },
-                         done { "Done" }, save { "SAVE" }, cancel { "Cancel" };
+                         save { "SAVE" }, cancel { "Cancel" };
         juce::TextEditor name;
         juce::Label status;
         juce::TimedCallback saveFlash { [this] { saveFlash.stopTimer(); saveAs.setButtonText ("SAVE AS"); } };

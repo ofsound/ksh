@@ -5,6 +5,8 @@ namespace ksh::ui
 {
     namespace
     {
+        constexpr auto allRowsLabel = "All rows";
+        constexpr float allRowsLabelSize = 24.0f;
         struct FactoryPreset
         {
             const char* label;
@@ -42,11 +44,10 @@ namespace ksh::ui
             button.setMouseClickGrabsKeyboardFocus (false);
             button.onClick = [this, i] { transpose (offsets[i]); };
         }
-        for (auto* button : { &factory, &open, &saveAs, &done })
+        for (auto* button : { &factory, &open, &saveAs })
             addAndMakeVisible (*button);
         factory.getProperties().set ("dropdown", true);
-        for (auto* button : { &open, &saveAs, &save })
-            button->getProperties().set ("insetProjectArtwork", true);
+        save.getProperties().set ("insetProjectArtwork", true);
         factory.setTitle ("Scale preset");
         open.setTitle ("Open user scale");
         saveAs.setTitle ("Save scale as");
@@ -66,7 +67,6 @@ namespace ksh::ui
             if (name.isShowing())
                 name.grabKeyboardFocus();
         };
-        done.onClick = [this] { if (onDone) onDone(); };
         save.onClick = [this] { savePreset(); };
         cancel.onClick = [this]
         {
@@ -215,17 +215,28 @@ namespace ksh::ui
     void ScaleInspector::resized()
     {
         const bool compact = !compactFormArea.isEmpty();
-        done.setVisible (!saving && !compact);
         auto body = getLocalBounds();
         if (saving && compact)
             body = compactFormArea.translated (-getX(), -getY());
-        body = body.reduced (compact ? 12 : wideMode ? 28 : 18, 0);
+        body = body.reduced (compact ? 12 : 18, 0);
         const int buttonHeight = compact ? 42 : Layout::touchTarget;
-        const int gap = compact ? 4 : wideMode ? 14 : 8;
-        factory.getProperties().set ("dropdownFontSize", compact ? 13 : 16);
+        const int gap = compact ? 4 : wideMode ? 10 : 8;
+        factory.getProperties().set ("dropdownFontSize", compact ? 13 : 18);
+        for (auto* button : { &factory, &open, &saveAs })
+            button->getProperties().set ("gridToolbarAction", !compact);
+        for (auto* button : { &open, &saveAs })
+        {
+            button->getProperties().set ("insetProjectArtwork", compact);
+            if (compact)
+                button->getProperties().remove ("controlButtonFontSize");
+            else
+                button->getProperties().set ("controlButtonFontSize", 18.0f);
+        }
         for (auto& button : transposes)
-            button.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 16.0f);
-        done.getProperties().set ("insetProjectArtwork", !compact);
+        {
+            button.getProperties().set ("gridToolbarAction", !compact);
+            button.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 18.0f);
+        }
         auto row = body.withSizeKeepingCentre (body.getWidth(), buttonHeight);
         if (saving)
         {
@@ -248,21 +259,44 @@ namespace ksh::ui
             return;
         }
 
-        caption = row.removeFromLeft (compact ? 64 : 84);
-        row.removeFromLeft (compact ? 16 : wideMode ? 36 : 24);
-        const int labelWidth = compact ? 76 : 96;
+        if (!compact)
+        {
+            row = body.withSizeKeepingCentre (body.getWidth(), buttonHeight + Layout::toolbarCaptionSpace);
+            row.removeFromTop (Layout::toolbarCaptionSpace);
+        }
+        const int captionWidth = compact ? 64 : juce::jmax (84, juce::GlyphArrangement::getStringWidthInt (font (allRowsLabelSize, true), allRowsLabel));
+        const int captionGap = compact ? 16 : wideMode ? 28 : 24;
         const int buttonCount = static_cast<int> (transposes.size());
-        const int groupWidth = labelWidth + buttonCount * buttonHeight + (buttonCount - 1) * gap;
-        const int presetsLabelWidth = compact ? 56 : 82;
+        const int transposeLabelWidth = compact ? 76 : 0;
+        const int transposePairSpacing = compact ? 4 : 12;
+        const int groupWidth = transposeLabelWidth + buttonCount * buttonHeight + (buttonCount - 1) * gap + transposePairSpacing;
+        const int presetsLabelWidth = compact ? 56 : 0;
         const int openWidth = compact ? 78 : 96;
         const int saveWidth = compact ? 74 : 94;
-        const int availableForPreset = row.getWidth() - groupWidth - presetsLabelWidth - openWidth - saveWidth - 3 * gap;
-        const int presetWidth = compact ? juce::jlimit (82, 168, availableForPreset) : wideMode ? 192 : 162;
+        const int availableForPreset = row.getWidth() - captionWidth - captionGap - groupWidth
+            - presetsLabelWidth - openWidth - saveWidth - 3 * gap;
+        const int presetWidth = compact ? juce::jlimit (82, 168, availableForPreset) : wideMode ? 170 : 162;
+        if (wideMode)
+        {
+            constexpr int groupGap = 28;
+            const int contentWidth = captionWidth + captionGap + presetWidth + openWidth + saveWidth
+                + 2 * gap + groupGap + groupWidth;
+            row = row.withSizeKeepingCentre (contentWidth, row.getHeight());
+        }
+        caption = row.removeFromLeft (captionWidth);
+        row.removeFromLeft (captionGap);
         if (compact)
         {
             const int groupSpacing = juce::jmax (0, availableForPreset - presetWidth) / 3;
             row.removeFromLeft (groupSpacing);
             row.removeFromRight (groupSpacing);
+        }
+        else
+        {
+            caption.translate (12, 0);
+            const int presetsWidth = presetWidth + openWidth + saveWidth + 2 * gap;
+            const int spaceBeforeTranspose = juce::jmax (0, row.getWidth() - presetsWidth - groupWidth);
+            row.removeFromLeft (juce::roundToInt (0.15f * static_cast<float> (spaceBeforeTranspose)));
         }
         presetsCaption = row.removeFromLeft (presetsLabelWidth);
         const auto place = [&row, gap] (juce::Component& component, int width)
@@ -273,15 +307,22 @@ namespace ksh::ui
         place (factory, presetWidth);
         place (open, openWidth);
         place (saveAs, saveWidth);
-        if (!compact)
-            place (done, 76);
-        if (wideMode)
-            row.removeFromRight (juce::jmax (0, row.getWidth() - groupWidth) / 4);
         auto transposeGroup = row.removeFromRight (groupWidth);
-        transposeCaption = transposeGroup.removeFromLeft (labelWidth);
-        for (auto& button : transposes)
+        transposeCaption = transposeGroup.removeFromLeft (transposeLabelWidth);
+        if (!compact)
         {
-            button.setBounds (transposeGroup.removeFromLeft (buttonHeight));
+            const int distanceToPresets = juce::jmax (0, transposeGroup.getX() - saveAs.getRight());
+            transposeGroup.translate (-distanceToPresets / 2, 0);
+            constexpr int labelHeight = 18;
+            const int labelY = row.getY() - Layout::toolbarCaptionSpace;
+            presetsCaption = factory.getBounds().getUnion (saveAs.getBounds()).withY (labelY).withHeight (labelHeight);
+            transposeCaption = transposeGroup.withY (labelY).withHeight (labelHeight);
+        }
+        for (size_t index = 0; index < transposes.size(); ++index)
+        {
+            if (index == transposes.size() / 2)
+                transposeGroup.removeFromLeft (transposePairSpacing);
+            transposes[index].setBounds (transposeGroup.removeFromLeft (buttonHeight));
             transposeGroup.removeFromLeft (gap);
         }
         status.setBounds (compact ? juce::Rectangle<int>() : body.withY (row.getBottom() + 4).withHeight (22));
@@ -302,10 +343,17 @@ namespace ksh::ui
         }
         if (!saving)
         {
-            text (g, "All rows", caption.toFloat(), compact ? 15.0f : 20.0f, Palette::text, true, juce::Justification::centredLeft);
-            const float groupLabelSize = compact ? 13.0f : 17.0f;
+            text (g, allRowsLabel, caption.toFloat(), compact ? 15.0f : allRowsLabelSize, Palette::text, true, juce::Justification::centredLeft);
+            const float groupLabelSize = compact ? 13.0f : labelFontSize;
             text (g, "Presets", presetsCaption.toFloat(), groupLabelSize, Palette::muted, true, juce::Justification::centredLeft);
             text (g, "Transpose", transposeCaption.toFloat(), groupLabelSize, Palette::muted, true, juce::Justification::centredLeft);
+            const auto negative = transposes[1].getBounds();
+            const auto positive = transposes[2].getBounds();
+            const int dividerX = (negative.getRight() + positive.getX()) / 2;
+            const float halfHeight = static_cast<float> (negative.getHeight()) * 0.25f;
+            const float centreY = static_cast<float> (negative.getCentreY());
+            g.setColour (Palette::controls.border.withMultipliedAlpha (0.5f));
+            g.drawVerticalLine (dividerX, centreY - halfHeight, centreY + halfHeight);
         }
     }
 
@@ -313,7 +361,10 @@ namespace ksh::ui
     {
         if (key != juce::KeyPress::escapeKey)
             return false;
-        (saving ? cancel : done).onClick();
+        if (saving)
+            cancel.onClick();
+        else if (onDismiss)
+            onDismiss();
         return true;
     }
 

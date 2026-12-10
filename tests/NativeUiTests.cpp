@@ -5092,21 +5092,28 @@ TEST_CASE ("The row chooser swaps the step inspector for Scale and transposes in
     const auto* saveScale = chooserButton (*inspector, "Save scale as");
     const auto inspectorControls = inspector->getChildren();
     const auto doneButton = std::ranges::find_if (inspectorControls, [] (const auto* child) { return child->getName() == "Done"; });
-    REQUIRE (doneButton != inspectorControls.end());
-    const auto* done = *doneButton;
+    CHECK (doneButton == inspectorControls.end());
     const auto* octaveDown = chooserButton (*inspector, "Transpose all rows down an octave");
+    const auto* stepDown = chooserButton (*inspector, "Transpose all rows down a semitone");
+    const auto* stepUp = chooserButton (*inspector, "Transpose all rows up a semitone");
     REQUIRE (openScale != nullptr);
     REQUIRE (saveScale != nullptr);
     REQUIRE (octaveDown != nullptr);
+    REQUIRE (stepDown != nullptr);
+    REQUIRE (stepUp != nullptr);
     const int gap = viewport == 0 ? 8 : 4;
     CHECK (openScale->getX() == scalePreset->getRight() + gap);
     CHECK (saveScale->getX() == openScale->getRight() + gap);
-    CHECK (done->isVisible() == (viewport == 0));
-    if (done->isVisible())
-        CHECK (done->getX() == saveScale->getRight() + gap);
-    CHECK ((done->isVisible() ? done : saveScale)->getRight() < octaveDown->getX());
+    CHECK (saveScale->getRight() < octaveDown->getX());
+    CHECK (stepDown->getX() - octaveDown->getRight() == gap);
+    CHECK (octaveUp->getX() - stepUp->getRight() == gap);
+    CHECK (stepUp->getX() - stepDown->getRight() > gap);
     if (viewport == 0)
-        CHECK (octaveUp->getRight() == inspector->getWidth() - 18);
+    {
+        const int gapAfterPresets = octaveDown->getX() - saveScale->getRight();
+        const int gapAddedOnRight = inspector->getWidth() - 18 - octaveUp->getRight();
+        CHECK (std::abs (gapAfterPresets - gapAddedOnRight) <= 1);
+    }
     else
         CHECK (octaveUp->getRight() < inspector->getWidth() - 12);
     REQUIRE (octaveUp->isEnabled());
@@ -5118,8 +5125,9 @@ TEST_CASE ("The row chooser swaps the step inspector for Scale and transposes in
     CHECK (openScale->getButtonText() == "OPEN");
     CHECK (saveScale->getButtonText() == "SAVE AS");
     for (const auto* button : { openScale, saveScale })
-        CHECK (static_cast<bool> (button->getProperties()["insetProjectArtwork"]));
-    CHECK (static_cast<bool> (done->getProperties()["insetProjectArtwork"]) == (viewport == 0));
+        CHECK (static_cast<bool> (button->getProperties()["insetProjectArtwork"]) == (viewport != 0));
+    for (const auto* button : std::array<const juce::Component*, 5> { scalePreset, openScale, saveScale, octaveDown, octaveUp })
+        CHECK (static_cast<bool> (button->getProperties()["gridToolbarAction"]) == (viewport == 0));
     octaveUp->onClick();
     auto expected = original;
     for (auto& row : expected)
@@ -7874,7 +7882,7 @@ TEST_CASE ("The groove generator preserves CC rows and fits fills and hat chokes
     }
 }
 
-TEST_CASE ("Generate toggles Density and Chaos while keeping the main grid visible", "[native-ui][generator][render]")
+TEST_CASE ("Generate applies Density and Complexity while keeping the main grid visible", "[native-ui][generator][render]")
 {
     juce::TemporaryFile settings (".settings");
     juce::PropertiesFile::Options options;
@@ -7888,7 +7896,8 @@ TEST_CASE ("Generate toggles Density and Chaos while keeping the main grid visib
     GeneratorInspector* inspector = nullptr;
     PatternGrid* grid = nullptr;
     juce::TextButton* generate = nullptr;
-    juce::Component* pads = nullptr;
+    juce::TextButton* pads = nullptr;
+    juce::Component* padStrip = nullptr;
     juce::TextButton* show16 = nullptr;
     for (auto* child : view->getChildren())
     {
@@ -7897,7 +7906,9 @@ TEST_CASE ("Generate toggles Density and Chaos while keeping the main grid visib
         if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->getButtonText() == "Generate")
             generate = button;
         if (child->getTitle() == "Show pads")
-            pads = child;
+            pads = dynamic_cast<juce::TextButton*> (child);
+        if (child->getTitle() == "Performance pads")
+            padStrip = child;
         if (child->getTitle() == "Show 16 Rows")
             show16 = dynamic_cast<juce::TextButton*> (child);
     }
@@ -7905,10 +7916,20 @@ TEST_CASE ("Generate toggles Density and Chaos while keeping the main grid visib
     REQUIRE (grid != nullptr);
     REQUIRE (generate != nullptr);
     REQUIRE (pads != nullptr);
+    REQUIRE (padStrip != nullptr);
     CHECK (generate->isVisible());
     CHECK (generate->getRight() <= pads->getX());
     const auto gridBounds = grid->getBounds();
     generate->onClick();
+    REQUIRE (inspector->isVisible());
+    CHECK (view->controller.cell ({ 0, 0 }).enabled);
+    pads->setToggleState (true, juce::sendNotificationSync);
+    CHECK_FALSE (generate->getToggleState());
+    CHECK_FALSE (inspector->isVisible());
+    REQUIRE (padStrip->isVisible());
+    generate->onClick();
+    CHECK_FALSE (pads->getToggleState());
+    CHECK_FALSE (padStrip->isVisible());
     REQUIRE (inspector->isVisible());
     CHECK (grid->isVisible());
     CHECK (grid->getBounds() == gridBounds);
@@ -7918,7 +7939,7 @@ TEST_CASE ("Generate toggles Density and Chaos while keeping the main grid visib
     for (auto* child : inspector->getChildren())
     {
         if (child->getTitle() == "Density") density = dynamic_cast<juce::Slider*> (child);
-        if (child->getTitle() == "Chaos") chaos = dynamic_cast<juce::Slider*> (child);
+        if (child->getTitle() == "Complexity") chaos = dynamic_cast<juce::Slider*> (child);
     }
     REQUIRE (density != nullptr);
     REQUIRE (chaos != nullptr);
@@ -7928,6 +7949,12 @@ TEST_CASE ("Generate toggles Density and Chaos while keeping the main grid visib
     CHECK (density->getRight() < chaos->getX());
     CHECK (density->getWidth() < 200);
     CHECK (chaos->getWidth() < 200);
+    auto* lastGroove = chooserButton (*inspector, "Groove C, Broken Beat");
+    REQUIRE (lastGroove != nullptr);
+    CHECK (chooserButton (*inspector, "Reseed") == nullptr);
+    CHECK (lastGroove->getRight() < density->getX());
+    CHECK (lastGroove->getHeight() == Layout::touchTarget);
+    CHECK (lastGroove->getBounds().getVerticalRange() == density->getBounds().getVerticalRange());
     const auto extraRow = view->controller.state.playback.sources[0][15];
     const auto adjust = [] (juce::Slider& slider, double value)
     {
@@ -7966,6 +7993,24 @@ TEST_CASE ("Generate toggles Density and Chaos while keeping the main grid visib
     adjust (*chaos, 1.0);
     CHECK (rowHasNotes (8));
     CHECK (rowHasNotes (15));
+
+    auto* select = chooserButton (*view, "Select modifier");
+    REQUIRE (select != nullptr);
+    select->onClick();
+    CHECK (generate->getToggleState());
+    const Location firstCell { 0, 0 };
+    const Location lastCell { 0, 3 };
+    const auto first = grid->cellBounds (firstCell).getCentre();
+    const auto last = grid->cellBounds (lastCell).getCentre();
+    const int pressed = juce::ModifierKeys::leftButtonModifier;
+    grid->mouseDown (gridEvent (*grid, first, first, pressed));
+    CHECK_FALSE (generate->getToggleState());
+    CHECK_FALSE (inspector->isVisible());
+    CHECK (select->getToggleState());
+    grid->mouseDrag (gridEvent (*grid, last, first, pressed, true));
+    grid->mouseUp (gridEvent (*grid, last, first, 0, true));
+    CHECK (view->controller.selected.test (static_cast<size_t> (firstCell.key())));
+    CHECK (view->controller.selected.test (static_cast<size_t> (lastCell.key())));
 }
 
 TEST_CASE ("Feel inputs cap edits at 99 percent while preserving existing full values", "[native-ui][feel]")

@@ -57,6 +57,7 @@ namespace ksh::ui
         juce::Point<float> hitPosition (Location, int rollIndex = 0) const;
         bool isCopyMode() const;
         bool isSelectMode() const { return controller.shiftDown (modifiers); }
+        bool hasNewSelection() const { return (controller.selected & ~displayedSelection).any(); }
         bool selectAllCells();
 
     private:
@@ -108,10 +109,10 @@ namespace ksh::ui
             RowTriggerButton label;
             ClearFlash clearFlash { clear };
             NoteInput note;
-            juce::TextButton more { "..." };
+            GestureButton more { "..." };
         };
         std::array<Row, Constants::maxChannels> rows;
-        enum class RowControl { power, direction };
+        enum class RowControl { power, direction, settings };
         using RowControlValue = std::variant<bool, PlaybackMode>;
         struct RowSwipe
         {
@@ -122,6 +123,7 @@ namespace ksh::ui
             bool extendSolo;
             bool clickPending = true;
             int endRow = -1;
+            std::optional<EditorController::SoloChannels> initialSolo;
             std::array<RowControlValue, Constants::maxChannels> initialValues {};
         };
         std::optional<RowSwipe> rowSwipe;
@@ -129,7 +131,7 @@ namespace ksh::ui
         uint64_t soloPress = 0;
         void beginRowSwipe (int channel, RowControl, const juce::MouseEvent&);
         void updateRowSwipe (const juce::MouseEvent&);
-        void endRowSwipe (const juce::MouseEvent&, const RowPlaybackButton&);
+        void endRowSwipe (const juce::MouseEvent&, const GestureButton&);
         bool rowSwipeMatches (int channel, RowControl, const juce::MouseEvent&) const;
         bool rowSwipeCurrent (const RowSwipe&) const;
         void holdRowSolo();
@@ -152,6 +154,7 @@ namespace ksh::ui
             velocityDraw };
         Drag drag = Drag::none;
         std::optional<juce::MouseInputSource> gesturePointer;
+        bool touchCopyDrag = false;
         Location anchor, target;
         Location touchStepPreview;
         bool addedTouchStep = false;

@@ -268,6 +268,23 @@ TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[nativ
     const auto& record = phoneButton (*editor, "Arm Record");
     const auto& quantize = phoneButton (*editor, "Record quantization on");
     const auto& settings = phoneButton (*editor, "Settings");
+    const auto& saveProjectAs = phoneButton (*editor, "SAVE AS");
+    const auto swing = std::ranges::find_if (editor->getChildren(), [] (const auto* child) { return child->getTitle() == "Swing amount"; });
+    REQUIRE (swing != editor->getChildren().end());
+    const auto swingGap = [&] { return (*swing)->getX() - saveProjectAs.getRight(); };
+    const int ordinarySwingGap = swingGap();
+    const auto preview = std::ranges::find_if (editor->getChildren(), [] (const auto* child) { return dynamic_cast<const PreviewPanel*> (child) != nullptr; });
+    REQUIRE (preview != editor->getChildren().end());
+    const auto inspectorChildren = (*preview)->getChildren();
+    const auto velocity = std::ranges::find_if (inspectorChildren, [] (const auto* child) { return child->getTitle() == "Selected velocity offset"; });
+    const auto remove = std::ranges::find_if (inspectorChildren, [] (const auto* child) { return child->getProperties()["icon"].toString() == "clear"; });
+    REQUIRE (velocity != inspectorChildren.end());
+    REQUIRE (remove != inspectorChildren.end());
+    const auto inspectorInputs = [&]
+    {
+        return (*velocity)->getBounds().getUnion ((*remove)->getBounds());
+    };
+    const auto ordinaryInputs = inspectorInputs();
     const auto controlBounds = [&]
     {
         return std::array { firstPattern.getBounds(), secondPattern.getBounds(), undo.getBounds(),
@@ -286,6 +303,11 @@ TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[nativ
     CHECK (generate.getX() - undo.getRight() > ordinaryBounds[3].getX() - ordinaryBounds[2].getRight());
     CHECK (quantize.getX() - record.getRight() > ordinaryBounds[7].getX() - ordinaryBounds[4].getRight());
     CHECK (settings.getX() - pager->getRight() > ordinaryBounds[5].getX() - ordinaryBounds[6].getRight());
+    CHECK (swingGap() > ordinarySwingGap);
+    CHECK (swingGap() <= ordinarySwingGap + 12);
+    CHECK (inspectorInputs().getWidth() > ordinaryInputs.getWidth());
+    CHECK (inspectorInputs().getWidth() < ordinaryInputs.getWidth() + 80);
+    CHECK (std::abs (inspectorInputs().getCentreX() - editor->getWidth() / 2) <= 4);
     const auto& grid = phoneGrid (*editor);
     CHECK (grid.layout.cell ({ 0, 15 }).getRight() == Catch::Approx (grid.layout.cell ({ 0, 16 }).getX()));
     CHECK (grid.layout.at (grid.layout.cell ({ 0, 16 }).getCentre()) == Location { 0, 16 });
@@ -547,6 +569,7 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
                     fader = dynamic_cast<juce::Slider*> (control);
     REQUIRE (fader != nullptr);
     CHECK (fader->isVisible());
+    CHECK (fader->getTextBoxPosition() == juce::Slider::NoTextBox);
     CHECK (fader->getWidth() < editor.getWidth() / 2);
     CHECK (fader->getSliderSnapsToMousePosition());
     fader->setValue (168, juce::sendNotificationSync);
@@ -556,7 +579,10 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     phoneButton (editor, "Decrease tempo by 1 BPM").onClick();
     CHECK (processor.getStandaloneTempoBpm() == 168.0);
     CHECK (phoneButton (editor, "Tap Tempo").getHeight() >= 44);
+    fader->setValue (222, juce::sendNotificationSync);
+    CHECK (tempoButton.getButtonText() == "222 BPM");
     capturePhone (editor, "iphone-tempo");
+    fader->setValue (168, juce::sendNotificationSync);
     CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK_FALSE (fader->getParentComponent()->isVisible());
     CHECK (grid.isVisible());
@@ -707,6 +733,7 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
 
 TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the take", "[native-ui][iphone][jam]")
 {
+    const bool addMidiChord = GENERATE (false, true);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
@@ -824,11 +851,27 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     }
     CHECK (jam.isVisible());
     capturePhone (editor, "iphone-jam-stop-pad");
+    if (addMidiChord)
+    {
+        const double timestamp = (processor.getJamHitsForUi().front().timestampMs + 1.0) / 1000.0;
+        for (int pitch = 60; pitch < 75; ++pitch)
+        {
+            auto note = juce::MidiMessage::noteOn (1, pitch, static_cast<juce::uint8> (92));
+            note.setTimeStamp (timestamp);
+            processor.captureStandaloneMidiInput (note);
+        }
+    }
     juce::Thread::sleep (850);
     finish->onClick();
     CHECK_FALSE (finish->isVisible());
     CHECK_FALSE (inputRoll->isVisible());
-    CHECK (performanceBounds() == idleBounds);
+    if (addMidiChord)
+    {
+        CHECK (editor.layout.channels == Constants::maxChannels);
+        CHECK (phoneButton (editor, "Trigger channel 16").isVisible());
+    }
+    else
+        CHECK (performanceBounds() == idleBounds);
     CHECK (processor.isStandaloneTransportPlaying());
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);
 }
@@ -2616,6 +2659,10 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     CHECK (generateToggle.getToggleState());
     CHECK_FALSE (padsToggle.getToggleState());
     CHECK_FALSE (performancePad.getParentComponent()->isVisible());
+    padsToggle.setToggleState (true, juce::sendNotificationSync);
+    CHECK_FALSE (generateToggle.getToggleState());
+    CHECK (performancePad.getParentComponent()->isVisible());
+    generateToggle.onClick();
     generateToggle.onClick();
     CHECK (grid.isVisible());
     CHECK_FALSE (performancePad.getParentComponent()->isVisible());
@@ -3044,6 +3091,87 @@ TEST_CASE ("Holding Select edits the solo group on touch", "[native-ui][touch][s
     select.mouseUp (phoneEvent (select, selectPoint, selectPoint, 0));
     CHECK_FALSE (editor.controller.selectHeld);
     CHECK_FALSE (editor.controller.selectLatched);
+}
+
+TEST_CASE ("Holding Select on iPad copies steps and sweeps the solo group", "[native-ui][touch][selection][solo]")
+{
+    const bool compact = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnitv3);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 4, 1, 92 }));
+    NativeEditor editor (processor);
+    editor.layout.touchRows = true;
+    editor.setCompactViewport (compact, 814, 409, false);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    auto* peer = editor.getPeer();
+    REQUIRE (peer != nullptr);
+    const auto now = juce::Time::getCurrentTime();
+    peer->handleMouseEvent (juce::MouseInputSource::pen, {}, {}, 0.0f, 0.0f, now.toMilliseconds());
+    const auto& sources = juce::Desktop::getInstance().getMouseSources();
+    const auto pen = std::find_if (sources.begin(), sources.end(), [] (const auto& pointer) { return pointer.isPen(); });
+    REQUIRE (pen != sources.end());
+    const auto touch = [pointer = *pen, now] (juce::Component& control, juce::Point<float> point, juce::Point<float> origin,
+                                             int mods = juce::ModifierKeys::leftButtonModifier)
+    {
+        return juce::MouseEvent (pointer, point, juce::ModifierKeys (mods), 1, 0, 0, 0, 0, &control, &control,
+                                 juce::Time::getCurrentTime(), origin, now, 1, point != origin);
+    };
+
+    auto& grid = phoneGrid (editor);
+    auto& select = dynamic_cast<GestureButton&> (phoneButton (editor, "Select modifier"));
+    const auto selectPoint = select.getLocalBounds().toFloat().getCentre();
+    auto& controller = editor.controller;
+
+    SECTION ("Copy survives lifting the Select finger before dropping")
+    {
+        const Location source { 0, 3 }, destination { 0, 6 };
+        controller.selected.set (static_cast<size_t> (source.key()));
+        select.onClick();
+        REQUIRE (controller.selectLatched);
+        select.mouseDown (phoneEvent (select, selectPoint, selectPoint));
+        const auto from = grid.cellBounds (source).getCentre();
+        const auto to = grid.cellBounds (destination).getCentre();
+        grid.mouseDown (touch (grid, from, from));
+        grid.mouseDrag (touch (grid, to, from));
+        select.mouseUp (phoneEvent (select, selectPoint, selectPoint, 0));
+        CHECK_FALSE (controller.selectHeld);
+        grid.mouseUp (touch (grid, to, from, 0));
+        CHECK (controller.cell (source).enabled);
+        CHECK (controller.cell (destination) == controller.cell (source));
+        CHECK (controller.selectLatched);
+        controller.undo();
+        CHECK_FALSE (controller.cell (destination).enabled);
+        CHECK (controller.cell (source).enabled);
+    }
+
+    SECTION ("Sweeping toggles each row in the range and backtracking restores it")
+    {
+        controller.toggleSolo (0, true);
+        controller.toggleSolo (2, true);
+        select.mouseDown (phoneEvent (select, selectPoint, selectPoint));
+        const auto rowButton = [&] (int channel) -> juce::TextButton&
+        {
+            return compact ? grid.rowSettingsButton (channel)
+                           : phoneButton (editor, "power channel " + juce::String (channel + 1));
+        };
+        auto& first = dynamic_cast<GestureButton&> (rowButton (0));
+        const auto from = first.getLocalBounds().toFloat().getCentre();
+        const auto pointIn = [&] (int channel)
+        {
+            auto& target = rowButton (channel);
+            return first.getLocalPoint (&target, target.getLocalBounds().toFloat().getCentre());
+        };
+        first.mouseDown (touch (first, from, from));
+        first.mouseDrag (touch (first, pointIn (2), from));
+        CHECK (controller.soloedChannels() == EditorController::SoloChannels { 0b010 });
+        first.mouseDrag (touch (first, pointIn (1), from));
+        CHECK (controller.soloedChannels() == EditorController::SoloChannels { 0b110 });
+        first.mouseUp (touch (first, pointIn (1), from, 0));
+        select.mouseUp (phoneEvent (select, selectPoint, selectPoint, 0));
+        CHECK (controller.soloedChannels() == EditorController::SoloChannels { 0b110 });
+    }
 }
 
 TEST_CASE ("The iPhone track menu clears one track and closes after confirmation", "[native-ui][iphone][row-scroll]")
@@ -3482,7 +3610,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     for (auto* child : generator->getChildren())
     {
         if (child->getTitle() == "Density") density = dynamic_cast<juce::Slider*> (child);
-        if (child->getTitle() == "Chaos") chaos = dynamic_cast<juce::Slider*> (child);
+        if (child->getTitle() == "Complexity") chaos = dynamic_cast<juce::Slider*> (child);
     }
     REQUIRE (density != nullptr);
     REQUIRE (chaos != nullptr);
@@ -3522,7 +3650,8 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (density->getRight() < chaos->getX());
     CHECK (density->getHeight() >= 42);
     const auto centre = density->getLocalBounds().getCentre().toFloat();
-    REQUIRE_FALSE (editor.controller.cell ({ 0, 0 }).enabled);
+    REQUIRE (editor.controller.cell ({ 0, 0 }).enabled);
+    const auto defaultPattern = editor.controller.state.playback.sources[0];
     density->mouseDown (phoneEvent (*density, centre, centre));
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);
     CHECK (editor.controller.cell ({ 0, 16 }).enabled);
@@ -3533,18 +3662,15 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     auto& firstGroove = phoneButton (editor, "Groove A, Four on the Floor");
     auto& nextGroove = phoneButton (editor, "Groove B, Half-Time");
     CHECK (firstGroove.getButtonText() == "A");
-    CHECK (phoneButton (editor, "Groove C, Broken Beat").getButtonText() == "C");
+    const auto& lastGroove = phoneButton (editor, "Groove C, Broken Beat");
+    CHECK (lastGroove.getButtonText() == "C");
     const auto grooveButtonCount = std::count_if (generator->getChildren().begin(), generator->getChildren().end(),
                                                  [] (juce::Component* child) { return child->getTitle().startsWith ("Groove "); });
     CHECK (grooveButtonCount == 3);
     CHECK (firstGroove.getToggleState());
-    CHECK (firstGroove.getX() > chaos->getRight());
-    auto& reseed = phoneButton (editor, "Reseed");
-    REQUIRE (reseed.isVisible());
-    reseed.onClick();
-    CHECK (editor.controller.state.playback.sources[0] != firstGroovePattern);
-    editor.controller.undo();
-    CHECK (editor.controller.state.playback.sources[0] == firstGroovePattern);
+    CHECK (firstGroove.getRight() < nextGroove.getX());
+    CHECK (lastGroove.getRight() < density->getX());
+    CHECK (firstGroove.getHeight() == density->getHeight());
     capturePhone (editor, "iphone-generate");
     nextGroove.onClick();
     CHECK (nextGroove.getToggleState());
@@ -3553,8 +3679,21 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     editor.controller.undo();
     CHECK (editor.controller.state.playback.sources[0] == firstGroovePattern);
     editor.controller.undo();
-    CHECK_FALSE (editor.controller.cell ({ 0, 0 }).enabled);
-    generate.onClick();
+    CHECK (editor.controller.state.playback.sources[0] == defaultPattern);
+    auto& select = phoneButton (editor, "Select modifier");
+    select.onClick();
+    CHECK (generate.getToggleState());
+    const auto& kicks = defaultPattern[0];
+    const auto nextHit = std::find_if (kicks.begin() + 1, kicks.begin() + 16, [] (const Cell& cell) { return cell.enabled; });
+    REQUIRE (nextHit != kicks.begin() + 16);
+    const Location step { 0, static_cast<int> (nextHit - kicks.begin()) };
+    const auto stepPoint = stepGrid.cellBounds (step).getCentre();
+    stepGrid.mouseDown (phoneEvent (stepGrid, stepPoint, stepPoint));
+    stepGrid.mouseUp (phoneEvent (stepGrid, stepPoint, stepPoint, 0));
+    CHECK (editor.controller.selected.test (static_cast<size_t> (step.key())));
+    CHECK (select.getToggleState());
+    CHECK_FALSE (generate.getToggleState());
+    CHECK_FALSE (generator->isVisible());
     phoneButton (editor, "Open menu").onClick();
     CHECK (generate.isVisible());
     CHECK (generate.getAlpha() == Catch::Approx (0.10f).margin (0.002f));

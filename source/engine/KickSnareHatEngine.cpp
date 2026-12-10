@@ -1458,7 +1458,7 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
     tempo = std::clamp (state.value ("tempo", tempo), 20.0, 300.0);
     swing = clampInt (state["swing"].get<int>(), 0, 100);
     // Older projects without a stored target used 2x.
-    swingSubdivisionIndex = clampSwingSubdivisionIndex (state.value ("swingSubdivisionIndex", 1));
+    swingSubdivisionIndex = clampSwingSubdivisionIndex (state.value ("swingSubdivisionIndex", Constants::defaultSwingSubdivisionIndex));
     velocityHumanize = clampInt (state["velocityHumanize"].get<int>(), 0, 100);
     timingHumanize = clampInt (state["timingHumanize"].get<int>(), 0, 100);
 

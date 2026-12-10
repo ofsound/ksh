@@ -527,6 +527,10 @@ namespace ksh::ui
             r.more.setTitle ("Settings channel " + juce::String (ch + 1));
             r.more.setToggleable (true);
             r.more.onClick = [this, ch] { if (channelSettings) channelSettings (ch); };
+            r.more.interceptPress = [this] (const juce::MouseEvent& event)
+            {
+                return !event.source.isMouse() && layout.touchRows && !layout.compactOnPhone && controller.selectHeld;
+            };
             r.label.setTitle ("Play track " + juce::String (ch + 1));
             r.label.setButtonText (juce::String (ch + 1));
             r.label.getProperties().set ("rowNumber", true);
@@ -560,9 +564,10 @@ namespace ksh::ui
             r.note.format = [] (int note) { return juce::MidiMessage::getMidiNoteName (note, true, true, 4); };
             r.note.onChoose = [this, ch, &r] { if (noteChooserRequested) noteChooserRequested (ch, r.note); };
             r.mute.onClick = [this, ch] { if (!controller.exitSolo()) controller.toggleMute (ch); };
-            const std::array controls {
+            const std::array<std::pair<GestureButton*, RowControl>, 3> controls {
                 std::pair { &r.mute, RowControl::power },
-                std::pair { &r.direction, RowControl::direction }
+                std::pair { &r.direction, RowControl::direction },
+                std::pair { &r.more, RowControl::settings }
             };
             for (auto [button, control] : controls)
             {
@@ -601,9 +606,11 @@ namespace ksh::ui
             return;
 
         const bool power = control == RowControl::power;
-        const bool extendSolo = power && (layout.usesTouchInspector() ? controller.useHeldSelect()
-                                         : controller.keyboardModifiersEnabled && event.mods.isShiftDown());
-        rowSwipe = RowSwipe { event.source, channel, controller.source(), controller.state.documentEpoch, control, extendSolo };
+        const bool extendSolo = control != RowControl::direction && (layout.usesTouchInspector() ? controller.useHeldSelect()
+                                                            : controller.keyboardModifiersEnabled && event.mods.isShiftDown());
+        const bool soloSweep = extendSolo && !event.source.isMouse() && layout.touchRows && !layout.compactOnPhone;
+        rowSwipe = RowSwipe { event.source, channel, controller.source(), controller.state.documentEpoch, control, extendSolo,
+                             true, -1, soloSweep ? std::optional { controller.soloedChannels() } : std::nullopt };
         if (!power)
             return;
         const auto press = ++soloPress;
@@ -668,6 +675,19 @@ namespace ksh::ui
         if (previousEnd == endRow)
             return;
 
+        if (rowSwipe->initialSolo)
+        {
+            if (previousEnd < 0 && endRow == anchorRow)
+                return;
+            rowSwipe->clickPending = false;
+            rowSwipe->endRow = endRow;
+            auto group = *rowSwipe->initialSolo;
+            for (int row = juce::jmin (anchorRow, endRow); row <= juce::jmax (anchorRow, endRow); ++row)
+                group.flip (static_cast<size_t> (layout.channelForRow (row)));
+            controller.setSoloChannels (group);
+            return;
+        }
+
         if (previousEnd < 0)
         {
             if (endRow == anchorRow)
@@ -710,7 +730,7 @@ namespace ksh::ui
         }
     }
 
-    void PatternGrid::endRowSwipe (const juce::MouseEvent& event, const RowPlaybackButton& button)
+    void PatternGrid::endRowSwipe (const juce::MouseEvent& event, const GestureButton& button)
     {
         updateRowSwipe (event);
         const auto swipe = std::exchange (rowSwipe, std::nullopt);
@@ -718,12 +738,13 @@ namespace ksh::ui
             return;
         if (swipe->endRow >= 0)
         {
-            controller.commit();
+            if (!swipe->initialSolo)
+                controller.commit();
             return;
         }
         if (!swipe->clickPending || !rowSwipeCurrent (*swipe) || !button.getLocalBounds().contains (event.getPosition()))
             return;
-        if (swipe->extendSolo)
+        if (swipe->extendSolo && swipe->control == RowControl::power)
             controller.toggleSolo (swipe->channel, true);
         else if (swipe->control == RowControl::power && !layout.compactOnPhone
                  && event.getDistanceFromDragStart() < 4 && event.getLengthOfMousePress() >= soloHoldMs)
@@ -1049,7 +1070,7 @@ namespace ksh::ui
     }
     bool PatternGrid::isCopyMode() const
     {
-        return controller.selected.any() && ((copySelection && !controller.selectHeld) || controller.optionDown (modifiers));
+        return controller.selected.any() && (touchCopyDrag || (copySelection && !controller.selectHeld) || controller.optionDown (modifiers));
     }
     void PatternGrid::modifierKeysChanged (const juce::ModifierKeys& m)
     {
@@ -2302,6 +2323,7 @@ namespace ksh::ui
         initialSelection = controller.selected;
         additive = controller.useSelectionModifier (e.mods);
         selectedAtStart = anchor.valid() && initialSelection.test (static_cast<size_t> (anchor.key()));
+        touchCopyDrag = tabletTouch && controller.selectHeld && selectedAtStart;
         const bool selectMode = controller.selectLatched || controller.selectHeld;
         const bool explicitSelection = controller.selectHeld || (controller.keyboardModifiersEnabled && e.mods.isShiftDown());
         constexpr size_t bulkSelectionSize = 16;
@@ -3090,6 +3112,7 @@ namespace ksh::ui
     {
         if (!gesturePointer || *gesturePointer != e.source)
             return;
+        const bool copyOnRelease = std::exchange (touchCopyDrag, false);
         if (finishInspectorFlick (e))
             return;
         gesturePointer.reset();
@@ -3143,7 +3166,7 @@ namespace ksh::ui
         }
         controller.clearSplitCycleSelection();
         if (drag == Drag::move || drag == Drag::copy)
-            drag = isCopyMode() ? Drag::copy : Drag::move;
+            drag = copyOnRelease || isCopyMode() ? Drag::copy : Drag::move;
         if (drag == Drag::marquee && anchor.valid() && !controller.cell (anchor).enabled
             && !e.mouseWasDraggedSinceMouseDown() && origin.getDistanceFrom (e.position) < 5.0f)
             updateSelection();
@@ -3209,6 +3232,7 @@ namespace ksh::ui
     {
         clearCyclePreview();
         gesturePointer.reset();
+        touchCopyDrag = false;
         inspectorFlick.reset();
         addedTouchStep = false;
         revealHeaderOnRelease = false;

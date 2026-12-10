@@ -1176,8 +1176,7 @@ bool PluginProcessor::consumeMidiInput (const juce::MidiBuffer& midiMessages,
             flagMidiInputNoteForUi (noteNumber, metadata.data[2]);
 
         if (activeJam != 0 && !timestamped && noteOn)
-            if (const int row = rowForNote (noteNumber); row >= 0)
-                enqueueJamEvent (jamAudioEvents, { { blockTime + 1000.0 * metadata.samplePosition / sampleRate, row, metadata.data[2] }, activeJam });
+            enqueueJamEvent (jamAudioEvents, { { blockTime + 1000.0 * metadata.samplePosition / sampleRate, -1, metadata.data[2], noteNumber }, activeJam });
 
         if (recordEnabled && noteOn && isPlaying && quartersPerSample > 0.0
             && !timestamped)
@@ -1250,15 +1249,8 @@ void PluginProcessor::captureStandaloneMidiInput (const juce::MidiMessage& messa
         std::scoped_lock lock { standaloneMidiProducerMutex };
         if (jamSession.load (std::memory_order_acquire) != session)
             return;
-        const int channels = auditionChannelCount.load (std::memory_order_acquire);
-        for (int row = 0; row < channels; ++row)
-        {
-            if (auditionChannelNotes[static_cast<size_t> (row)].load (std::memory_order_relaxed) != message.getNoteNumber())
-                continue;
-            const double timestamp = message.getTimeStamp() > 0.0 ? message.getTimeStamp() * 1000.0 : juce::Time::getMillisecondCounterHiRes();
-            enqueueJamEvent (jamDriverEvents, { { timestamp, row, message.getVelocity() }, session });
-            break;
-        }
+        const double timestamp = message.getTimeStamp() > 0.0 ? message.getTimeStamp() * 1000.0 : juce::Time::getMillisecondCounterHiRes();
+        enqueueJamEvent (jamDriverEvents, { { timestamp, -1, message.getVelocity(), message.getNoteNumber() }, session });
         return;
     }
     const auto session = patternRecordingSession.load (std::memory_order_acquire);
@@ -1342,13 +1334,29 @@ std::optional<ksh::JamTake> PluginProcessor::finishJamCapture (double endMs)
     const auto tempo = getStandaloneTempoBpm();
     int swing = 0;
     int subdivision = 0;
+    ksh::JamRows layout;
     {
         std::scoped_lock lock { engineStateMutex };
         applyPendingMacroParametersLocked();
         swing = engine.getSwing();
         subdivision = engine.getSwingSubdivisionIndex();
+        if (std::ranges::any_of (hits, [](const auto& hit) { return hit.pitch >= 0; }))
+        {
+            const int target = engine.getStaticSource();
+            for (int row = 0; row < ksh::Constants::maxChannels; ++row)
+            {
+                auto& profile = layout[static_cast<size_t> (row)];
+                const auto& channel = engine.channelAt (row);
+                profile.pitch = channel.note;
+                profile.controller = channel.controller;
+                for (int source = 0; source < ksh::Constants::sourceCount; ++source)
+                    if (source != target)
+                        for (int step = 0; step < ksh::Constants::maxSteps; ++step)
+                            profile.hitsInOtherPatterns += engine.sourceCellAt (source, row, step).enabled;
+            }
+        }
     }
-    return ksh::transcribeJam (std::move (hits), endMs, tempo, swing, subdivision, getPatternRecordingQuantizeStrength());
+    return ksh::transcribeJam (std::move (hits), endMs, tempo, swing, subdivision, getPatternRecordingQuantizeStrength(), layout);
 }
 
 bool PluginProcessor::applyJamTake (const ksh::JamTake& take, int source, uint64_t documentEpoch)
@@ -1361,6 +1369,16 @@ bool PluginProcessor::applyJamTake (const ksh::JamTake& take, int source, uint64
         if (documentEpoch != uiBridge.getDocumentEpoch() || source != engine.getStaticSource())
             return false;
         applyPendingMacroParametersLocked();
+        auto mapping = engine.getScaleMapping();
+        for (size_t row = 0; row < take.pitches.size(); ++row)
+            if (const int pitch = take.pitches[row]; pitch >= 0)
+            {
+                mapping[row].note = pitch;
+                mapping[row].controller = false;
+            }
+        engine.setScaleMapping (mapping);
+        if (const int rows = take.requiredRows(); rows > engine.getChannelCount())
+            engine.setChannelCount (rows);
         engine.replaceActivePattern (take.pattern, take.steps, take.bpm);
         if (take.swing)
         {

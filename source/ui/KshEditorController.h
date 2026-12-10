@@ -173,6 +173,7 @@ namespace ksh::ui
         void toggleMute (int channel);
         using SoloChannels = std::bitset<Constants::maxChannels>;
         void toggleSolo (int channel, bool extend = false);
+        void setSoloChannels (SoloChannels);
         SoloChannels soloedChannels() const;
         bool exitSolo();
         struct SplitCycleSelection

@@ -4,6 +4,7 @@ require "tmpdir"
 KSH_ROOT = File.expand_path("..", __dir__)
 KSH_APP_ID = "com.ofsound.ksh"
 KSH_RELEASE_OUTPUT = File.join(KSH_ROOT, "Builds", "apple-release")
+KSH_LOCAL_LINKKIT = File.join(KSH_ROOT, "_deps", "linkkit")
 KSH_RELEASES = {
   "ios" => { preset: "ios-xcode", destination: "iOS", pilot: "ios", package: :ipa },
   "macos" => { preset: "macos-testflight", destination: "macOS", pilot: "osx", package: :pkg }
@@ -81,11 +82,13 @@ def ksh_archive(target, team, version, number, revision)
   export = File.join(output, "export")
 
   cmake_flags = ["-DKSH_APPLE_BUILD_NUMBER=#{number}", "-DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM=#{team}"]
+  linkkit = ""
   if target == "macos"
     cmake_flags.push("-DKSH_BUILD_BENCHMARKS=OFF", "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64")
   else
-    # An empty cache override prevents CMake from discovering a local LinkKit SDK.
-    cmake_flags << "-DKSH_LINKKIT_SDK_DIR:PATH=#{ENV.fetch('KSH_LINKKIT_SDK_DIR', '')}"
+    local_linkkit = File.file?(File.join(KSH_LOCAL_LINKKIT, "LinkKit.xcframework", "Info.plist")) ? KSH_LOCAL_LINKKIT : ""
+    linkkit = ENV.fetch("KSH_LINKKIT_SDK_DIR", local_linkkit)
+    cmake_flags << "-DKSH_LINKKIT_SDK_DIR:PATH=#{linkkit}"
   end
   optional_flag = target == "ios" ? "KSH_IOS_ICLOUD_ENABLED" : "KSH_ABLETON_LINK_SOURCE_DIR"
   optional_value = ENV[optional_flag]
@@ -95,7 +98,8 @@ def ksh_archive(target, team, version, number, revision)
      "-configuration", "Release", "-destination", "generic/platform=#{release[:destination]}",
      "-derivedDataPath", File.join(output, "DerivedData"), "-archivePath", archive,
      "-allowProvisioningUpdates", "archive", "CODE_SIGN_STYLE=Automatic")
-  sh("bash", "scripts/verify-apple-bundle.sh", target, archive, number.to_s)
+  sh("env", "KSH_EXPECT_MULTICAST=#{linkkit.empty? ? 0 : 1}",
+     "bash", "scripts/verify-apple-bundle.sh", target, archive, number.to_s)
   if target == "macos"
     binary = File.join(archive, "Products", "Applications", "KSH.app", "Contents", "MacOS", "KSH")
     sh("xcrun", "lipo", binary, "-verify_arch", "arm64", "x86_64")

@@ -691,6 +691,17 @@ namespace ksh::ui
             next.flip (channel);
         else if (previous.count() != 1 || !previous.test (channel))
             next.set (channel);
+        setSoloChannels (next);
+    }
+
+    void EditorController::setSoloChannels (SoloChannels next)
+    {
+        const int pattern = source();
+        if (pattern < 0)
+            return;
+        const auto previous = soloedChannels();
+        if (next == previous)
+            return;
         if (next.none())
         {
             exitSolo();

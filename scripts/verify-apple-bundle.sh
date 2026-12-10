@@ -32,6 +32,14 @@ verify_version() {
     printf 'Verified version %s (build %s) in %s\n' "$version" "$build_number" "$plist"
 }
 
+verify_ios_sdk() {
+    local plist=$1 sdk minimum=${KSH_MIN_IOS_SDK_MAJOR:-26}
+    sdk=$(plutil -extract DTSDKName raw -o - "$plist") || fail "$plist: could not read DTSDKName"
+    [[ "$sdk" =~ ^iphoneos([0-9]+)(\.[0-9]+)*$ ]] || fail "$plist: expected an iPhoneOS SDK, got $sdk"
+    (( BASH_REMATCH[1] >= minimum )) || fail "$plist: expected iOS SDK $minimum or later, got $sdk"
+    printf 'Verified %s in %s\n' "$sdk" "$plist"
+}
+
 if [[ "$platform" == desktop ]]; then
     for bundle in Standalone/KSH.app AU/KSH.component VST3/KSH.vst3 CLAP/KSH.clap; do
         verify_version "$app/$bundle/Contents/Info.plist"
@@ -63,6 +71,15 @@ case "$platform" in
         expect_plist "$extension/Info.plist" MinimumOSVersion raw 15.0
         verify_version "$app/Info.plist"
         verify_version "$extension/Info.plist"
+        verify_ios_sdk "$app/Info.plist"
+        verify_ios_sdk "$extension/Info.plist"
+        if [[ "${KSH_EXPECT_MULTICAST:-0}" == 1 ]]; then
+            multicast=$(codesign -d --xml --entitlements - "$app" 2>/dev/null |
+                plutil -extract 'com\.apple\.developer\.networking\.multicast' raw -o - -) ||
+                fail "$app: Multicast Networking is missing from the signed entitlements"
+            [[ "$multicast" == true ]] || fail "$app: expected Multicast Networking to be enabled"
+            printf 'Verified signed Multicast Networking entitlement in %s\n' "$app"
+        fi
         expect_plist "$extension/Info.plist" NSExtension.NSExtensionAttributes.AudioComponents.0.version raw "$au_version"
         expected_manifest=ios
         manifests=("$app/PrivacyInfo.xcprivacy" "$extension/PrivacyInfo.xcprivacy")

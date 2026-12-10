@@ -410,19 +410,24 @@ TEST_CASE ("engine change notifications do not need status messages", "[engine][
     CHECK (changes > afterSwing);
 }
 
-TEST_CASE ("Legacy projects with a missing or 4x swing target load at 2x", "[engine][persistence]")
+TEST_CASE ("Missing swing targets default to 1x and former 4x targets clamp to 2x", "[engine][persistence]")
 {
     EngineFixture fixture;
     auto payload = fixture.engine.serializeForPersistence();
     REQUIRE (fixture.engine.getSwingSubdivisionIndex() == 0);
     payload["swing"] = 37;
+    int expected = 0;
     SECTION ("Missing target") { payload.erase ("swingSubdivisionIndex"); }
-    SECTION ("Former 4x target") { payload["swingSubdivisionIndex"] = 2; }
+    SECTION ("Former 4x target")
+    {
+        payload["swingSubdivisionIndex"] = 2;
+        expected = 1;
+    }
 
     REQUIRE (fixture.engine.deserializeForPersistence (payload));
-    REQUIRE (fixture.engine.getSwingSubdivisionIndex() == 1);
+    REQUIRE (fixture.engine.getSwingSubdivisionIndex() == expected);
     CHECK (fixture.engine.getSwing() == 37);
-    CHECK (fixture.engine.serializeForPersistence()["swingSubdivisionIndex"] == 1);
+    CHECK (fixture.engine.serializeForPersistence()["swingSubdivisionIndex"] == expected);
 }
 
 TEST_CASE ("serializeForPersistence includes channel settings", "[engine][persistence]")

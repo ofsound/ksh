@@ -185,6 +185,10 @@ namespace ksh::ui
             };
             std::vector<Flash> flashes;
             size_t consumedHits = 0;
+            std::array<int, 128> pitchPreviewRows;
+            int nextPitchRow = 0;
+            void resetFlashes();
+            int previewRowForPitch (int pitch);
             juce::Rectangle<float> artworkForHit (int row, float progress) const;
         } jamInputRoll { *this };
         struct JamTarget { int source; uint64_t epoch; bool padsOpen; double armedAtMs; };
@@ -239,7 +243,8 @@ namespace ksh::ui
             bool dragging = false;
         };
         std::optional<TempoScrub> tempoScrub;
-        juce::Slider tempoFader { juce::Slider::LinearHorizontal, juce::Slider::TextBoxAbove };
+        juce::Slider tempoFader { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+        juce::TextEditor tempoInput;
         juce::TextButton tempoDown { juce::String::fromUTF8 ("−") }, tempoUp { "+" };
         juce::TextButton tapTempo { "Tap" };
         class ControlOverlay : public juce::Component

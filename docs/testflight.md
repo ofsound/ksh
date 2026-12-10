@@ -26,6 +26,8 @@ export APP_STORE_CONNECT_API_KEY_KEY_FILEPATH="$HOME/path/to/AuthKey_KEY_ID.p8"
 Use a clean checkout of the CI-validated source with its submodules initialized.
 The root `VERSION` file sets the shared release version for the iOS app and AUv3, the macOS app, and the desktop plug-ins. Update and commit it when starting a new release. Keep the same `VERSION` when uploading another beta for that release.
 
+Apple's ITMS-90725 notice for KSH 0.2.0 (8) says iOS uploads require Xcode 27 and the iOS 27 SDK or later starting in April 2027. The iOS and iPhone archive validation jobs use GitHub's `xcode-27` runner and check the SDK recorded in both the app and AUv3. For a signed iOS 27 SDK build, run Fastlane on a release Mac with Xcode 27 or later selected, or point `DEVELOPER_DIR` to that installation's `Contents/Developer`. Set `KSH_MIN_IOS_SDK_MAJOR=27` to apply the same SDK check to the signed archive. The iOS deployment target is 15.0. [Xcode 27 requires macOS Tahoe 26.6 or later](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes).
+
 ```sh
 bundle exec fastlane archive
 ```
@@ -39,7 +41,9 @@ bundle exec fastlane upload target:ios package:/path/to/KSH.ipa
 bundle exec fastlane upload target:macos package:/path/to/KSH.pkg
 ```
 
-The archive step runs the same bundle checks as GitHub Actions. To opt into the optional features used by local builds, set `KSH_LINKKIT_SDK_DIR` or `KSH_IOS_ICLOUD_ENABLED=ON` for iOS, or `KSH_ABLETON_LINK_SOURCE_DIR` for macOS before archiving. Use the required provisioning capabilities and review the signed archive's privacy report when including an optional SDK.
+The iOS archive includes Ableton Link if it finds the SDK at `_deps/linkkit`. Set `KSH_LINKKIT_SDK_DIR` to use a different SDK path or set it to an empty string to build without Link. After Apple assigns Multicast Networking to the team, enable it under **Additional Capabilities** for the standalone App ID `com.ofsound.ksh` in [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list). Refresh the development and App Store provisioning profiles for that App ID. Fastlane uses automatic signing and checks the signed standalone for the multicast entitlement when Link is enabled. The AUv3 uses host transport and MIDI routing.
+
+Set `KSH_IOS_ICLOUD_ENABLED=ON` for the optional iOS shared iCloud library or `KSH_ABLETON_LINK_SOURCE_DIR` for macOS Link before archiving. Use the required provisioning capabilities and review the signed archive's privacy report when including an optional SDK.
 
 The standard iOS and Mac App Store builds include `ITSAppUsesNonExemptEncryption=false` in the standalone app's `Info.plist`. If you build with Ableton Link, review that build's encryption use and answer the export compliance questions in App Store Connect.
 

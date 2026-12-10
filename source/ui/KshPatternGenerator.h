@@ -329,11 +329,7 @@ namespace ksh::ui
             groove = next;
             regenerate ("Generate drum groove");
         }
-        void reseed()
-        {
-            seed = static_cast<uint32_t> (juce::Random::getSystemRandom().nextInt());
-            regenerate ("Reseed drum groove");
-        }
+        void apply() { regenerate ("Generate drum pattern"); }
     private:
         bool gestureIsCurrent() const
         {
@@ -354,7 +350,7 @@ namespace ksh::ui
         void generate()
         {
             const auto& pattern = controller.state.playback;
-            const DrumGenerator generator { groove, density, variation, pattern.beatsPerStep, seed };
+            const DrumGenerator generator { groove, density, variation, pattern.beatsPerStep };
             const int rows = juce::jmin (pattern.channelCount, rowLimit);
             DrumGenerator::Steps openHatSteps;
             const auto generateRow = [&] (int channel)
@@ -389,7 +385,6 @@ namespace ksh::ui
         EditorController& controller;
         std::optional<Gesture> gesture;
         int groove = 0;
-        uint32_t seed = 0;
         float density = 0.4f, variation = 0.0f;
     };
 }

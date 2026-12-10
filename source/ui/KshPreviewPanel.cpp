@@ -315,7 +315,7 @@ namespace ksh::ui
         setTitle ("Generate inspector");
         density.setTitle ("Density");
         density.setTooltip ("Adjust how many hits the generator adds.");
-        chaos.setTitle ("Chaos");
+        chaos.setTitle ("Complexity");
         chaos.setTooltip ("Adjust how much the generated pattern varies.");
         for (auto* fader : { &density, &chaos })
         {
@@ -323,7 +323,6 @@ namespace ksh::ui
             fader->setRange (0.0, 1.0, 1.0 / 127.0);
             fader->setValue (fader == &density ? generator.getDensity() : generator.getChaos(), juce::dontSendNotification);
             fader->textFromValueFunction = [] (double value) { return juce::String (juce::roundToInt (value * 100.0)) + "%"; };
-            addAndMakeVisible (*fader);
             fader->onDragStart = [this, fader]
             {
                 if (activeFader == nullptr)
@@ -356,13 +355,11 @@ namespace ksh::ui
                 }
             };
         }
-        reseed.setTooltip ("Generate a new variation at the current Density and Chaos settings.");
-        reseed.onClick = [this] { generator.reseed(); };
-        addAndMakeVisible (reseed);
         for (size_t i = 0; i < grooveButtons.size(); ++i)
         {
             auto& button = grooveButtons[i];
             addAndMakeVisible (button);
+            button.getProperties().set ("gridToolbarAction", true);
             button.setButtonText (juce::String::charToString ('A' + static_cast<int> (i)));
             button.setTitle ("Groove " + button.getButtonText() + ", " + drumGrooves[i].name);
             button.setTooltip (drumGrooves[i].name);
@@ -375,6 +372,8 @@ namespace ksh::ui
                 repaint();
             };
         }
+        addAndMakeVisible (density);
+        addAndMakeVisible (chaos);
     }
 
     PreviewPanel::PreviewPanel (EditorController& c) : controller (c), cycle (c)
@@ -903,28 +902,26 @@ namespace ksh::ui
     void GeneratorInspector::resized()
     {
         const bool compact = getHeight() <= Layout::compactInspectorHeight;
-        auto content = getLocalBounds().reduced (compact ? 8 : 18, compact ? 1 : 8);
-        const int maxWidth = compact ? 540 : wideMode ? 860 : 660;
-        content = content.withSizeKeepingCentre (juce::jmin (content.getWidth(), maxWidth), content.getHeight());
-        const int buttonHeight = juce::jmin (content.getHeight(), compact ? 42 : 54);
-        const int buttonGap = wideMode ? 10 : 5;
-        const int reseedGap = wideMode ? 20 : 12;
-        const int reseedWidth = compact ? 82 : 100;
-        auto controls = content.removeFromRight (reseedWidth + reseedGap + 3 * buttonHeight + 2 * buttonGap);
-        controls = controls.withSizeKeepingCentre (controls.getWidth(), buttonHeight);
-        reseed.setBounds (controls.removeFromRight (reseedWidth));
-        controls.removeFromRight (reseedGap);
+        const auto content = getLocalBounds().reduced (compact ? 8 : 18, 0);
+        const int maxWidth = compact ? 442 : wideMode ? 654 : 618;
+        const int buttonHeight = juce::jmin (content.getHeight(), compact ? 42 : Layout::touchTarget);
+        const int captionSpace = compact ? 0 : Layout::toolbarCaptionSpace;
+        const int buttonGap = compact ? 5 : wideMode ? 10 : 8;
+        const int groupGap = compact ? 16 : wideMode ? 26 : 22;
+        auto controls = content.withSizeKeepingCentre (juce::jmin (content.getWidth(), maxWidth), buttonHeight + captionSpace);
+        controls.removeFromTop (captionSpace);
+        const float buttonFontSize = compact ? 14.0f : 18.0f;
         for (auto& button : grooveButtons)
         {
+            button.getProperties().set ("controlButtonFontSize", buttonFontSize);
             button.setBounds (controls.removeFromLeft (buttonHeight));
             controls.removeFromLeft (buttonGap);
         }
-        const int faderGap = wideMode ? 26 : 16;
-        content.removeFromRight (wideMode ? 32 : 20);
-        content = content.withSizeKeepingCentre (content.getWidth(), juce::jmin (content.getHeight(), compact ? 44 : 62));
-        density.setBounds (content.removeFromLeft (juce::jmax (0, (content.getWidth() - faderGap) / 2)));
-        content.removeFromLeft (faderGap);
-        chaos.setBounds (content);
+        controls.removeFromLeft (groupGap - buttonGap);
+        const int faderGap = wideMode ? 20 : 16;
+        density.setBounds (controls.removeFromLeft (juce::jmax (0, (controls.getWidth() - faderGap) / 2)));
+        controls.removeFromLeft (faderGap);
+        chaos.setBounds (controls);
     }
 
     void GeneratorInspector::visibilityChanged()
@@ -986,7 +983,10 @@ namespace ksh::ui
         constexpr int inputHeight = Layout::touchTarget;
         const bool transparent = static_cast<bool> (getProperties()[transparentInspectorProperty]);
         const int captionHeight = transparent ? 28 : 24;
-        const int minimumGap = wideMode ? 16 : 10;
+        const int minimumGap = wideMode ? 12 : 10;
+        const auto controls = wideMode
+            ? inspectorBounds.withX ((getWidth() - Layout::wideInspectorWidth) / 2).withWidth (Layout::wideInspectorWidth)
+            : inspectorBounds;
         const auto inputs = std::array { &velocity, &probability, &nudge, &span, &roll };
         constexpr int glideSide = 42;
         const bool showGlide = glide.isVisible();
@@ -995,8 +995,8 @@ namespace ksh::ui
         const int gapCount = inputCount + 1; // Include the gaps before Cycle and Delete.
         const int captionY = inspectorBounds.getCentreY() - (captionHeight + inputHeight) / 2 - 2;
         const int inputY = captionY + captionHeight;
-        const int left = inspectorBounds.getX() + (wideMode ? 28 : 16);
-        remove.setBounds (inspectorBounds.getRight() - (wideMode ? 90 : 76), inputY, inputHeight, inputHeight);
+        const int left = controls.getX() + 16;
+        remove.setBounds (controls.getRight() - 76, inputY, inputHeight, inputHeight);
         copy.setBounds (remove.getX() - minimumGap - inputHeight, inputY, inputHeight, inputHeight);
         int inputWidth = inputHeight;
         for (const auto* control : inputs)
@@ -1006,14 +1006,12 @@ namespace ksh::ui
         const int cycleWidth = juce::jlimit (0, cycle.preferredWidth (inputHeight + 8), cycleSpace - gapCount * minimumGap);
         const int gapSpace = juce::jmax (0, cycleSpace - cycleWidth);
         const int rhythmSlot = showGlide ? 4 : 3;
-        const int extraGapSpace = juce::jmax (0, gapSpace - gapCount * minimumGap);
+        const int groupPadding = wideMode ? juce::jlimit (0, 6, (gapSpace - gapCount * minimumGap) / 2) : 0;
         const auto inputX = [&] (int index)
         {
             const int reserved = showGlide && index > 1 ? inputWidth - glideSide : 0;
-            // In Wide Mode give the rhythm and Cycle groups wider leading gaps.
-            const int spacing = wideMode
-                ? index * minimumGap + (index + (index >= rhythmSlot) + (index >= inputCount)) * extraGapSpace / (gapCount + 2)
-                : index * gapSpace / gapCount;
+            const int spacing = index * (gapSpace - 2 * groupPadding) / gapCount
+                + (static_cast<int> (index >= rhythmSlot) + static_cast<int> (index >= inputCount)) * groupPadding;
             return left + index * inputWidth + spacing - reserved;
         };
         for (size_t index = 0; index < inputs.size(); ++index)
@@ -1045,7 +1043,6 @@ namespace ksh::ui
         const bool enabled = controller.source() >= 0;
         density.setEnabled (enabled);
         chaos.setEnabled (enabled);
-        reseed.setEnabled (enabled);
         for (auto& button : grooveButtons)
             button.setEnabled (enabled);
     }
@@ -1199,6 +1196,18 @@ namespace ksh::ui
     {
         if (!static_cast<bool> (getProperties()[transparentInspectorProperty]))
             surface (g, getLocalBounds().toFloat().reduced (1));
+        if (getHeight() > Layout::compactInspectorHeight)
+        {
+            const int labelY = density.getY() - Layout::toolbarCaptionSpace;
+            const auto drawCaption = [&g, labelY] (const juce::Component& control, const juce::String& label)
+            {
+                text (g, label, control.getBounds().withY (labelY).withHeight (18).toFloat(), labelFontSize,
+                      Palette::muted, true, juce::Justification::centredLeft);
+            };
+            drawCaption (grooveButtons.front(), "Groove");
+            drawCaption (density, density.getTitle());
+            drawCaption (chaos, chaos.getTitle());
+        }
     }
 
     void PreviewPanel::paint (juce::Graphics& g)

@@ -12,13 +12,10 @@ on:
 permissions:
   contents: read
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-
 jobs:
   archive:
     name: Validate ${{ inputs.platform }} archive
-    runs-on: macos-26
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 45
     env:
       ARCHIVE_PLATFORM: ${{ inputs.platform }}
@@ -36,16 +33,19 @@ jobs:
               preset=ios-xcode
               build_dir=Builds-iOS
               destination='generic/platform=iOS'
+              export KSH_MIN_IOS_SDK_MAJOR=27
               ;;
             iphone)
               preset=ios-iphone-release
               build_dir=Builds-iPhone
               destination='generic/platform=iOS'
+              export KSH_MIN_IOS_SDK_MAJOR=27
               ;;
             macos)
               preset=macos-testflight
               build_dir=Builds-native-macos-testflight
               destination='generic/platform=macOS'
+              export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
               ;;
           esac
           xcodebuild -version

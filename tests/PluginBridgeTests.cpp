@@ -218,6 +218,124 @@ TEST_CASE ("Jam captures pad and MIDI hits while stopped and replaces one patter
     CHECK (processor.getStandaloneTempoBpm() == Catch::Approx (120.0).margin (1.0));
 }
 
+TEST_CASE ("Jam captures and plays back a polyphonic phrase across all sixteen pitch rows", "[plugin][jam]")
+{
+    const bool timestamped = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (processor.dispatchUiEngineCommand ("channels", { 4 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 69 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 2, 2, 3, 1, 77 }));
+    processor.setTimestampedStandaloneMidiInput (timestamped);
+    processor.setPatternRecordingQuantizeStrength (100);
+    constexpr int sampleRate = 48000;
+    constexpr int blockSize = sampleRate * 2;
+    processor.prepareToPlay (sampleRate, blockSize);
+    REQUIRE (processor.startJamCapture());
+
+    constexpr std::array pitches { 0, 12, 24, 36, 52, 55, 57, 59, 60, 62, 65, 69, 72, 76, 84, 127 };
+    const double start = juce::Time::getMillisecondCounterHiRes() + 1.0;
+    juce::AudioBuffer<float> audio (2, blockSize);
+    juce::MidiBuffer midi;
+    const auto deliver = [&] (juce::MidiMessage message, int sample)
+    {
+        if (timestamped)
+        {
+            message.setTimeStamp ((start + sample * 1000.0 / sampleRate) / 1000.0);
+            processor.captureStandaloneMidiInput (message);
+        }
+        else
+            midi.addEvent (message, sample);
+    };
+    for (size_t index = 0; index < pitches.size(); ++index)
+    {
+        const int sample = static_cast<int> (index / 4) * sampleRate / 2;
+        deliver (juce::MidiMessage::noteOn (1, pitches[index], static_cast<juce::uint8> (72 + index)), sample);
+        deliver (juce::MidiMessage::noteOff (1, pitches[index]), sample + sampleRate / 8);
+    }
+    deliver (juce::MidiMessage::noteOn (1, 99, static_cast<juce::uint8> (0)), sampleRate);
+    if (!timestamped)
+        processor.processBlock (audio, midi);
+    REQUIRE (processor.pollJamCapture());
+    REQUIRE (processor.getJamHitsForUi().size() == pitches.size());
+    const auto take = processor.finishJamCapture (PluginProcessorTestPeer::jamFirstHitTime (processor) + 2000.0);
+    REQUIRE (take);
+    REQUIRE (take->steps == 16);
+    CHECK (take->droppedHits == 0);
+    CHECK (take->droppedPitches == 0);
+    CHECK (take->requiredRows() == 16);
+    CHECK (take->pitches[1] == 69);
+
+    auto controller = std::make_unique<ksh::ui::EditorController> (processor);
+    REQUIRE (controller->applyJamTake (*take, 0, processor.getUiBridge().getDocumentEpoch()));
+    const auto& playback = controller->state.playback;
+    CHECK (playback.channelCount == 16);
+    CHECK (playback.sources[1][1][2].velocity == 77);
+    for (size_t index = 0; index < pitches.size(); ++index)
+    {
+        const auto channel = std::ranges::find (playback.channels, pitches[index], &ksh::Channel::note);
+        REQUIRE (channel != playback.channels.end());
+        const int row = static_cast<int> (channel - playback.channels.begin());
+        const auto cell = controller->cell ({ row, static_cast<int> (index / 4) * 4 });
+        CHECK (cell.enabled);
+        CHECK (cell.velocity == static_cast<int> (72 + index));
+    }
+
+    processor.setStandaloneTransportPlaying (true);
+    midi.clear();
+    processor.processBlock (audio, midi);
+    std::vector<int> played;
+    for (const auto event : midi)
+        if (const auto message = event.getMessage(); message.isNoteOn())
+            played.push_back (message.getNoteNumber());
+    std::ranges::sort (played);
+    CHECK (std::ranges::equal (played, pitches));
+    controller->undo();
+    CHECK (playback.channelCount == 4);
+    CHECK (playback.channels[1].note == 69);
+    CHECK_FALSE (controller->cell ({ 0, 0 }).enabled);
+    controller->redo();
+    CHECK (playback.channelCount == 16);
+    CHECK (playback.channels[1].note == 69);
+}
+
+TEST_CASE ("Jam keeps recurring pitches and then the stronger beat attack at capacity", "[plugin][jam]")
+{
+    constexpr double start = 1000.0;
+    std::vector<ksh::JamHit> hits { { start, -1, 40, 41 }, { start, -1, 105, 42 }, { start + 125.0, -1, 120, 43 } };
+    for (int pitch = 60; pitch < 75; ++pitch)
+        for (int beat = 0; beat < 4; ++beat)
+            hits.push_back ({ start + beat * 500.0, -1, 60, pitch });
+    const auto take = ksh::transcribeJam (hits, start + 2000.0, 120.0, 0, 0, 100);
+    REQUIRE (take);
+    CHECK (take->droppedPitches == 2);
+    CHECK (take->droppedHits == 2);
+    CHECK (take->requiredRows() == 16);
+    for (int pitch = 60; pitch < 75; ++pitch)
+        CHECK (std::ranges::find (take->pitches, pitch) != take->pitches.end());
+    CHECK (std::ranges::find (take->pitches, 42) != take->pitches.end());
+}
+
+TEST_CASE ("Jam assigns unfamiliar pitches to spare note rows before repitching other parts", "[plugin][jam]")
+{
+    ksh::JamRows layout;
+    layout[0] = { 40, 2, false };
+    layout[1] = { 42, 0, true };
+    layout[2] = { 44, 1, false };
+    layout[3] = { 46, 1, false };
+    const auto take = ksh::transcribeJam ({ { 1000.0, -1, 110, 62 }, { 1000.0, -1, 74, 46 }, { 1500.0, 0, 90 } },
+                                         3000.0, 120.0, 0, 0, 100, layout);
+    REQUIRE (take);
+    CHECK (take->droppedHits == 0);
+    CHECK (take->pitches[0] == -1);
+    CHECK (take->pattern[0][4].velocity == 90);
+    CHECK (take->pitches[1] == -1);
+    CHECK (take->pitches[2] == -1);
+    CHECK (take->pitches[3] == 46);
+    CHECK (take->pitches[4] == 62);
+}
+
 namespace
 {
 class FixedPlayHead final : public juce::AudioPlayHead

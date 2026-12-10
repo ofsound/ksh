@@ -112,7 +112,12 @@ namespace ksh::ui
                     {
                         setTempoOpen (true);
                         if (tempoOpen && tempoFader.isShowing())
-                            tempoFader.showTextBox();
+                        {
+                            tempoInput.setText (juce::String (juce::roundToInt (tempoFader.getValue())), false);
+                            tempoInput.setVisible (true);
+                            tempoInput.grabKeyboardFocus();
+                            tempoInput.selectAll();
+                        }
                     }
                     else
                         tempoButton.onClick();
@@ -126,7 +131,6 @@ namespace ksh::ui
         for (auto* component : std::array<juce::Component*, 4> { &tempoFader, &tempoDown, &tempoUp, &tapTempo })
             tempoOverlay.addAndMakeVisible (*component);
         tempoFader.setTitle ("Tempo BPM fader");
-        tempoFader.getProperties().set ("tempoReadout", true);
         tempoFader.setRange (minimumTempoBpm, maximumTempoBpm, 1);
         tempoFader.setTextValueSuffix (" BPM");
         tempoFader.setColour (juce::Slider::thumbColourId, Palette::text);
@@ -137,6 +141,23 @@ namespace ksh::ui
             tempoTaps = {};
             controller.command ("standalone_tempo", { juce::roundToInt (tempoFader.getValue()) }, "Change tempo");
         };
+        tempoOverlay.addChildComponent (tempoInput);
+        tempoInput.setTitle ("Enter tempo in BPM");
+        tempoInput.setFont (font (20.0f, true));
+        tempoInput.setJustification (juce::Justification::centred);
+        tempoInput.setInputRestrictions (3, "0123456789");
+        tempoInput.onEscapeKey = [this] { tempoInput.setVisible (false); };
+        const auto finishTempoInput = [this]
+        {
+            if (!tempoInput.isVisible())
+                return;
+            const auto input = tempoInput.getText();
+            tempoInput.setVisible (false);
+            if (input.isNotEmpty())
+                tempoFader.setValue (input.getIntValue(), juce::sendNotificationSync);
+        };
+        tempoInput.onReturnKey = finishTempoInput;
+        tempoInput.onFocusLost = finishTempoInput;
         tempoDown.setTitle ("Decrease tempo by 1 BPM");
         tempoUp.setTitle ("Increase tempo by 1 BPM");
         tempoDown.getProperties().set ("stepper", -1);
@@ -459,6 +480,7 @@ namespace ksh::ui
         compactPattern.getProperties().set ("patternBankNumber", usePhoneLayout);
         controls.setButtonText (usePhoneLayout ? juce::String() : "Settings");
         controls.getProperties().set ("icon", usePhoneLayout ? "menu" : "");
+        controls.getProperties().set ("darkSettingsButton", compact && auv3 && usePhoneLayout);
         controls.setTitle (usePhoneLayout ? "Open menu" : "Open controls");
         panelTabs[3].setButtonText (usePhoneLayout ? "Settings" : "View");
         panelTabs[4].setButtonText (usePhoneLayout ? "About" : "Help");
@@ -675,6 +697,11 @@ namespace ksh::ui
         channelClearFlash.cancel();
         setTempoOpen (false);
         panel = next;
+        if (panel == Panel::generate)
+        {
+            showPads.setToggleState (false, juce::dontSendNotification);
+            randomPanel.generatePattern();
+        }
         if (panel == Panel::midi)
             refreshCompactMidiMenu();
         if (next >= Panel::project && next <= Panel::midi && !phonePatternPanel())
@@ -860,7 +887,7 @@ namespace ksh::ui
         tempoTaps = {};
         tempoOpen = open;
         if (!open)
-            tempoFader.hideTextBox (false);
+            tempoInput.setVisible (false);
         tempoButton.getProperties().set ("tempoPopupOpen", open);
         tempoButton.repaint();
         tempoOverlay.setVisible (open);
@@ -878,11 +905,10 @@ namespace ksh::ui
         const bool wide = !layout.compactOnPhone;
         const int target = layout.compact ? 52 : Layout::touchTarget;
         const int inset = wide ? 20 : 12;
-        const int readoutHeight = wide ? 46 : 28;
         const int width = wide ? 460 : 340;
         const int gap = 8;
         const int popupGap = 16;
-        const int height = 2 * target + readoutHeight + gap + 2 * inset;
+        const int height = 2 * target + gap + 2 * inset;
         tempoOverlay.setBounds (getLocalBounds());
         tempoOverlay.triggerBounds = tempoOverlay.getLocalArea (&tempoButton, tempoButton.getLocalBounds());
         tempoOverlay.card = juce::Rectangle<int> (tempoOverlay.triggerBounds.getCentreX() - width / 2,
@@ -895,11 +921,11 @@ namespace ksh::ui
         tapTempo.getProperties().set ("controlButtonFontSize", target >= 60 ? 19.0f : 16.0f);
         tapTempo.setBounds (tapRow.withSizeKeepingCentre (2 * target, target));
         controlsRow.removeFromBottom (gap);
-        tempoDown.setBounds (controlsRow.removeFromLeft (target).withTrimmedTop (readoutHeight));
-        tempoUp.setBounds (controlsRow.removeFromRight (target).withTrimmedTop (readoutHeight));
+        tempoDown.setBounds (controlsRow.removeFromLeft (target));
+        tempoUp.setBounds (controlsRow.removeFromRight (target));
         tempoFader.getProperties().set ("wideTempoFader", wide);
-        tempoFader.setTextBoxStyle (juce::Slider::TextBoxAbove, false, wide ? 144 : 104, readoutHeight);
         tempoFader.setBounds (controlsRow.reduced (10, 0));
+        tempoInput.setBounds (controlsRow.withSizeKeepingCentre (96, target));
         tempoOverlay.repaint();
     }
 

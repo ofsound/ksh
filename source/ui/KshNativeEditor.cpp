@@ -601,7 +601,7 @@ namespace ksh::ui
             preview.showStepPopup (fillEmptySelection);
         };
         addChildComponent (scaleInspector);
-        scaleInspector.onDone = [this] { noteChooser.dismiss(); };
+        scaleInspector.onDismiss = [this] { noteChooser.dismiss(); };
         scaleInspector.onApply = [this] (const ScaleMapping& mapping, const juce::String& action)
         {
             if (!noteChooserMatches())
@@ -741,11 +741,7 @@ namespace ksh::ui
             if (jamTarget)
                 return;
             if (layout.compact)
-            {
-                if (showingCompactPadPreview())
-                    showPads.setToggleState (false, juce::dontSendNotification);
                 showPanel (panel == Panel::generate ? Panel::none : Panel::generate);
-            }
             else
                 showDesktopRandomizer (!layout.randomVisible);
         };
@@ -779,9 +775,13 @@ namespace ksh::ui
             }
             noteChooser.dismiss();
             preview.cancelGesture();
-            if (layout.compact && panel == Panel::generate)
+            if (showPads.getToggleState() && generate.getToggleState())
             {
-                showPanel (Panel::none);
+                controller.selected.reset();
+                if (layout.compact)
+                    showPanel (Panel::none);
+                else
+                    showDesktopRandomizer (false);
                 return;
             }
             if (layout.phoneRowControls)
@@ -1426,6 +1426,15 @@ namespace ksh::ui
                 controller.selected.reset (static_cast<size_t> (key));
         if (controller.selected.none())
             grid.copySelection = false;
+        if ((layout.compact ? panel == Panel::generate : layout.randomVisible) && grid.hasNewSelection())
+        {
+            // Keep the selection gesture active while the inspector changes.
+            if (layout.compact)
+                panel = Panel::none;
+            else
+                layout.randomVisible = false;
+            generate.setToggleState (false, juce::dontSendNotification);
+        }
         show16Rows.setToggleState (expandedRows, juce::dontSendNotification);
         randomPanel.setGeneratorRowLimit (rowLimit);
         if (jamTarget && (jamTarget->source != controller.source() || jamTarget->epoch != controller.state.documentEpoch))
@@ -1684,8 +1693,7 @@ namespace ksh::ui
         const int macroWidth = layout.wideMode ? 82 : 72;
         const int macroControlGap = layout.wideMode ? 12 : 6;
         const int macroGroupGap = layout.wideMode ? 38 : 22;
-        const int macrosLeft = layout.wideMode
-            ? (projectButtons[5].getRight() + patternLeft - (4 * macroWidth + 2 * macroControlGap + macroGroupGap)) / 2 : 366;
+        const int macrosLeft = projectButtons[5].getRight() + (layout.wideMode ? 28 : 20);
         swing.setBounds (macrosLeft, macroY, macroWidth, macroHeight);
         subdivision.setBounds (swing.getRight() + macroControlGap, macroY, macroWidth, macroHeight);
         showSwing.setBounds (subdivision.getRight() + 6 - target, 0, target, target);
@@ -1752,8 +1760,11 @@ namespace ksh::ui
         const int inspectorLeft = juce::roundToInt (layout.gridLeft()) - Layout::loopEdgeSpace;
         const juce::Rectangle<int> stepInspector (inspectorLeft, 8, rightEdge - inspectorLeft, layout.inspectorHeight() - 16);
         preview.setInspectorBounds (stepInspector, layout.wideMode);
-        randomPanel.setBounds (getLocalArea (&preview, stepInspector));
-        scaleInspector.setAreas (getLocalArea (&preview, stepInspector), {}, layout.wideMode);
+        const auto alternateInspector = layout.wideMode
+            ? stepInspector.withX ((getWidth() - Layout::wideInspectorWidth) / 2).withWidth (Layout::wideInspectorWidth)
+            : stepInspector;
+        randomPanel.setBounds (getLocalArea (&preview, alternateInspector));
+        scaleInspector.setAreas (getLocalArea (&preview, alternateInspector), {}, layout.wideMode);
         recordingStrip.setBounds (preview.getBounds());
         layoutRecordingPads();
         if (!layout.hasFooter())
@@ -2030,6 +2041,12 @@ namespace ksh::ui
         grid.cancelGesture();
         layout.randomVisible = visible;
         generate.setToggleState (visible, juce::dontSendNotification);
+        if (visible)
+        {
+            noteChooser.dismiss();
+            showPads.setToggleState (false, juce::dontSendNotification);
+            randomPanel.generatePattern();
+        }
         sync();
         if (isShowing())
             grabKeyboardFocus();
@@ -2244,7 +2261,9 @@ namespace ksh::ui
         const bool selecting = grid.isSelectMode() || controller.selected.any();
         const bool touch = layout.usesTouchInspector();
         const char* selectTip = touch
-            ? "Tap a step or drag across steps to select. Drag selected steps to move them. Use Copy in the inspector to duplicate by dragging."
+            ? (layout.compactOnPhone
+                ? "Tap a step or drag across steps to select. Use Copy in the inspector to duplicate by dragging."
+                : "Tap a step or drag across steps to select. Hold Select and drag selected steps to duplicate them.")
             : controller.keyboardModifiersEnabled
                 ? "Click a step or drag across steps to select. Drag selected steps to move them. Option-drag to copy. Use the inspector to edit the selection."
                 : layout.compact
@@ -2773,14 +2792,44 @@ namespace ksh::ui
     NativeEditor::JamInputRoll::JamInputRoll (const NativeEditor& owner) : editor (owner)
     {
         setTitle ("Jam input roll");
+        resetFlashes();
     }
 
     namespace { constexpr double jamFlashMs = 1800.0; }
 
     void NativeEditor::JamInputRoll::visibilityChanged()
     {
+        resetFlashes();
+    }
+
+    void NativeEditor::JamInputRoll::resetFlashes()
+    {
         flashes.clear();
         consumedHits = 0;
+        pitchPreviewRows.fill (-1);
+        nextPitchRow = 0;
+    }
+
+    int NativeEditor::JamInputRoll::previewRowForPitch (int pitch)
+    {
+        auto& row = pitchPreviewRows[static_cast<size_t> (pitch)];
+        if (row >= 0)
+            return row;
+        const auto& geometry = editor.layout;
+        const auto& channels = editor.controller.state.playback.channels;
+        const bool mini = editor.showingCompactPadPreview();
+        const int first = mini ? 0 : geometry.firstRow;
+        const int count = mini ? geometry.channels : geometry.visibleRows();
+        for (int visible = first; visible < first + count; ++visible)
+        {
+            const int channel = geometry.channelForRow (visible);
+            const auto& output = channels[static_cast<size_t> (channel)];
+            if (!output.controller && output.note == pitch)
+                return row = channel;
+        }
+        if (count > 0)
+            row = geometry.channelForRow (first + (nextPitchRow++ % count));
+        return row;
     }
 
     juce::Rectangle<float> NativeEditor::JamInputRoll::artworkForHit (int row, float progress) const
@@ -2804,16 +2853,19 @@ namespace ksh::ui
         const auto hits = editor.controller.processor.getJamHitsForUi();
         if (hits.size() < consumedHits)
         {
-            consumedHits = 0;
-            flashes.clear();
+            resetFlashes();
             repaint();
         }
         if (consumedHits == 0 && !hits.empty())
             repaint(); // Remove the waiting message.
         const auto now = juce::Time::getMillisecondCounterHiRes();
         for (const auto& hit : hits.subspan (consumedHits))
-            if (juce::isPositiveAndBelow (hit.row, Constants::maxChannels) && now - hit.timestampMs < jamFlashMs)
-                flashes.push_back ({ hit.row, hit.velocity, now, {} });
+        {
+            const int row = juce::isPositiveAndBelow (hit.pitch, static_cast<int> (pitchPreviewRows.size()))
+                ? previewRowForPitch (hit.pitch) : hit.row;
+            if (juce::isPositiveAndBelow (row, Constants::maxChannels) && now - hit.timestampMs < jamFlashMs)
+                flashes.push_back ({ row, hit.velocity, now, {} });
+        }
         consumedHits = hits.size();
         for (auto& flash : flashes)
         {
@@ -2906,13 +2958,27 @@ namespace ksh::ui
                 layout.firstStep = 0;
                 if (controller.applyJamTake (*take, target->source, target->epoch))
                 {
+                    if (const int rows = take->requiredRows(); rows > layout.rowLimit)
+                    {
+                        if (layout.compact)
+                            compactRows.setValue (rows, juce::sendNotificationSync);
+                        else
+                            show16Rows.onClick();
+                    }
                     // Link can start playback asynchronously on the audio thread.
                     jamPlayback = JamPlayback::starting;
                     processor.setStandaloneTransportPlaying (true);
                     globalFocusChanged (getCurrentlyFocusedComponent());
                     if (take->droppedHits > 0)
+                    {
+                        const auto omittedPitches = take->droppedPitches > 0
+                            ? juce::String (take->droppedPitches) + (take->droppedPitches == 1 ? " pitch exceeded the 16-row limit. "
+                                                                                           : " pitches exceeded the 16-row limit. ")
+                            : juce::String();
                         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Jam",
-                            juce::String (take->droppedHits) + " hits could not fit in the pattern.");
+                            omittedPitches + juce::String (take->droppedHits) + (take->droppedHits == 1 ? " note-on could not fit in the pattern."
+                                                                                                       : " note-ons could not fit in the pattern."));
+                    }
                 }
             }
             sync();
