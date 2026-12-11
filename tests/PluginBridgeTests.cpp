@@ -2033,6 +2033,56 @@ TEST_CASE ("Standalone metronome clicks at quarter notes across audio callbacks"
     CHECK (processor.getStandaloneMidiActivity() == 1);
 }
 
+TEST_CASE ("Standalone test kit plays fixed row samples from generated note attacks", "[plugin][test-kit]")
+{
+    const double sampleRate = GENERATE (44100.0, 48000.0);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (processor.hasTestKitAudio());
+    REQUIRE_FALSE (processor.isTestKitEnabled());
+    processor.setStandaloneMetronomeEnabled (false);
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 36 }));
+    constexpr int blockSize = 512;
+    processor.prepareToPlay (sampleRate, blockSize);
+    juce::AudioBuffer<float> audio (2, blockSize);
+    juce::MidiBuffer midi;
+
+    const auto sequence = [&] (int row, int velocity)
+    {
+        processor.setStandaloneTransportPlaying (false);
+        if (row == 1)
+            REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 1, 0, 0 }));
+        else
+            REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 0, 0 }));
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, row, 1, 1, velocity }));
+        processor.setStandaloneTransportPlaying (true);
+        midi.clear();
+        processor.processBlock (audio, midi);
+        CHECK (countNoteOns (midi) == 1);
+        CHECK (containsNoteOn (midi, 36));
+        return std::vector<float> (audio.getReadPointer (0), audio.getReadPointer (0) + blockSize);
+    };
+
+    sequence (1, 30);
+    CHECK (audio.getMagnitude (0, blockSize) == 0.0f);
+    processor.setTestKitEnabled (true);
+    const auto kick = sequence (1, 30);
+    CHECK (audio.getMagnitude (0, blockSize) > 0.01f);
+    CHECK (std::equal (kick.begin(), kick.end(), audio.getReadPointer (1)));
+    CHECK (sequence (1, 120) == kick);
+    CHECK (sequence (2, 30) != kick);
+
+    midi.clear();
+    processor.processBlock (audio, midi);
+    CHECK (countNoteOns (midi) == 0);
+    CHECK (audio.getMagnitude (0, blockSize) > 0.001f);
+    processor.setTestKitEnabled (false);
+    midi.clear();
+    processor.processBlock (audio, midi);
+    CHECK (audio.getMagnitude (0, blockSize) == 0.0f);
+}
+
 TEST_CASE ("Standalone metronome settings change the click independently of transport", "[plugin][metronome]")
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);

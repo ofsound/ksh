@@ -585,7 +585,7 @@ bool PluginProcessor::isMidiEffect() const
 
 double PluginProcessor::getTailLengthSeconds() const
 {
-    return 0.0;
+    return hasTestKitAudio() ? ksh::TestKit::tailSeconds : 0.0;
 }
 
 int PluginProcessor::getNumPrograms()
@@ -622,6 +622,8 @@ void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     recordingSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
     metronomeClickSample = juce::roundToInt (recordingSampleRate * 0.018);
     midiPlayback.prepare (recordingSampleRate);
+    if (hasTestKitAudio())
+        testKit.prepare (recordingSampleRate);
     recordingClockHistory.fill ({});
     recordingClockHistoryIndex = 0;
     linkRecordingStartMs = 0.0;
@@ -643,6 +645,7 @@ void PluginProcessor::releaseResources()
     if (standaloneMidiOutput != nullptr)
         standaloneMidiOutput->stop();
     midiPlayback.resetForAudioDeviceRestart();
+    testKit.reset();
 }
 
 void PluginProcessor::setStandaloneMidiOutput (ksh::StandaloneMidiOutput* output)
@@ -735,6 +738,13 @@ void PluginProcessor::renderStandaloneMetronome (juce::AudioBuffer<float>& buffe
 bool PluginProcessor::hasStandaloneTransport() const
 {
     return wrapperType == wrapperType_Standalone;
+}
+
+bool PluginProcessor::hasTestKitAudio() const
+{
+    // The Apple MIDI FX wrappers run in a MIDI slot without a usable audio output.
+    return wrapperType != wrapperType_AudioUnit && wrapperType != wrapperType_AudioUnitv3
+        && getTotalNumOutputChannels() > 0;
 }
 
 void PluginProcessor::setStandaloneTransportPlaying (bool shouldPlay, bool shareWithPeers)
@@ -916,7 +926,9 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         return;
     }
 
-    const auto macros = playbackMacrosForBlock (*snapshot);
+    auto macros = playbackMacrosForBlock (*snapshot);
+    if (const auto* mutes = performanceStepMutes.current(); mutes != nullptr && mutes->documentEpoch == snapshot->documentEpoch)
+        macros.stepMutes = mutes;
     const bool playbackReset = snapshot->documentEpoch != playbackDocumentEpoch;
     playbackDocumentEpoch = snapshot->documentEpoch;
     bool standaloneReset = standaloneTransportResetRequested.exchange (0, std::memory_order_acquire) != 0;
@@ -1032,6 +1044,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     {
         midiPlayback.releaseHeldNotes (midiOut);
         midiPlayback.reset (false);
+        testKit.reset();
     }
 
     if (stopAllNotes)
@@ -1044,6 +1057,11 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     }
 
     applyRecordingMonitors (ppqPosition, bpm, hostLoop);
+    std::optional<ksh::TestKit::Block> kitBlock;
+    if (isTestKitEnabled() && buffer.getNumChannels() > 0)
+        kitBlock.emplace (testKit, buffer);
+    else
+        testKit.reset();
     const auto playback = midiPlayback.processBlock (*snapshot,
                                                      ppqPosition,
                                                      bpm,
@@ -1054,7 +1072,10 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                                                      hostLoop,
                                                      recordingClockHistory[(recordingClockHistoryIndex - 1) % recordingClockHistory.size()].updatedMs,
                                                      std::nullopt, sync.firstPlaybackSample, &macros,
-                                                     playbackPageLoop.load (std::memory_order_relaxed));
+                                                     playbackPageLoop.load (std::memory_order_relaxed),
+                                                     kitBlock ? &*kitBlock : nullptr);
+    if (kitBlock)
+        kitBlock->finish();
 
     midiMessages.swapWith (midiOut);
     midiOut.clear();
@@ -1102,6 +1123,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 void PluginProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     buffer.clear();
+    testKit.reset();
     metronomeClickSample = juce::roundToInt (recordingSampleRate * 0.018);
     applyStandaloneMidiThru (midiMessages);
     midiPlayback.suspend (midiMessages);
@@ -2141,7 +2163,8 @@ bool PluginProcessor::queueRowAudition (int channelZeroBased, int velocity, doub
                                       ksh::clampInt (velocity, 1, 127),
                                       ksh::Constants::defaultMidiChannel,
                                       ksh::Constants::defaultNoteDurationMs,
-                                      0.0, timestampMs > 0.0 ? timestampMs : juce::Time::getMillisecondCounterHiRes() });
+                                      0.0, timestampMs > 0.0 ? timestampMs : juce::Time::getMillisecondCounterHiRes(),
+                                      channelZeroBased });
     return true;
 }
 

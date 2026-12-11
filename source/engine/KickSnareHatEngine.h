@@ -26,6 +26,7 @@ struct MidiNoteEvent
     int durationMs = Constants::defaultNoteDurationMs;
     double delayMs = 0.0;
     double timestampMs = 0.0; ///< UI audition arrival time; zero for engine-generated auditions.
+    int row = -1;             ///< Zero-based row that produced the note.
 };
 
 struct EngineCallbacks

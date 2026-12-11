@@ -6,6 +6,8 @@
 #include <variant>
 namespace ksh::ui
 {
+    class GridViewport;
+
     class PatternGrid : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
     {
     public:
@@ -59,9 +61,30 @@ namespace ksh::ui
         bool isSelectMode() const { return controller.shiftDown (modifiers); }
         bool hasNewSelection() const { return (controller.selected & ~displayedSelection).any(); }
         bool selectAllCells();
+        void setMuteMode (bool);
+        bool isMuteMode() const { return muteMode; }
 
     private:
+        friend class GridViewport;
         EditorController& controller;
+        GridViewport* viewport = nullptr;
+        bool zoomEditing = false;
+        bool muteMode = false, displayedMuteMode = false;
+        PerformanceStepMutes performanceMutes;
+        struct MuteGesture
+        {
+            juce::MouseInputSource pointer;
+            juce::Point<float> start, end;
+            Location anchor;
+            int source;
+            bool marquee = false;
+        };
+        std::optional<MuteGesture> muteGesture;
+        bool isMutableStep (Location) const;
+        void applyStepMutes (const Selection&, Location startCell);
+        void beginMuteGesture (const juce::MouseEvent&);
+        void dragMuteGesture (const juce::MouseEvent&);
+        void endMuteGesture (const juce::MouseEvent&);
         bool cyclePreviewVisible = false;
         void clearCyclePreview();
         juce::TimedCallback cyclePreviewTimer { [this] { clearCyclePreview(); } };
@@ -205,9 +228,10 @@ namespace ksh::ui
             PresetPress target;
             int index, value;
             bool scrubbing = false;
+            bool focused = false;
         };
         std::optional<SplitPress> splitPress;
-        bool beginSplitPress (const PresetPress&, int selectionDelay);
+        bool beginSplitPress (const PresetPress&, int selectionDelay, bool focused = false);
         void setSplitProbability (Location, int, int);
         void dragSplitValue (const juce::MouseEvent&);
         bool canClickCycleStrip (const juce::ModifierKeys&) const;
@@ -221,7 +245,11 @@ namespace ksh::ui
         double hoverMarkerStarted = 0.0;
         static constexpr float hoverRippleMaxRadius = 13.5f;
         static constexpr float hoverRippleStroke = 4.0f;
-        float hoverMarkerScale() const { return !layout.compact && !layout.usesTouchInspector() ? 2.0f : 1.0f; }
+        float hoverMarkerScale() const
+        {
+            const float size = !layout.compact && !layout.usesTouchInspector() ? 2.0f : 1.0f;
+            return size / juce::jmax (1.0f, getTransform().mat00);
+        }
         juce::TimedCallback hoverMarkerTimer { [this]
         {
             if (hoverEdge)
@@ -289,6 +317,7 @@ namespace ksh::ui
         int velocityAtY (float) const;
         std::optional<bool> loopHandleAt (juce::Point<float>) const;
         void updateCursor();
+        bool velocityEdgeGestureAllowed (const juce::ModifierKeys&) const;
         std::optional<VelocityEdge> velocityHintAt (juce::Point<float>) const;
         juce::Point<float> hoverMarkerPoint() const;
         std::optional<VelocityEdge> velocityEdgeAt (juce::Point<float>, bool touch = false) const;
@@ -306,5 +335,63 @@ namespace ksh::ui
         void clearHoverMarker();
         void prepareProbabilityLabels (float size);
         void timerCallback() override;
+    };
+
+    class GridViewport final : public juce::Component
+    {
+    public:
+        explicit GridViewport (PatternGrid&);
+        void setLayout (const Layout&);
+        bool canZoom() const;
+        bool isZoomed() const { return zoomed; }
+        bool hasZoomCanvas() const { return focusCells.any(); }
+        bool toggleZoom();
+        void resetZoom();
+        bool containsCell (Location) const;
+
+    private:
+        friend class PatternGrid;
+        struct Camera
+        {
+            float scale = 1.0f;
+            juce::Point<float> offset;
+        };
+
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        void visibilityChanged() override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+        bool beginPan (const juce::MouseEvent&);
+        bool dragPan (const juce::MouseEvent&);
+        bool endPan (const juce::MouseEvent&);
+        bool scrollPan (const juce::MouseEvent&, const juce::MouseWheelDetails&);
+        void panBy (juce::Point<float>);
+        void clearPan();
+        void layoutCanvas();
+        void applyCamera (Camera);
+        void animateTo (Camera);
+        void advanceAnimation();
+
+        PatternGrid& grid;
+        Layout base;
+        Selection focusCells;
+        int focusSource = -1;
+        uint64_t focusEpoch = 0;
+        bool zoomed = false, wholePattern = false;
+        struct Touch
+        {
+            int index;
+            juce::Point<float> position;
+        };
+        std::array<std::optional<Touch>, 2> panTouches;
+        Selection selectionBeforeTouch;
+        bool touchPanning = false;
+        std::optional<juce::Point<float>> mousePan;
+        Camera normalCamera, zoomCamera, camera, startCamera, endCamera;
+        double animationStart = 0.0;
+        juce::TimedCallback animation { [this] { advanceAnimation(); } };
     };
 }

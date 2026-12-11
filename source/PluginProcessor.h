@@ -127,6 +127,9 @@ public:
     /** Drain queued note-hit flashes to the native editor (safe on the message thread). */
     int emitPendingNoteHitsForUi();
     bool hasStandaloneTransport() const;
+    [[nodiscard]] bool hasTestKitAudio() const;
+    [[nodiscard]] bool isTestKitEnabled() const { return testKitEnabled.load (std::memory_order_relaxed); }
+    void setTestKitEnabled (bool enabled) { testKitEnabled.store (enabled, std::memory_order_relaxed); }
     // Message-thread services supplied by the standalone wrapper, never used by processBlock.
     std::function<void (juce::Component&)> showStandaloneMidiOutputMenu;
     std::function<juce::PopupMenu (juce::Component&)> standaloneMidiMenuItems;
@@ -164,6 +167,7 @@ public:
     }
     void setProjectUiScalePercent (int uiScalePercent);
     void setPlaybackPageLoop (ksh::PlaybackPageLoop loop) noexcept { playbackPageLoop.store (loop, std::memory_order_relaxed); }
+    void setPerformanceStepMutes (const ksh::PerformanceStepMutes& mutes) { performanceStepMutes.publish (mutes); }
     void setPatternRecordingEnabled (bool shouldRecord, int source);
     [[nodiscard]] bool isPatternRecordingEnabled() const;
     void setPatternRecordingQuantized (bool);
@@ -323,6 +327,8 @@ private:
     KshUiBridge uiBridge;
     ksh::KickSnareHatEngine engine;
     ksh::MidiPlaybackRunner midiPlayback;
+    ksh::TestKit testKit;
+    std::atomic<bool> testKitEnabled { false };
     static_assert (std::atomic<ksh::PlaybackPageLoop>::is_always_lock_free);
     std::atomic<ksh::PlaybackPageLoop> playbackPageLoop {};
 
@@ -343,6 +349,7 @@ private:
     ksh::PlaybackMacros playbackMacrosForBlock (const ProcessorPlaybackSnapshot&) const;
     const std::unique_ptr<RealtimeMailbox<ProcessorPlaybackSnapshot>> playbackMailbox =
         std::make_unique<RealtimeMailbox<ProcessorPlaybackSnapshot>>();
+    RealtimeMailbox<ksh::PerformanceStepMutes> performanceStepMutes;
     unsigned long lastPublishedSnapshotVersion = 0; // message-thread only
     uint64_t patternSelectionRevision = 0; // engineStateMutex
     uint64_t playbackDocumentEpoch = 1; // audio-thread only

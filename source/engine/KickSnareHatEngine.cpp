@@ -1051,7 +1051,9 @@ std::optional<MidiNoteEvent> KickSnareHatEngine::auditionChannel (int channel)
         CellDefaults::velocity,
         Constants::defaultMidiChannel,
         Constants::defaultNoteDurationMs,
-        0.0
+        0.0,
+        0.0,
+        channel
     };
 
     if (callbacks.emitNote)

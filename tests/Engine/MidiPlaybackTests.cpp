@@ -95,6 +95,45 @@ TEST_CASE ("Page loops repeat only visible MIDI steps and respect row direction"
     CHECK (hits == expected);
 }
 
+TEST_CASE ("Performance step mutes silence queued roll and CC hits while clocks keep advancing", "[engine][mute-mode]")
+{
+    EngineFixture fixture;
+    fixture.clearAll();
+    fixture.engine.setChannelCount (2);
+    fixture.engine.setStepCount (4);
+    fixture.engine.setChannelLoopLength (0, 4);
+    fixture.engine.setChannelLoopLength (1, 4);
+    fixture.engine.setRate ("16n");
+    fixture.engine.setChannelController (1, true, 74, 4);
+    fixture.engine.setCell (0, 0, 0, Cell { .enabled = true, .velocity = 90, .cycle = 2, .cycleMask = 3, .roll = 3 });
+    fixture.engine.setCell (0, 1, 0, Cell { .enabled = true, .roll = 3, .ccValue = 55 });
+    auto snapshot = fixture.engine.makePlaybackSnapshot();
+    PerformanceStepMutes mutes;
+    snapshot.stepMutes = &mutes;
+    MidiPlaybackRunner runner;
+    runner.prepare (48000.0);
+    const auto first = runPlaybackBlock (runner, snapshot, 0.0, 120.0, true, 500);
+    CHECK (countNoteOns (first.midi) == 1);
+    CHECK (first.cycleVisitCount == 2);
+
+    mutes.patterns[0].set (0).set (Constants::maxSteps);
+    const auto pendingRoll = runPlaybackBlock (runner, snapshot, 500.0 / 24000.0, 120.0, true, 5500);
+    CHECK (countNoteOns (pendingRoll.midi) == 0);
+    for (const auto event : pendingRoll.midi)
+        CHECK_FALSE (event.getMessage().isController());
+    runPlaybackBlock (runner, snapshot, 0.25, 120.0, true, 18000);
+    const auto mutedVisit = runPlaybackBlock (runner, snapshot, 1.0, 120.0, true, 6000);
+    CHECK (mutedVisit.cycleVisitCount == 2);
+    CHECK (mutedVisit.cycleVisits[0].cycleStep == 2);
+    CHECK (mutedVisit.midi.isEmpty());
+
+    mutes.patterns[0].reset();
+    runPlaybackBlock (runner, snapshot, 1.25, 120.0, true, 18000);
+    const auto restored = runPlaybackBlock (runner, snapshot, 2.0, 120.0, true, 6000);
+    CHECK (restored.cycleVisits[0].cycleStep == 1);
+    CHECK (countNoteOns (restored.midi) == 3);
+}
+
 TEST_CASE ("CC rows send zero and glide independently of note playback and block size", "[engine][transport][cc]")
 {
     const bool glide = GENERATE (false, true);
@@ -971,6 +1010,111 @@ TEST_CASE ("midi playback applies an inspector cycle pattern independently to mu
     }
 
     REQUIRE (hitSteps == std::vector<int> { 18, 19, 20, 21 });
+}
+
+TEST_CASE ("Probability only fires on the fourth visit of cycle-gated steps", "[engine][transport][cycle]")
+{
+    const int rowLength = GENERATE (4, 16);
+    const bool split = GENERATE (false, true);
+    EngineFixture fixture;
+    fixture.clearAll();
+    fixture.engine.setChannelCount (1);
+    fixture.engine.setStepCount (16);
+    fixture.engine.setChannelLoopLength (0, rowLength);
+    fixture.engine.setGenerationMode (GenerationMode::staticSource);
+    fixture.engine.setRate ("16n");
+
+    for (int step = 0; step < 4; ++step)
+    {
+        Cell cell { .enabled = true, .probability = 75, .cycle = 4, .cycleMask = 0b1000 };
+        if (split)
+        {
+            cell = Cell { .enabled = true, .roll = 2 };
+            for (int part = 0; part < cell.roll; ++part)
+            {
+                auto& gate = cell.splitGates[static_cast<size_t> (part)];
+                gate.setCycle (4, 0b1000);
+                gate.setProbability (75);
+            }
+        }
+        fixture.engine.setCell (0, 0, step, cell);
+    }
+
+    const auto snapshot = fixture.engine.makePlaybackSnapshot();
+    MidiPlaybackRunner runner;
+    runner.prepare (48000.0);
+    constexpr int stepSamples = 6000;
+    constexpr int blockSize = 503;
+    const int rowSamples = rowLength * stepSamples;
+    const int endSample = 16 * 4 * stepSamples;
+    int hits = 0;
+    for (int start = 0; start < endSample; start += blockSize)
+    {
+        const auto block = runPlaybackBlock (runner, snapshot, start / 24000.0, 120.0, true,
+                                             std::min (blockSize, endSample - start));
+        for (const auto event : block.midi)
+            if (event.getMessage().isNoteOn())
+            {
+                const int rowPass = (start + event.samplePosition) / rowSamples + 1;
+                CHECK (rowPass % 4 == 0);
+                ++hits;
+            }
+    }
+    CHECK (hits > 0);
+}
+
+TEST_CASE ("Returning mid-loop to a pattern resumes each step's cycle phase", "[engine][transport][cycle]")
+{
+    const bool midiLaunch = GENERATE (false, true);
+    EngineFixture fixture;
+    fixture.clearAll();
+    fixture.engine.setChannelCount (1);
+    fixture.engine.setGenerationMode (GenerationMode::staticSource);
+    for (int source : { 1, 0 })
+    {
+        fixture.engine.setStaticSource (source);
+        fixture.engine.setStepCount (2);
+        fixture.engine.setChannelLoopLength (0, 2);
+        fixture.engine.setRate ("16n");
+    }
+    for (int step = 0; step < 2; ++step)
+        fixture.engine.setCell (0, 0, step, Cell { .enabled = true, .probability = 75, .cycle = 4, .cycleMask = 0b1000 });
+    fixture.engine.setCell (1, 0, 1, Cell { .enabled = true, .velocity = 32 });
+
+    MidiPlaybackRunner runner;
+    runner.prepare (48000.0);
+    std::vector<int> patternOnePhases;
+    std::vector<int> patternOneHits;
+    for (int step = 0; step < 10; ++step)
+    {
+        CAPTURE (midiLaunch, step);
+        // Leave after the first step's third visit and return before its fourth.
+        const int selection = step == 5 ? 1 : step == 6 ? 0 : -1;
+        MidiPatternSelectionBlock selections;
+        if (selection >= 0)
+        {
+            if (midiLaunch)
+                selections.add (0, selection);
+            else
+                fixture.engine.setStaticSource (selection);
+        }
+
+        juce::MidiBuffer midi;
+        const auto played = runner.processBlock (fixture.engine.makePlaybackSnapshot(), step * 0.25, 120.0, true, 6000, midi, selections);
+        REQUIRE (played.cycleVisitCount == 1);
+        const auto& visit = played.cycleVisits[0];
+        CHECK (visit.source == (step == 5 ? 2 : 1));
+        if (visit.source == 1)
+        {
+            patternOnePhases.push_back (visit.cycleStep);
+            if (countNoteOns (midi) > 0)
+                patternOneHits.push_back (step);
+        }
+        if (midiLaunch && selection >= 0)
+            fixture.engine.setStaticSource (selection);
+    }
+    CHECK (patternOnePhases == std::vector { 1, 1, 2, 2, 3, 4, 3, 1, 4 });
+    CHECK (patternOneHits == std::vector { 6, 9 });
 }
 
 TEST_CASE ("cycle feedback reports inactive turns without emitting notes", "[engine][transport]")

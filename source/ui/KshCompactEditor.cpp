@@ -232,6 +232,8 @@ namespace ksh::ui
         grid.scrollRows = [this] (int delta) { scrollGridRows (delta); };
         grid.revealKeyboardCell = [this] (Location location)
         {
+            if (gridViewport.hasZoomCanvas())
+                gridViewport.resetZoom();
             layout.firstRow = layout.firstRowToReveal (location.channel);
             if (!layout.stepVisible (location.step))
             {
@@ -519,6 +521,7 @@ namespace ksh::ui
         styleMenuButton (rowOrder, phoneMenu::rows);
         styleMenuButton (show16Rows, phoneMenu::grid);
         styleMenuButton (lockScale, phoneMenu::lock);
+        styleMenuButton (useTestKit, phoneMenu::twoNotes);
         styleMenuButton (compactAccent, phoneMenu::palette);
         styleMenuButton (metronomeOptions, phoneMenu::metronome, "Metronome sound");
         styleMenuButton (midiOutput, phoneMenu::midi, "MIDI");
@@ -569,7 +572,7 @@ namespace ksh::ui
             for (auto* control : std::initializer_list<juce::Component*> {
                      &projectHeader, &swing, &subdivision, &showSwing, &velocityHumanize, &timingHumanize, &mutePattern,
                      &velocityLayer, &chanceLayer, &selectMode, &undoButton, &redoButton, &rate, &steps, &clear,
-                     &left, &right, &recordQuantize, &record, &showPads, &generate, &grid })
+                     &left, &right, &recordQuantize, &record, &showPads, &generate, &gridViewport, &zoomSelection })
                 control->setVisible (true);
             for (auto& button : projectButtons)
                 button.setVisible (true);
@@ -577,7 +580,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &show16Rows, &lockScale, &transparentInspector, &compactRows, &rowZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &show16Rows, &lockScale, &useTestKit, &transparentInspector, &compactRows, &rowZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -607,6 +610,8 @@ namespace ksh::ui
 
     void NativeEditor::scrollGridRows (int delta)
     {
+        if (gridViewport.hasZoomCanvas())
+            return;
         const int next = juce::jlimit (0, layout.maxFirstRow(), layout.firstRow + delta);
         if (next == layout.firstRow)
             return;
@@ -672,7 +677,7 @@ namespace ksh::ui
         const int top = juce::roundToInt (layout.gridY() + layout.cellsY());
         const int bottom = juce::roundToInt (layout.gridY() + layout.cellsY()
                                            + (layout.visibleRows() - 1) * layout.rowHeight() + layout.cellHeight());
-        rowScroll.setBounds (grid.getRight() - width, top, width, bottom - top);
+        rowScroll.setBounds (gridViewport.getRight() - width, top, width, bottom - top);
     }
 
     void NativeEditor::cancelCompactGestures()
@@ -1272,6 +1277,7 @@ namespace ksh::ui
                 { velocityLayer, 46 },
                 { chanceLayer, 54, false },
                 { selectMode, 54, false },
+                { zoomSelection, buttonWidth, false },
                 { page, groupedHeader ? 0 : 34 },
                 { undoButton, 38 },
                 { redoButton, 38, false },
@@ -1337,20 +1343,21 @@ namespace ksh::ui
             }
             if (!phone)
             {
-                place (compactPattern, 6, toolbarY, 108, toolbarHeight);
-                place (velocityLayer, 120, toolbarY, 46, toolbarHeight);
-                place (chanceLayer, 166, toolbarY, 54, toolbarHeight);
-                place (selectMode, 222, toolbarY, 48, toolbarHeight);
+                place (compactPattern, 6, toolbarY, 104, toolbarHeight);
+                place (velocityLayer, 114, toolbarY, 45, toolbarHeight);
+                place (chanceLayer, 159, toolbarY, 49, toolbarHeight);
+                place (selectMode, 208, toolbarY, 45, toolbarHeight);
                 if (controller.selected.any() || controller.shiftDown ({}))
                 {
-                    place (deselect, 275, toolbarY, 40, toolbarHeight);
+                    place (deselect, 253, toolbarY, 34, toolbarHeight);
                     if (controller.selected.any() && !layout.usesTouchInspector())
-                        place (duplicate, 319, toolbarY, 42, toolbarHeight);
+                        place (duplicate, 287, toolbarY, 34, toolbarHeight);
                 }
+                place (zoomSelection, 321, toolbarY, 34, toolbarHeight);
                 if (multiplePages)
-                    place (page, 366, toolbarY, 36, toolbarHeight);
-                place (undoButton, 404, toolbarY, 28, toolbarHeight);
-                place (redoButton, 432, toolbarY, 28, toolbarHeight);
+                    place (page, 355, toolbarY, 34, toolbarHeight);
+                place (undoButton, 389, toolbarY, 28, toolbarHeight);
+                place (redoButton, 417, toolbarY, 28, toolbarHeight);
                 if (layout.standalone)
                 {
                     int edge = w - 6;
@@ -1405,7 +1412,9 @@ namespace ksh::ui
             }
             const bool showJamRoll = !projectDialog && jamTarget.has_value();
             const juce::Rectangle<int> gridBounds { 0, juce::roundToInt (layout.gridY()), gridAreaWidth, juce::roundToInt (layout.gridHeight()) };
-            place (grid, gridBounds.getX(), gridBounds.getY(), gridBounds.getWidth(), gridBounds.getHeight());
+            place (gridViewport, gridBounds.getX(), gridBounds.getY(), gridBounds.getWidth(), gridBounds.getHeight());
+            if (layout.compactGridZen && gridViewport.isZoomed())
+                place (zoomSelection, 4, 2, 42, 36);
             if (showJamRoll)
                 place (jamInputRoll, gridBounds.getX(), gridBounds.getY(), gridBounds.getWidth(), gridBounds.getHeight());
             if (layout.phoneRowControls || layout.maxFirstRow() > 0)
@@ -1415,11 +1424,14 @@ namespace ksh::ui
             }
             if (rowSettings)
             {
-                const auto area = grid.getBounds();
-                const auto opener = grid.rowSettingsButton (selectedChannel).getBounds();
+                const auto area = gridViewport.getBounds();
+                const auto& opener = grid.rowSettingsButton (selectedChannel);
                 channelOverlay.rowOpeners.clear();
                 for (int row = layout.firstRow; row <= layout.lastVisibleRow(); ++row)
-                    channelOverlay.rowOpeners.add (grid.rowSettingsButton (layout.channelForRow (row)).getBounds());
+                {
+                    const auto& button = grid.rowSettingsButton (layout.channelForRow (row));
+                    channelOverlay.rowOpeners.add (gridViewport.getLocalArea (&button, button.getLocalBounds()));
+                }
                 channelOverlay.card = area.withZeroOrigin().reduced (8, 4).withLeft (opener.getRight() + 12);
                 channelOverlay.setBounds (area);
                 channelOverlay.toFront (false);
@@ -1523,6 +1535,8 @@ namespace ksh::ui
                 place (transparentInspector, 28, 292, 208, 44);
                 place (recordOptions, 580, 292, 206, 44);
                 place (colorPresets, 28, 342, 208, 44);
+                if (controller.processor.hasTestKitAudio())
+                    place (useTestKit, 255, 342, 208, 44);
                 if (layout.standalone && (controller.processor.showStandaloneMidiOutputMenu || controller.processor.standaloneMidiMenuItems))
                     place (midiOutput, 255, 292, 300, 44);
                 break;
@@ -1617,10 +1631,12 @@ namespace ksh::ui
                 place (lockScale, leftControls.removeFromTop (rowStride).withHeight (buttonHeight));
                 if (layout.standalone)
                 {
-                    auto metronomeRow = leftControls.withHeight (buttonHeight);
+                    auto metronomeRow = leftControls.removeFromTop (rowStride).withHeight (buttonHeight);
                     place (metronome, metronomeRow.removeFromLeft (buttonHeight));
                     place (metronomeOptions, metronomeRow.withTrimmedLeft (8));
                 }
+                if (controller.processor.hasTestKitAudio())
+                    place (useTestKit, leftControls.withHeight (buttonHeight));
                 place (recordOptions, menu.left.reduced (14).removeFromBottom (buttonHeight));
 
                 row (rightControls.removeFromTop (rowStride).withHeight (buttonHeight), { &compactRows, &rowZoom });

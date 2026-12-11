@@ -448,6 +448,15 @@ namespace ksh::ui
             target.setScaleLocked (!target.isScaleLocked());
             lockScale.setToggleState (target.isScaleLocked(), juce::dontSendNotification);
         };
+        addChildComponent (useTestKit);
+        useTestKit.setTitle (useTestKit.getButtonText());
+        useTestKit.setToggleable (true);
+        useTestKit.onClick = [this]
+        {
+            auto& target = controller.processor;
+            target.setTestKitEnabled (!target.isTestKitEnabled());
+            useTestKit.setToggleState (target.isTestKitEnabled(), juce::dontSendNotification);
+        };
         rowOrder.setTitle ("Reverse row order");
         rowOrder.onClick = [this]
         {
@@ -477,7 +486,7 @@ namespace ksh::ui
         setOpaque (true);
         setWantsKeyboardFocus (true);
         addMouseListener (this, true);
-        addAndMakeVisible (grid);
+        addAndMakeVisible (gridViewport);
         grid.rowTriggered = [this] (int channel) { triggerPad (channel); };
         grid.trackColourRequested = [this] (int channel, juce::Component& track)
         {
@@ -893,9 +902,12 @@ namespace ksh::ui
             button->onClick = [this, button]
             {
                 controller.commit();
-                controller.selected.reset();
                 controller.layer = button == &velocityLayer ? Layer::velocity : Layer::chance;
-                controller.selectLatched = false;
+                if (!gridViewport.hasZoomCanvas())
+                {
+                    controller.selected.reset();
+                    controller.selectLatched = false;
+                }
                 sync();
             };
         chanceLayer.pressed = [this] (const juce::MouseEvent& e)
@@ -1021,6 +1033,10 @@ namespace ksh::ui
         settings.onClick = [this] { settingsMenu(); };
         dc.setTitle ("Channel colors");
         settings.getProperties().set ("footerControl", true);
+        addAndMakeVisible (zoomSelection);
+        zoomSelection.setComponentID ("zoomToSelection");
+        zoomSelection.getProperties().set ("icon", "zoomSelection");
+        zoomSelection.onClick = [this] { toggleGridZoom(); };
         scale.getProperties().set ("footerControl", true);
         scale.onChange = [this] (int v) { controller.processor.setProjectUiScalePercent (v); if (preferredSizeChanged) preferredSizeChanged(); };
         controller.changed = [this] { sync(); };
@@ -1222,8 +1238,13 @@ namespace ksh::ui
                 auto dim = cells;
                 if (!layout.compact && controller.source() >= 0)
                     dim = dim.expanded (static_cast<float> (Layout::loopEdgeSpace), (layout.rowHeight() - layout.cellHeight()) * 0.5f);
-                cells = getLocalArea (&grid, cells.getIntersection (bounds));
-                dimBounds = getLocalArea (&grid, dim.getIntersection (bounds));
+                if (gridViewport.hasZoomCanvas())
+                    cells = dimBounds = getLocalArea (&gridViewport, gridViewport.getLocalBounds().toFloat());
+                else
+                {
+                    cells = getLocalArea (&grid, cells.getIntersection (bounds));
+                    dimBounds = getLocalArea (&grid, dim.getIntersection (bounds));
+                }
             }
             else
                 cells.translate (0.0f, layout.gridY());
@@ -1258,6 +1279,8 @@ namespace ksh::ui
     void NativeEditor::setStepPageRange (int firstPage, int pageSpan)
     {
         grid.cancelGesture();
+        if (gridViewport.hasZoomCanvas())
+            gridViewport.resetZoom();
         layout.firstStep = firstPage * Layout::compactStepsPerPage;
         if (layout.compact)
             layout.compactStepPageSpan = juce::jlimit (1, layout.stepPageCount(), pageSpan);
@@ -1296,6 +1319,8 @@ namespace ksh::ui
 
     void NativeEditor::updateStepFollow()
     {
+        if (gridViewport.hasZoomCanvas())
+            return;
         const int step = controller.playingStep - 1;
         const int playingPage = step < 0 ? -1 : step / Layout::compactStepsPerPage;
         if (manualPlaybackPage != playingPage)
@@ -1312,6 +1337,35 @@ namespace ksh::ui
         const int first = Layout::firstPageContaining (playingPage, span, layout.stepPageCount());
         layout.firstStep = first * Layout::compactStepsPerPage;
         sync();
+    }
+
+    bool NativeEditor::toggleGridZoom()
+    {
+        if (!grid.isVisible() || jamTarget || isProjectDialogOpen() || noteChooser.isVisible() || tempoOpen
+            || patternPicker.isVisible() || stepPagerOverlay.isVisible() || gridLengthOverlay.isVisible()
+            || (layout.compact && (panel != Panel::none || showingPhoneChannelSettings())) || !gridViewport.toggleZoom())
+            return false;
+
+        if (!gridViewport.isZoomed())
+        {
+            const int step = controller.playingStep - 1;
+            manualPlaybackPage = step < 0 ? -1 : step / Layout::compactStepsPerPage;
+        }
+        if (grid.isShowing())
+            grid.grabKeyboardFocus();
+        sync();
+        return true;
+    }
+
+    void NativeEditor::syncGridZoomButton()
+    {
+        const bool zoomed = gridViewport.isZoomed();
+        const bool enabled = gridViewport.canZoom() && !jamTarget;
+        zoomSelection.setEnabled (enabled);
+        zoomSelection.setToggleState (zoomed, juce::dontSendNotification);
+        const juce::String action = zoomed ? "Zoom Out" : "Zoom to Selection";
+        zoomSelection.setTitle (action);
+        zoomSelection.setTooltip (enabled ? action + (layout.standalone ? " (Z)" : "") : juce::String ("Select cells to zoom"));
     }
 
     void NativeEditor::sync()
@@ -1440,7 +1494,7 @@ namespace ksh::ui
         if (jamTarget && (jamTarget->source != controller.source() || jamTarget->epoch != controller.state.documentEpoch))
             cancelJam();
         syncJamButton();
-        generate.setEnabled (!jamTarget);
+        generate.setEnabled (!jamTarget && !grid.isMuteMode());
         record.setEnabled (controller.source() >= 0 && !jamTarget);
         record.setToggleState (controller.processor.isPatternRecordingEnabled(), juce::dontSendNotification);
         record.setTooltip (!layout.standalone ? "Record incoming MIDI or play the pads"
@@ -1448,15 +1502,20 @@ namespace ksh::ui
         syncMidiOutput();
         midiOutput.setVisible (layout.standalone && controller.processor.showStandaloneMidiOutputMenu && !layout.compact);
         settings.setVisible (!layout.compact);
+        if (layout.compact && grid.isMuteMode())
+            grid.setMuteMode (false);
+        selectMode.setEnabled (!grid.isMuteMode());
         if (!layout.compact)
             for (auto* button : { &dc, &cellDisplay, &rowOrder })
                 button->setVisible (false);
         layout.firstRow = juce::jlimit (0, layout.maxFirstRow(), layout.firstRow);
-        grid.layout = layout;
+        gridViewport.setLayout (layout);
         compactRows.setValue (preferredCompactRows, juce::dontSendNotification);
         rowZoom.setRange (4, juce::jmax (5, layout.channels), 1);
         rowZoom.setEnabled (layout.channels > 4);
         rowZoom.setValue (layout.compactVisibleRows, juce::dontSendNotification);
+        rowScroll.setEnabled (!gridViewport.isZoomed());
+        rowScroll.setAlpha (gridViewport.isZoomed() ? 0.0f : 1.0f);
         rowScroll.setRangeLimits (0, layout.channels, juce::dontSendNotification);
         rowScroll.setCurrentRange (layout.firstRow, layout.visibleRows(), juce::dontSendNotification);
         const int source = controller.source();
@@ -1505,10 +1564,12 @@ namespace ksh::ui
         }
         updatePatternButtons();
         updateLayerHeading();
-        for (auto* b : { &clear, &left, &right, &rate, static_cast<juce::TextButton*> (&recordQuantize) })
+        for (auto* b : { &clear, &left, &right })
+            b->setEnabled (controller.source() >= 0 && !grid.isMuteMode());
+        for (auto* b : { &rate, static_cast<juce::TextButton*> (&recordQuantize) })
             b->setEnabled (controller.source() >= 0);
         play.setEnabled (!jamTarget);
-        steps.setEnabled (controller.source() >= 0);
+        steps.setEnabled (controller.source() >= 0 && !grid.isMuteMode());
         gridLengthButton.setEnabled (controller.source() >= 0);
         gridLengthButton.setButtonText (juce::String (p.stepCount) + " steps");
         if (gridLengthOverlay.isVisible() && (gridLengthSource != controller.source() || gridLengthEpoch != controller.state.documentEpoch))
@@ -1563,6 +1624,7 @@ namespace ksh::ui
         modifierToggle.setToggleState (controller.keyboardModifiersEnabled, juce::dontSendNotification);
         rowOrder.setToggleState (layout.reverseRows, juce::dontSendNotification);
         lockScale.setToggleState (controller.processor.isScaleLocked(), juce::dontSendNotification);
+        useTestKit.setToggleState (controller.processor.isTestKitEnabled(), juce::dontSendNotification);
         projectHeader.setProjectName (controller.processor.hasUnsupportedProjectVersion() ? juce::String ("Unsupported project version")
                                                                                          : controller.processor.getProjectName());
         projectBrowser.refreshCurrentProject();
@@ -1592,11 +1654,12 @@ namespace ksh::ui
             recordingStrip.setVisible (padsVisible);
             preview.setVisible (!padsVisible);
             randomPanel.setVisible (generating);
-            grid.setVisible (true);
+            gridViewport.setVisible (true);
             jamInputRoll.setVisible (jamTarget.has_value());
             rowScroll.setVisible (layout.maxFirstRow() > 0);
         }
         grid.sync();
+        syncGridZoomButton();
         preview.sync();
         randomPanel.sync();
         if (layout.compact)
@@ -1653,8 +1716,11 @@ namespace ksh::ui
             value->captionInset = 3;
         }
         midiOutput.getProperties().set ("insetFooterArtwork", !layout.compact);
-        settings.getProperties().set ("footerControl", !layout.settingsInHeader);
-        settings.getProperties().set ("insetFooterArtwork", !layout.compact && !layout.settingsInHeader);
+        for (auto* button : { &settings, &zoomSelection })
+        {
+            button->getProperties().set ("footerControl", layout.hasFooter());
+            button->getProperties().set ("insetFooterArtwork", layout.hasFooter());
+        }
         settings.getProperties().set ("patternCellBackground", layout.settingsInHeader);
         scale.getProperties().set ("insetFooterArtwork", !layout.compact);
         for (auto* button : std::array<juce::TextButton*, 8> { &generate, &jamButton, &showPads, &record, &recordQuantize, &left, &right, &clear })
@@ -1725,7 +1791,13 @@ namespace ksh::ui
         selectMode.setBounds (chanceLayer.getRight() - 1, inputY, modeWidth, target);
         layerHint.setBounds (velocityLayer.getBounds().getUnion (selectMode.getBounds())
                                  .withTrimmedLeft (60).withY (inputY - 22).withHeight (20));
-        undoButton.setBounds (selectMode.getRight() + (layout.wideMode ? 26 : 14), inputY, target, target);
+        int historyX = selectMode.getRight() + (layout.wideMode ? 26 : 14);
+        if (layout.settingsInHeader)
+        {
+            zoomSelection.setBounds (historyX, inputY, target, target);
+            historyX = zoomSelection.getRight();
+        }
+        undoButton.setBounds (historyX, inputY, target, target);
         redoButton.setBounds (undoButton.getRight() - 1, inputY, target, target);
         const int divisionWidth = juce::jmax (layout.wideMode ? 160 : 144, rateControlWidth());
         rate.setBounds (rightEdge - divisionWidth, inputY, divisionWidth, target);
@@ -1751,8 +1823,8 @@ namespace ksh::ui
         generate.setBounds ((layout.standalone ? jamButton : showPads).getX() - actionGap - target, inputY, target, target);
         if (pagerWidth > 0)
             stepPager.setBounds (redoButton.getRight() + 6, inputY, pagerWidth, target);
-        grid.setBounds (0, juce::roundToInt (layout.gridY()), getWidth(), juce::roundToInt (layout.gridHeight()));
-        jamInputRoll.setBounds (grid.getBounds());
+        gridViewport.setBounds (0, juce::roundToInt (layout.gridY()), getWidth(), juce::roundToInt (layout.gridHeight()));
+        jamInputRoll.setBounds (gridViewport.getBounds());
         layoutRowScroll();
         rowScroll.setVisible (layout.maxFirstRow() > 0);
         syncNoteChooserGrid();
@@ -1789,6 +1861,7 @@ namespace ksh::ui
                 footerRight -= 6;
             placeFooter (stepPager, StepPager::widthForPages (layout.stepPageCount()));
         }
+        placeFooter (zoomSelection);
         footerHelp.setBounds (projectLeft, footerControlY, footerRight - 2 * projectLeft, target);
         footerJamPad.setBounds (footerHelp.getBounds());
     }
@@ -1913,7 +1986,7 @@ namespace ksh::ui
             text (g, label, bounds.withY (steps.getY()).withHeight (18).toFloat(),
                   steps.captionFontSize, Palette::muted, true, juce::Justification::centredLeft);
         };
-        toolbarCaption ("Mode", velocityLayer.getBounds().getUnion (selectMode.getBounds()));
+        toolbarCaption (grid.isMuteMode() ? "Mute Mode" : "Mode", velocityLayer.getBounds().getUnion (selectMode.getBounds()));
         toolbarCaption ("Undo", undoButton.getBounds().getUnion (redoButton.getBounds()));
         toolbarCaption ("Generate", generate.getBounds().withRight ((layout.standalone ? jamButton : showPads).getX()));
         if (layout.standalone)
@@ -1979,7 +2052,7 @@ namespace ksh::ui
             if (!inside)
                 showPanel (Panel::none);
         }
-        if (event.originalComponent == &grid && event.mods.isLeftButtonDown())
+        if (event.originalComponent == &grid && event.mods.isLeftButtonDown() && !grid.isMuteMode())
             preview.commitPendingCycleEdit();
         if (event.originalComponent != &grid)
             grid.finishVelocityDrawing();
@@ -1991,7 +2064,8 @@ namespace ksh::ui
         // Child listeners receive clicks on nested labels and editors too.
         // Keep selection available to every control that can act on it.
         for (auto* component = event.originalComponent; component != nullptr && component != this && isParentOf (component); component = component->getParentComponent())
-            if (component == &grid || component == &stepPager || dynamic_cast<juce::Button*> (component) != nullptr
+            if (component == &grid || (component == &gridViewport && gridViewport.hasZoomCanvas())
+                || component == &stepPager || dynamic_cast<juce::Button*> (component) != nullptr
                 || dynamic_cast<ValueControl*> (component) != nullptr
                 || dynamic_cast<CycleEditor*> (component) != nullptr
                 || dynamic_cast<juce::TextEditor*> (component) != nullptr
@@ -2097,6 +2171,8 @@ namespace ksh::ui
             return false;
         if (key.getModifiers().isCommandDown() && key.isKeyCode ('Z'))
         {
+            if (grid.isMuteMode())
+                return true;
             grid.finishVelocityDrawing();
             if (key.getModifiers().isShiftDown())
                 controller.redo();
@@ -2106,10 +2182,22 @@ namespace ksh::ui
         }
         if (noteChooser.isVisible())
             return noteChooser.keyPressed (key);
+        if (layout.standalone && !key.getModifiers().isAnyModifierKeyDown() && (key.isKeyCode ('Z') || key.isKeyCode ('z')))
+        {
+            if (heldZoomShortcut)
+                return true;
+            if (toggleGridZoom())
+            {
+                heldZoomShortcut = juce::KeyPress::isKeyCurrentlyDown ('Z');
+                return true;
+            }
+        }
         if (key.getModifiers().isCommandDown() && key.isKeyCode ('A') && grid.isVisible() && !jamTarget && !tempoOpen)
             return grid.selectAllCells();
         if (key == juce::KeyPress::escapeKey)
         {
+            if (grid.isMuteMode() && grid.keyPressed (key))
+                return true;
             if (stepPagerOverlay.isVisible())
             {
                 setStepPagerOpen (false);
@@ -2159,7 +2247,8 @@ namespace ksh::ui
         }
         if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
         {
-            controller.deleteSelection();
+            if (!grid.isMuteMode())
+                controller.deleteSelection();
             return true;
         }
         if (key == juce::KeyPress::spaceKey && layout.standalone)
@@ -2199,6 +2288,8 @@ namespace ksh::ui
         {
             if (heldRecordShortcut && !juce::KeyPress::isKeyCurrentlyDown ('R'))
                 heldRecordShortcut = false;
+            if (heldZoomShortcut && !juce::KeyPress::isKeyCurrentlyDown ('Z'))
+                heldZoomShortcut = false;
             if (heldJamStopKey && !juce::KeyPress::isKeyCurrentlyDown (*heldJamStopKey))
             {
                 heldJamStopKey.reset();
@@ -2215,6 +2306,7 @@ namespace ksh::ui
     {
         heldPads.reset();
         heldRecordShortcut = false;
+        heldZoomShortcut = false;
         if (!hasKeyboardFocus (true))
         {
             if (layout.compact)
@@ -2269,7 +2361,14 @@ namespace ksh::ui
                 : layout.compact
                     ? "Click a step or drag across steps to select. Drag selected steps to move them. Turn on Copy and drag to duplicate. Use the inspector to edit the selection."
                     : "Click a step or drag across steps to select. Drag selected steps to move them. Use the inspector to edit the selection.";
-        grid.setTooltip (selecting ? selectTip : "Drag an active step edge for a velocity line. Double-click or double-tap the edge to draw velocity.");
+        if (grid.isMuteMode())
+            grid.setTooltip ("Click an active step to mute or unmute it. Drag from an active step to apply the same change to a group.");
+        else if (gridViewport.isZoomed())
+            grid.setTooltip (layer == Layer::velocity
+                ? "Drag a step edge or split divider for a velocity line. Double-click or double-tap it to draw freehand."
+                : "Drag a split vertically to adjust its probability.");
+        else
+            grid.setTooltip (selecting ? selectTip : "Drag an active step edge for a velocity line. Double-click or double-tap the edge to draw velocity.");
         selectMode.setTooltip (touch ? "Tap to toggle Select. Hold while tapping a step or a row's Solo or power button to extend the selection or solo group."
                                      : selecting ? selectTip : "Hold for temporary Select");
         chanceLayer.setTooltip (layout.phoneRowControls ? "Hold for temporary Prob"
@@ -2278,12 +2377,13 @@ namespace ksh::ui
         duplicate.setTooltip ("Turn on Copy, then drag selected steps to duplicate them.");
         preview.setCopyMode (grid.isCopyMode());
         const bool chance = layer == Layer::chance;
-        velocityLayer.setToggleState (!selecting && layer == Layer::velocity, juce::dontSendNotification);
-        chanceLayer.setToggleState (!selecting && chance, juce::dontSendNotification);
-        selectMode.setToggleState (selecting, juce::dontSendNotification);
+        const bool highlightSelect = selecting && !gridViewport.isZoomed();
+        velocityLayer.setToggleState (!highlightSelect && layer == Layer::velocity, juce::dontSendNotification);
+        chanceLayer.setToggleState (!highlightSelect && chance, juce::dontSendNotification);
+        selectMode.setToggleState (highlightSelect, juce::dontSendNotification);
         // Shared seams belong to the active segment; inactive neighbors must
         // not paint over its orange edge.
-        if (selecting)
+        if (highlightSelect)
             selectMode.toFront (false);
         else if (chance)
             chanceLayer.toFront (false);
@@ -2365,7 +2465,7 @@ namespace ksh::ui
 
     void NativeEditor::settingsMenu()
     {
-        enum Item { keepOpen = 1, rows, tall, wide, zen, audioMidi };
+        enum Item { keepOpen = 1, rows, tall, wide, zen, performanceMute, audioMidi };
         juce::PopupMenu menu;
         menu.setLookAndFeel (&look);
         const juce::Component::SafePointer<NativeEditor> safe (this);
@@ -2415,8 +2515,11 @@ namespace ksh::ui
         if (layout.standalone && zenModeChanged)
             addRow (zen, "Zen mode", zenMode);
        #endif
+        addRow (performanceMute, "Mute Mode", grid.isMuteMode());
         menu.addSeparator();
         addToggle (&NativeEditor::lockScale, lockScale.getTitle(), controller.processor.isScaleLocked());
+        if (controller.processor.hasTestKitAudio())
+            addToggle (&NativeEditor::useTestKit, useTestKit.getTitle(), controller.processor.isTestKitEnabled());
         menu.addSubMenu ("Colors", colorPresetMenu());
         juce::PopupMenu recording;
         addRecordingSettings (recording);
@@ -2430,6 +2533,14 @@ namespace ksh::ui
         {
             if (safe == nullptr)
                 return;
+            if (result == performanceMute)
+            {
+                safe->preview.cancelGesture();
+                safe->preview.closeStepPopup();
+                safe->grid.setMuteMode (!safe->grid.isMuteMode());
+                safe->repaint();
+                return;
+            }
             if (result == rows)
             {
                 safe->show16Rows.onClick();

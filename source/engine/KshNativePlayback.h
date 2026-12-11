@@ -4,6 +4,7 @@
 #include "KshTypes.h"
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <optional>
 
@@ -46,7 +47,13 @@ struct GeneratedSourcesFrame
     unsigned long basisVersion = 0; ///< Engine generation the audio thread had adopted.
 };
 
-/** Values the host can automate at the start of a playback callback. */
+struct PerformanceStepMutes
+{
+    std::array<std::bitset<Constants::cellsPerPattern>, Constants::sourceCount> patterns {};
+    uint64_t documentEpoch = 0;
+};
+
+/** Live controls sampled at the start of a playback callback. */
 struct PlaybackMacros
 {
     double beatsPerStep = 0.25;
@@ -56,6 +63,14 @@ struct PlaybackMacros
     bool deviceActive = true;
     std::optional<int> patternSource; ///< Empty follows the manual selection and generation mode.
     uint32_t mutedRows = 0; ///< Host mutes layer over the saved pattern mutes.
+    const PerformanceStepMutes* stepMutes = nullptr; ///< Owned by the audio thread's mailbox for this callback.
+
+    [[nodiscard]] bool isStepMuted (int source, int row, int step) const noexcept
+    {
+        return stepMutes != nullptr && source >= 0 && source < Constants::sourceCount
+            && row >= 0 && row < Constants::maxChannels && step >= 0 && step < Constants::maxSteps
+            && stepMutes->patterns[static_cast<size_t> (source)][static_cast<size_t> (row * Constants::maxSteps + step)];
+    }
 };
 
 /** Immutable, realtime-safe view of everything the audio thread needs to evaluate steps live.

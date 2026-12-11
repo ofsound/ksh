@@ -89,9 +89,11 @@ namespace ksh::ui
         juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Rows { "Show 16 Rows" };
         juce::TextButton lockScale { "Lock Scale" };
+        juce::TextButton useTestKit { "Use test kit" };
         juce::TextButton modifierToggle { "Shift/Option shortcuts" };
         juce::TextButton midiOutput { "MIDI Output" };
         juce::TextButton settings;
+        juce::TextButton zoomSelection;
         juce::TextButton colorPresets { "Colors" };
         StepPager stepPager { controller };
         bool pagerInHeader() const;
@@ -108,6 +110,9 @@ namespace ksh::ui
         uint32_t lastMidiActivity = 0;
         double lastMidiActivityMs = 0.0;
         PatternGrid grid;
+        GridViewport gridViewport { grid };
+        bool toggleGridZoom();
+        void syncGridZoomButton();
         juce::Slider compactRows { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
         juce::Slider rowZoom { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
         struct RowScrollLookAndFeel final : juce::LookAndFeel_V4
@@ -210,6 +215,7 @@ namespace ksh::ui
         ValueControl swing, subdivision, velocityHumanize, timingHumanize, steps, scale;
         std::bitset<8> heldPads;
         bool heldRecordShortcut = false;
+        bool heldZoomShortcut = false;
         int previousScale = 100;
         std::optional<std::pair<Layout, juce::Rectangle<int>>> laidOut;
         bool syncing = false;

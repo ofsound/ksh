@@ -37,7 +37,7 @@ namespace ksh::ui
 
         void paintInsetEdge (juce::Graphics& g, juce::Rectangle<float> bounds)
         {
-            g.setColour (Palette::app.withAlpha (0.22f));
+            g.setColour (juce::Colours::black.withAlpha (0.48f));
             g.drawRoundedRectangle (bounds.reduced (0.3f), 1.5f, 0.6f);
             g.setColour (Palette::text.withAlpha (0.12f));
             g.drawHorizontalLine (juce::roundToInt (bounds.getBottom() - 1.0f), bounds.getX() + 1.5f, bounds.getRight() - 1.5f);
@@ -172,6 +172,8 @@ namespace ksh::ui
             anchorOffset = (owner.cellBounds (press.location).getX() - slot.getX()) / slot.getWidth();
             anchorSpan = owner.displayedSpan (press.location);
             auto* container = owner.getParentComponent();
+            if (owner.viewport != nullptr)
+                container = owner.viewport->getParentComponent();
             if (container == nullptr)
                 container = &owner;
             container->addChildComponent (*this);
@@ -468,11 +470,15 @@ namespace ksh::ui
         bool trackingPress = false, dismissOnPress = false, closeAfterChoice = false;
     };
 
-    PatternGrid::~PatternGrid() = default;
+    PatternGrid::~PatternGrid()
+    {
+        if (muteMode)
+            controller.processor.setPerformanceStepMutes ({});
+    }
 
     bool PatternGrid::hasActiveGesture() const
     {
-        return drag != Drag::none || velocityTap.has_value() || presetPress.has_value() || cyclePress.has_value() || splitPress.has_value() || rowSwipe.has_value()
+        return muteGesture || drag != Drag::none || velocityTap.has_value() || presetPress.has_value() || cyclePress.has_value() || splitPress.has_value() || rowSwipe.has_value()
             || (presetMenu != nullptr && presetMenu->isVisible());
     }
 
@@ -778,6 +784,11 @@ namespace ksh::ui
     void PatternGrid::updateCursor()
     {
         using Cursor = juce::MouseCursor;
+        if (muteMode)
+        {
+            setMouseCursor (muteGesture && muteGesture->marquee ? Cursor::CrosshairCursor : Cursor::NormalCursor);
+            return;
+        }
         switch (drag)
         {
             case Drag::copy:         setMouseCursor (Cursor::CopyingCursor); return;
@@ -816,8 +827,10 @@ namespace ksh::ui
         setMouseCursor (Cursor::NormalCursor);
     }
 
-    void PatternGrid::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+    void PatternGrid::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
     {
+        if (viewport != nullptr && viewport->scrollPan (event, wheel))
+            return;
         if (layout.maxFirstRow() > 0 && scrollRows && std::abs (wheel.deltaY) > 0.0001f)
             scrollRows (wheel.deltaY < 0 ? 1 : -1);
     }
@@ -1093,10 +1106,16 @@ namespace ksh::ui
         }
         updateCursor();
     }
+    bool PatternGrid::velocityEdgeGestureAllowed (const juce::ModifierKeys& mods) const
+    {
+        if (zoomEditing)
+            return !controller.selectHeld && !(controller.keyboardModifiersEnabled && mods.isShiftDown()) && !isCopyMode();
+        return controller.selected.none() && !controller.shiftDown (mods);
+    }
     std::optional<PatternGrid::VelocityEdge> PatternGrid::velocityHintAt (juce::Point<float> point) const
     {
-        if (controller.source() < 0 || displayLayer() != Layer::velocity || controller.selected.any()
-            || controller.shiftDown (modifiers) || modifiers.isAnyMouseButtonDown() || loopHandleAt (point).has_value())
+        if (muteMode || controller.source() < 0 || displayLayer() != Layer::velocity || !velocityEdgeGestureAllowed (modifiers)
+            || modifiers.isAnyMouseButtonDown() || loopHandleAt (point).has_value())
             return {};
         return velocityEdgeAt (point);
     }
@@ -1107,7 +1126,7 @@ namespace ksh::ui
     std::optional<PatternGrid::VelocityEdge> PatternGrid::velocityEdgeAt (juce::Point<float> point, bool touch) const
     {
         const int channel = layout.channelAtY (point.y);
-        if (!layout.hasVelocityLines() || channel < 0)
+        if ((!layout.hasVelocityLines() && !zoomEditing) || channel < 0)
             return {};
         const auto loop = controller.loop (channel);
         int hits = 0;
@@ -1123,7 +1142,8 @@ namespace ksh::ui
         if (point.y < row.getY() || point.y >= row.getBottom())
             return {};
         const float fraction = layout.cellWidth() < 36.0f ? 0.38f : touch ? 0.30f : 0.25f;
-        const float radius = juce::jmin (touch ? touchVelocityEdgeHitRadius : velocityEdgeHitRadius, layout.cellWidth() * fraction);
+        const float scale = juce::jmax (1.0f, getTransform().mat00);
+        const float radius = juce::jmin ((touch ? touchVelocityEdgeHitRadius : velocityEdgeHitRadius) / scale, layout.cellWidth() * fraction);
         return nearestVelocityEdge (channel, point.x, true, radius, touch);
     }
     float PatternGrid::velocityEdgeX (VelocityEdge edge) const
@@ -1209,7 +1229,7 @@ namespace ksh::ui
                 }
             }
             // On a tablet, a hold at a split divider selects the clip. Dividers still snap line ends.
-            if (active && !(start && touch && layout.touchRows && layout.hasVelocityLines()))
+            if (active && !(start && touch && layout.touchRows && layout.hasVelocityLines() && !zoomEditing))
             {
                 const auto roll = controller.splitCount (location);
                 if (roll < 2)
@@ -1224,7 +1244,7 @@ namespace ksh::ui
     }
     PatternGrid::VelocityEdge PatternGrid::velocityLineEnd() const
     {
-        if (std::abs (current.x - origin.x) < 4.0f)
+        if (std::abs (current.x - origin.x) * juce::jmax (1.0f, getTransform().mat00) < 4.0f)
             return lineStart;
         return nearestVelocityEdge (anchor.channel, current.x, false, std::numeric_limits<float>::infinity()).value_or (lineStart);
     }
@@ -1293,7 +1313,8 @@ namespace ksh::ui
     }
     void PatternGrid::sync()
     {
-        setDescription (controller.keyboardModifiersEnabled
+        setDescription (muteMode ? "Mute Mode. Click a step or use the arrow keys and Return to toggle its temporary mute."
+            : controller.keyboardModifiersEnabled
             ? "Use arrows to move, Return to toggle, and Shift-click or hold to select steps."
             : "Select steps with Select mode or a long press.");
         const auto& p = controller.state.playback;
@@ -1305,10 +1326,16 @@ namespace ksh::ui
         layout.steps = p.stepCount;
         const bool patternChanged = displayedSource != controller.source() || displayedEpoch != controller.state.documentEpoch;
         const bool layoutChanged = laidOut.has_value() && laidOut->first != layout;
+        if (performanceMutes.documentEpoch != controller.state.documentEpoch)
+        {
+            performanceMutes = {};
+            performanceMutes.documentEpoch = controller.state.documentEpoch;
+        }
         if (cyclePreviewVisible && (patternChanged || layoutChanged || controller.selected.none()))
             clearCyclePreview();
         if (patternChanged || layoutChanged)
         {
+            muteGesture.reset();
             updateVelocityAnchorPulse (true);
             velocityTapTimer.stopTimer();
             velocityTap.reset();
@@ -1338,7 +1365,9 @@ namespace ksh::ui
         bool fullPaint = displayedFirstStep != layout.firstStep || displayedSteps != layout.steps || displayedLayer != displayLayer() || displayedColors != controller.drumColors
                                || displayedGraphicalValues != controller.graphicalCellValues || displayedBeatStride != beatStride
                                || displayedSelection.any() != controller.selected.any() || displayedSplitCycle != splitCycle
-                               || !laidOut.has_value() || laidOut->first != layout || swingChanged;
+                               || !laidOut.has_value() || laidOut->first != layout || swingChanged
+                               || displayedMuteMode != muteMode || (muteMode && patternChanged);
+        displayedMuteMode = muteMode;
         displayedSplitCycle = splitCycle;
         displayedSwing = swing;
         displayedBeatStride = beatStride;
@@ -1357,10 +1386,12 @@ namespace ksh::ui
             {
                 button->setVisible (visible && (!layout.phoneRowControls || button != &r.direction)
                                     && (!layout.clearInRowSettings() || button != &r.clear));
-                button->setEnabled (controller.source() >= 0);
+                button->setEnabled (!muteMode && controller.source() >= 0);
             }
             r.label.setVisible (visible);
-            r.label.setEnabled (p.deviceActive || channel.controller);
+            r.label.setEnabled (!muteMode && (p.deviceActive || channel.controller));
+            r.note.setEnabled (!muteMode);
+            r.more.setEnabled (!muteMode);
             r.label.allowColourPickerHold = layout.touchRows && !layout.compactOnPhone;
             r.label.setTooltip (channel.controller ? "Edit CC row settings."
                 : layout.compactOnPhone ? "Triggers this row. Records when armed."
@@ -1429,15 +1460,19 @@ namespace ksh::ui
                 }
                 displayedPaintBounds[index] = paintBounds;
                 const int ccMode = displayedCcModes[static_cast<size_t> (ch)];
-                if (displayedCells[index] != value || fullPaint)
-                    accessible.setDescription (accessibleDescription (value, ccMode != 0));
+                const bool mutedStep = muteMode && controller.source() >= 0
+                    && performanceMutes.patterns[static_cast<size_t> (controller.source())].test (index);
+                if (displayedCells[index] != value || fullPaint || (muteMode && accessible.getToggleState() != mutedStep))
+                    accessible.setDescription (accessibleDescription (value, ccMode != 0)
+                                               + (mutedStep ? ". Temporarily muted" : ""));
                 if (mode != 0 && displayedCells[index] != value)
                     curveChanged = true;
                 displayedCells[index] = value;
                 accessible.setVisible (layout.channelVisible (ch) && !coveringSpan (location).valid()
                     && step < layout.firstStep + layout.visibleSteps() && step + displayedSpan (location) > layout.firstStep);
-                accessible.setEnabled (controller.source() >= 0 && step >= range.loopStart && step < range.loopStart + range.loopLength);
-                accessible.setToggleState (value.enabled, juce::dontSendNotification);
+                accessible.setEnabled (controller.source() >= 0 && step >= range.loopStart && step < range.loopStart + range.loopLength
+                                       && (!muteMode || value.enabled));
+                accessible.setToggleState (muteMode ? mutedStep : value.enabled, juce::dontSendNotification);
             }
             if (curveChanged && (mode != 0 || curve.mode != 0))
             {
@@ -1571,6 +1606,8 @@ namespace ksh::ui
         const auto loopTint = Palette::accent.withAlpha (0.05f);
         g.fillAll (gridBackdrop);
         const auto layer = cyclePreviewVisible ? Layer::chance : visibleGridLayer (displayLayer());
+        const float scaledOutline = 1.0f / juce::jmax (1.0f, getTransform().mat00);
+        const float scaledGlow = std::sqrt (scaledOutline);
         const float headingY = layout.cellsY() - 18.0f;
         if (layout.compact && overviewLayer (layer))
         {
@@ -1781,15 +1818,16 @@ namespace ksh::ui
         };
         const auto paintSelectionFrame = [&] (juce::Rectangle<float> frame, int channel, bool muted, bool active)
         {
-            frame = frame.expanded (0.65f);
+            frame = frame.expanded (0.65f * scaledOutline);
             const float corner = juce::jmin (5.65f, frame.getWidth() * 0.5f);
             const juce::Graphics::ScopedSaveState selectionClip (g);
             g.reduceClipRegion (juce::Rectangle<float> (layout.gridLeft(), frame.getY() - selectionGlowExtent, layout.gridWidth(), frame.getHeight() + selectionGlowExtent * 2).getSmallestIntegerContainer());
             juce::Path outline;
             outline.addRoundedRectangle (frame, corner);
             {
-                const float glowAlpha = (muted ? 0.20f : 0.92f) * (active ? 1.0f : 0.5f);
+                const float glowAlpha = (muted ? 0.20f : 0.92f) * (active ? 1.0f : 0.5f) * scaledGlow;
                 selectionGlow.setColor (Palette::channel (channel, controller.drumColors).brighter (0.3f).withAlpha (glowAlpha), 0);
+                selectionGlow.setColor (Palette::text.withAlpha (0.55f * scaledGlow), 1);
                 // Keep the cell interior clear while drawing the outer halo.
                 const juce::Graphics::ScopedSaveState glowClip (g);
                 juce::Path exterior;
@@ -1801,7 +1839,7 @@ namespace ksh::ui
             }
             const float outlineAlpha = std::lerp (muted ? 0.16f : 0.34f, muted ? 0.40f : 0.90f, active ? 1.0f : 0.5f);
             g.setColour (Palette::text.withAlpha (outlineAlpha));
-            g.drawRoundedRectangle (frame, corner, 1.0f);
+            g.drawRoundedRectangle (frame, corner, scaledOutline);
         };
         const auto paintSelection = [&] (int ch, LoopRange range, bool muted)
         {
@@ -1891,6 +1929,16 @@ namespace ksh::ui
                     g.reduceClipRegion (juce::Rectangle<float> (layout.gridLeft(), r.getY() - playbackGlowExtent,
                                                                layout.gridWidth(), r.getHeight() + 2.0f * playbackGlowExtent).getSmallestIntegerContainer());
                     auto colour = Palette::channel (ch, controller.drumColors);
+                    if (drawHits && muteMode && source >= 0
+                        && performanceMutes.patterns[static_cast<size_t> (source)].test (static_cast<size_t> (pos.key())))
+                    {
+                        const float inset = juce::jmin (r.getWidth(), r.getHeight()) * 0.3f;
+                        const auto mark = r.withSizeKeepingCentre (inset, inset);
+                        paintGridHitFill (g, r, gridBackdrop.interpolatedWith (colour, 0.17f), 127);
+                        g.setColour (colour.withAlpha (0.68f));
+                        g.drawLine ({ mark.getBottomLeft(), mark.getTopRight() }, 1.4f * scaledOutline);
+                        continue;
+                    }
                     if (c.enabled && hasSelection && !selected)
                         colour = colour.withMultipliedSaturation (0.65f).interpolatedWith (Palette::app, 0.6f);
                     const auto remaining = controller.sourceFlashes[static_cast<size_t> (ch)][static_cast<size_t> (step)] - now;
@@ -1929,7 +1977,7 @@ namespace ksh::ui
                 g.setColour (drawingVelocity ? Palette::channel (ch, controller.drumColors).withAlpha (0.9f)
                                             : juce::Colours::white.withAlpha (0.084f));
                 const auto outline = drawingVelocity ? brace.withTop (first.getY() + 0.75f).withBottom (first.getBottom() - 0.75f) : brace;
-                g.drawRoundedRectangle (outline, 6, drawingVelocity ? 1.5f : 1.0f);
+                g.drawRoundedRectangle (outline, 6, (drawingVelocity ? 1.5f : 1.0f) * scaledOutline);
             }
             if (!layout.compact)
             {
@@ -2001,12 +2049,12 @@ namespace ksh::ui
                 row.getBottom() - static_cast<float> (lineVelocity - minimum) / static_cast<float> (127 - minimum) * row.getHeight());
             const auto end = juce::Point<float> (velocityEdgeX (velocityLineEnd()),
                 juce::jlimit (row.getY(), row.getBottom(), current.y));
-            paintMarker (start);
-            if (std::abs (end.x - start.x) >= 1.0f)
+            paintMarker (start, scaledOutline);
+            if (std::abs (end.x - start.x) >= scaledOutline)
             {
                 g.setColour (Palette::accent.withAlpha (0.75f));
-                g.drawLine ({ start, end }, 1.5f);
-                paintMarker (end);
+                g.drawLine ({ start, end }, 1.5f * scaledOutline);
+                paintMarker (end, scaledOutline);
             }
         }
         if (drag == Drag::marquee)
@@ -2016,6 +2064,14 @@ namespace ksh::ui
             g.fillRect (r);
             g.setColour (Palette::accent);
             g.drawRect (r, 1);
+        }
+        if (muteGesture && muteGesture->marquee)
+        {
+            const juce::Rectangle<float> area (muteGesture->start, muteGesture->end);
+            g.setColour (Palette::accent.withAlpha (0.12f));
+            g.fillRect (area);
+            g.setColour (Palette::accent);
+            g.drawRect (area, scaledOutline);
         }
         if ((drag == Drag::move || drag == Drag::copy) && target.valid())
         {
@@ -2067,6 +2123,7 @@ namespace ksh::ui
     {
         if (!isVisible())
         {
+            muteGesture.reset();
             clearCyclePreview();
             clearHoverMarker();
             updateVelocityAnchorPulse (true);
@@ -2080,6 +2137,11 @@ namespace ksh::ui
 
     void PatternGrid::focusLost (FocusChangeType)
     {
+        if (std::exchange (muteGesture, std::nullopt))
+        {
+            updateCursor();
+            repaint();
+        }
         cancelTouchStepPress();
         updateVelocityAnchorPulse (true);
         finishVelocityTap();
@@ -2088,6 +2150,13 @@ namespace ksh::ui
 
     bool PatternGrid::keyPressed (const juce::KeyPress& key)
     {
+        if (key.isKeyCode (juce::KeyPress::escapeKey) && muteGesture)
+        {
+            muteGesture.reset();
+            updateCursor();
+            repaint();
+            return true;
+        }
         if (!key.isKeyCode (juce::KeyPress::escapeKey))
             finishVelocityTap();
         return handleCellKey (keyboardCell, key);
@@ -2111,6 +2180,8 @@ namespace ksh::ui
 
     bool PatternGrid::selectAllCells()
     {
+        if (muteMode)
+            return true;
         if (controller.source() < 0)
             return false;
         finishVelocityTap();
@@ -2149,8 +2220,12 @@ namespace ksh::ui
                 location = owner;
         }
 
-        if ((!layout.channelVisible (location.channel) || !layout.stepVisible (location.step)) && revealKeyboardCell)
-            revealKeyboardCell (location);
+        if (revealKeyboardCell)
+        {
+            if (!layout.channelVisible (location.channel) || !layout.stepVisible (location.step)
+                || (zoomEditing && viewport != nullptr && !viewport->containsCell (location)))
+                revealKeyboardCell (location);
+        }
         keyboardCell = location;
         auto& cell = accessibleCells[static_cast<size_t> (location.key())];
         if (cell.isShowing())
@@ -2162,6 +2237,12 @@ namespace ksh::ui
 
     void PatternGrid::toggleCell (Location location)
     {
+        if (muteMode)
+        {
+            if (isMutableStep (location))
+                applyStepMutes (Selection().set (static_cast<size_t> (location.key())), location);
+            return;
+        }
         const auto loop = controller.loop (location.channel);
         if (controller.source() < 0 || controller.editing() || location.step < loop.loopStart
             || location.step >= loop.loopStart + loop.loopLength || coveringSpan (location).valid())
@@ -2231,8 +2312,121 @@ namespace ksh::ui
             repaint (0, 0, getWidth(), juce::roundToInt (layout.cellsY()));
         }
     }
+
+    void PatternGrid::setMuteMode (bool enabled)
+    {
+        if (std::exchange (muteMode, enabled) == enabled)
+            return;
+
+        performanceMutes = {};
+        performanceMutes.documentEpoch = controller.state.documentEpoch;
+        controller.processor.setPerformanceStepMutes (performanceMutes);
+        cancelGesture();
+        if (enabled)
+        {
+            controller.selected.reset();
+            copySelection = false;
+            controller.cancelSelect();
+        }
+        controller.notify();
+    }
+
+    bool PatternGrid::isMutableStep (Location location) const
+    {
+        if (!location.valid() || controller.source() < 0 || location.channel >= layout.channels)
+            return false;
+        const auto loop = controller.loop (location.channel);
+        return location.step >= loop.loopStart && location.step < loop.loopStart + loop.loopLength
+            && controller.cell (location).enabled && !coveringSpan (location).valid();
+    }
+
+    void PatternGrid::applyStepMutes (const Selection& targets, Location startCell)
+    {
+        if (targets.none() || controller.source() < 0
+            || performanceMutes.documentEpoch != controller.processor.getUiBridge().getDocumentEpoch())
+            return;
+        auto& muted = performanceMutes.patterns[static_cast<size_t> (controller.source())];
+        const bool shouldMute = isMutableStep (startCell) ? !muted.test (static_cast<size_t> (startCell.key()))
+                                                           : (targets & ~muted).any();
+        if (shouldMute)
+            muted |= targets;
+        else
+            muted &= ~targets;
+        controller.processor.setPerformanceStepMutes (performanceMutes);
+        controller.notify();
+        repaint();
+    }
+
+    void PatternGrid::beginMuteGesture (const juce::MouseEvent& event)
+    {
+        if (muteGesture || !event.mods.isLeftButtonDown() || event.mods.isPopupMenu() || controller.source() < 0
+            || layout.channelAtY (event.position.y) < 0
+            || event.position.x < layout.gridLeft() || event.position.x >= layout.gridLeft() + layout.gridWidth())
+            return;
+
+        if (isShowing())
+            grabKeyboardFocus();
+        const auto cell = cellAt (event.position);
+        if (cell.valid())
+            keyboardCell = cell;
+        muteGesture = MuteGesture { event.source, event.position, event.position, cell, controller.source() };
+    }
+
+    void PatternGrid::dragMuteGesture (const juce::MouseEvent& event)
+    {
+        if (!muteGesture || muteGesture->pointer != event.source)
+            return;
+        muteGesture->end = event.position;
+        muteGesture->marquee |= muteGesture->start.getDistanceFrom (event.position) * getTransform().mat00 >= 5.0f;
+        updateCursor();
+        repaint();
+    }
+
+    void PatternGrid::endMuteGesture (const juce::MouseEvent& event)
+    {
+        if (!muteGesture || muteGesture->pointer != event.source)
+            return;
+        dragMuteGesture (event);
+        const auto gesture = *std::exchange (muteGesture, std::nullopt);
+        updateCursor();
+        repaint();
+        if (gesture.source != controller.source())
+            return;
+        if (!gesture.marquee)
+        {
+            toggleCell (gesture.anchor);
+            return;
+        }
+
+        const juce::Rectangle<float> area (gesture.start, gesture.end);
+        auto hitArea = area.withWidth (juce::jmax (0.01f, area.getWidth())).withHeight (juce::jmax (0.01f, area.getHeight()));
+        if (viewport != nullptr)
+            hitArea = hitArea.getIntersection (getLocalArea (viewport, viewport->getLocalBounds().toFloat()));
+
+        Selection targets;
+        for (int row = layout.firstRow; row <= layout.lastVisibleRow(); ++row)
+        {
+            const int channel = layout.channelForRow (row);
+            const auto loop = controller.loop (channel);
+            for (int step = loop.loopStart; step < loop.loopStart + loop.loopLength; ++step)
+            {
+                const Location location { channel, step };
+                if (hitArea.intersects (cellBounds (location)) && isMutableStep (location))
+                    targets.set (static_cast<size_t> (location.key()));
+            }
+        }
+        applyStepMutes (targets, gesture.anchor);
+    }
+
     void PatternGrid::mouseDown (const juce::MouseEvent& e)
     {
+        if (viewport != nullptr && viewport->beginPan (e))
+            return;
+        if (muteMode)
+        {
+            beginMuteGesture (e);
+            return;
+        }
         if (gesturePointer && *gesturePointer != e.source)
             return;
         clearCyclePreview();
@@ -2275,9 +2469,9 @@ namespace ksh::ui
         if (velocityTap && velocityTap->touch == touch
             && controller.source() == displayedSource && displayedEpoch == controller.processor.getUiBridge().getDocumentEpoch()
             && e.mods.isLeftButtonDown() && !popup && displayLayer() == Layer::velocity
-            && controller.selected.none() && !controller.useSelectionModifier (e.mods)
+            && velocityEdgeGestureAllowed (e.mods)
             && !loopHandleAt (e.position) && layout.channelAtY (e.position.y) == velocityTap->edge.channel
-            && e.position.getDistanceFrom (velocityTap->position) <= (touch ? 18.0f : 14.0f)
+            && e.position.getDistanceFrom (velocityTap->position) * juce::jmax (1.0f, getTransform().mat00) <= (touch ? 18.0f : 14.0f)
             && (e.mouseDownTime - velocityTap->time).inMilliseconds() <= juce::MouseEvent::getDoubleClickTimeout())
         {
             const auto edge = velocityTap->edge;
@@ -2334,6 +2528,18 @@ namespace ksh::ui
             pointerInGrid = false;
         const auto handle = loopHandleAt (e.position);
         const PresetPress press { anchor, origin, controller.source(), controller.state.documentEpoch };
+        if (zoomEditing && dragLayer == Layer::velocity && !handle && velocityEdgeGestureAllowed (e.mods)
+            && (pendingVelocityEdge = velocityEdgeAt (origin, touch)))
+        {
+            lastHandleClick.reset();
+            drag = Drag::pending;
+            return;
+        }
+        if (zoomEditing && !handle && !explicitSelection && !isCopyMode() && anchor.valid()
+            && (dragLayer == Layer::velocity || (dragLayer == Layer::chance && !cycleStripContains (anchor, origin)))
+            && layout.cellArtwork (cellBounds (anchor)).contains (origin)
+            && beginSplitPress (press, 0, true))
+            return;
         auto emptyPress = press;
         emptyPress.allowEmpty = true;
         if (touch && layout.usesTouchInspector() && openStepInspector && !handle && !isCopyMode()
@@ -2601,7 +2807,7 @@ namespace ksh::ui
     {
         velocityTapTimer.stopTimer();
         const auto tap = std::exchange (velocityTap, std::nullopt);
-        if (!tap || !tap->cell.valid() || controller.editing() || controller.source() != displayedSource
+        if (!tap || zoomEditing || !tap->cell.valid() || controller.editing() || controller.source() != displayedSource
             || displayedEpoch != controller.processor.getUiBridge().getDocumentEpoch()
             || displayLayer() != Layer::velocity || controller.selected.any())
             return;
@@ -2635,7 +2841,7 @@ namespace ksh::ui
         return width > 0.0f ? juce::jlimit (0, count - 1, static_cast<int> ((x - body.getX()) / width)) : 0;
     }
 
-    bool PatternGrid::beginSplitPress (const PresetPress& press, int selectionDelay)
+    bool PatternGrid::beginSplitPress (const PresetPress& press, int selectionDelay, bool focused)
     {
         if (!canSetPreset (press))
             return false;
@@ -2645,8 +2851,9 @@ namespace ksh::ui
         const int index = splitIndexAt (press.location, press.position.x);
         const int value = dragLayer == Layer::velocity ? splitValue (cell, index, controller.isControllerRow (press.location.channel))
                             : cell.splitGates[static_cast<size_t> (index)].probability();
-        splitPress = SplitPress { press, index, value };
-        startTimer (selectionDelay);
+        splitPress = SplitPress { press, index, value, false, focused };
+        if (!focused)
+            startTimer (selectionDelay);
         return true;
     }
 
@@ -2667,7 +2874,9 @@ namespace ksh::ui
             cancelPresetHold();
         if (!splitPress->scrubbing)
         {
-            if (std::abs (delta.y) < juce::jmax (6.0f, std::abs (delta.x)) || controller.editing())
+            const float verticalSlop = splitPress->focused ? 3.0f / getTransform().mat00
+                                                          : juce::jmax (6.0f, std::abs (delta.x));
+            if (std::abs (delta.y) < verticalSlop || controller.editing())
                 return;
             controller.begin (dragLayer == Layer::velocity ? "Set split velocity" : "Set split probability");
             if (!splitPress)
@@ -2681,6 +2890,18 @@ namespace ksh::ui
         {
             if (dragLayer == Layer::velocity)
             {
+                if (splitPress->focused)
+                {
+                    const auto location = splitPress->target.location;
+                    const auto height = layout.cellArtwork (cellBounds (location)).getHeight();
+                    const bool cc = controller.isControllerRow (location.channel);
+                    auto cell = controller.cell (location);
+                    const int value = juce::jlimit (cc ? 0 : 1, 127, splitPress->value + dragOffset (-delta.y, height / 127.0f));
+                    setSplitValue (cell, splitPress->index, value, cc);
+                    controller.editCell (location, cell);
+                    controller.notify();
+                    return;
+                }
                 const auto row = layout.cell (splitPress->target.location);
                 const auto location = cellAt (event.position.withY (row.getCentreY()));
                 const auto step = location.valid() ? location.step : event.position.x < layout.gridLeft() ? 0 : layout.steps - 1;
@@ -2887,6 +3108,13 @@ namespace ksh::ui
 
     void PatternGrid::mouseDrag (const juce::MouseEvent& e)
     {
+        if (viewport != nullptr && viewport->dragPan (e))
+            return;
+        if (muteMode)
+        {
+            dragMuteGesture (e);
+            return;
+        }
         if (!gesturePointer || *gesturePointer != e.source)
             return;
 
@@ -2922,7 +3150,7 @@ namespace ksh::ui
             const auto delta = current - origin;
             if (delta.getDistanceFromOrigin() >= 4.0f)
                 stopTimer();
-            const bool painting = !splitPress->scrubbing && std::abs (delta.x) >= 4.0f && std::abs (delta.x) > std::abs (delta.y)
+            const bool painting = !splitPress->focused && !splitPress->scrubbing && std::abs (delta.x) >= 4.0f && std::abs (delta.x) > std::abs (delta.y)
                                   && !controller.editing() && canSetPreset (splitPress->target);
             if (!painting)
             {
@@ -2992,11 +3220,12 @@ namespace ksh::ui
         }
         if (drag == Drag::pending)
         {
-            if (origin.getDistanceFrom (current) < (selectedAtStart ? 5.0f : 4.0f))
+            const float scale = pendingVelocityEdge && zoomEditing ? juce::jmax (1.0f, getTransform().mat00) : 1.0f;
+            if (origin.getDistanceFrom (current) * scale < (selectedAtStart ? 5.0f : 4.0f))
                 return;
             const auto edge = std::exchange (pendingVelocityEdge, std::nullopt);
             const bool tabletTouch = !e.source.isMouse() && layout.touchRows && layout.hasVelocityLines();
-            if (edge && (!tabletTouch || isVelocityGutter (*edge, origin.x)))
+            if (edge && (zoomEditing || !tabletTouch || isVelocityGutter (*edge, origin.x)))
                 beginVelocityLine (*edge);
             else
             {
@@ -3110,6 +3339,13 @@ namespace ksh::ui
     }
     void PatternGrid::mouseUp (const juce::MouseEvent& e)
     {
+        if (viewport != nullptr && viewport->endPan (e))
+            return;
+        if (muteMode)
+        {
+            endMuteGesture (e);
+            return;
+        }
         if (!gesturePointer || *gesturePointer != e.source)
             return;
         const bool copyOnRelease = std::exchange (touchCopyDrag, false);
@@ -3139,7 +3375,7 @@ namespace ksh::ui
             const bool touch = !e.source.isMouse();
             if (heldSplit->scrubbing)
                 controller.commit();
-            else if (heldSplit->target.position.getDistanceFrom (e.position) < (touch ? touchPresetPressSlop : presetPressSlop)
+            else if (!heldSplit->focused && heldSplit->target.position.getDistanceFrom (e.position) < (touch ? touchPresetPressSlop : presetPressSlop)
                      && canSetPreset (heldSplit->target) && heldSplit->index < controller.cell (heldSplit->target.location).roll)
                 toggleCell (heldSplit->target.location);
             return;
@@ -3191,14 +3427,17 @@ namespace ksh::ui
         }
         // Tablet taps inside a step edit immediately. A gutter tap can still start a double-tap to draw.
         const bool tabletStepTap = !e.source.isMouse() && layout.touchRows && !layout.compactOnPhone && anchor.valid();
-        if (drag == Drag::pending && pendingVelocityEdge && !e.mouseWasDraggedSinceMouseDown() && !tabletStepTap)
+        if (drag == Drag::pending && pendingVelocityEdge && (zoomEditing || (!e.mouseWasDraggedSinceMouseDown() && !tabletStepTap)))
         {
-            velocityTap = VelocityTap { *pendingVelocityEdge, anchor, origin, e.mouseDownTime, !e.source.isMouse() };
-            const int remaining = juce::MouseEvent::getDoubleClickTimeout() - e.getLengthOfMousePress();
-            if (remaining > 0)
-                velocityTapTimer.startTimer (remaining);
-            else
-                finishVelocityTap();
+            if (!e.mouseWasDraggedSinceMouseDown())
+            {
+                velocityTap = VelocityTap { *pendingVelocityEdge, anchor, origin, e.mouseDownTime, !e.source.isMouse() };
+                const int remaining = juce::MouseEvent::getDoubleClickTimeout() - e.getLengthOfMousePress();
+                if (remaining > 0)
+                    velocityTapTimer.startTimer (remaining);
+                else
+                    finishVelocityTap();
+            }
         }
         else if (drag == Drag::pending && anchor.valid() && dismissSelectionOnClick)
         {
@@ -3230,6 +3469,7 @@ namespace ksh::ui
     }
     void PatternGrid::cancelGesture()
     {
+        muteGesture.reset();
         clearCyclePreview();
         gesturePointer.reset();
         touchCopyDrag = false;
@@ -3321,4 +3561,340 @@ namespace ksh::ui
         return presetMenu != nullptr && presetMenu->isVisible() ? presetMenu.get() : nullptr;
     }
 
+    GridViewport::GridViewport (PatternGrid& patternGrid) : grid (patternGrid)
+    {
+        setComponentID ("patternGridViewport");
+        setOpaque (true);
+        grid.viewport = this;
+        addAndMakeVisible (grid);
+    }
+
+    void GridViewport::paint (juce::Graphics& g)
+    {
+        g.fillAll (gridBackdropColour());
+    }
+
+    void GridViewport::setLayout (const Layout& next)
+    {
+        if (hasZoomCanvas() && (focusSource != grid.controller.source() || focusEpoch != grid.controller.state.documentEpoch))
+        {
+            base = next;
+            resetZoom();
+            return;
+        }
+        if (base == next)
+            return;
+        base = next;
+        resized();
+    }
+
+    void GridViewport::resized()
+    {
+        clearPan();
+        if (animation.isTimerRunning() && !zoomed)
+        {
+            resetZoom();
+            return;
+        }
+        animation.stopTimer();
+        layoutCanvas();
+        applyCamera (zoomed ? zoomCamera : normalCamera);
+        grid.setInterceptsMouseClicks (true, true);
+    }
+
+    void GridViewport::visibilityChanged()
+    {
+        if (!isVisible())
+            clearPan();
+        grid.setVisible (isVisible());
+    }
+
+    bool GridViewport::canZoom() const
+    {
+        return isZoomed() || (grid.controller.source() >= 0 && grid.controller.selected.any() && getWidth() > 24 && getHeight() > 24);
+    }
+
+    bool GridViewport::toggleZoom()
+    {
+        if (zoomed && !grid.gesturePointer)
+        {
+            grid.finishVelocityTap();
+            grid.finishVelocityDrawing();
+        }
+        if (!canZoom() || mousePan || touchPanning || grid.hasActiveGesture() || grid.controller.editing())
+            return false;
+
+        if (zoomed)
+        {
+            zoomed = false;
+            animateTo (normalCamera);
+            return true;
+        }
+
+        // Reversing the animation keeps the same canvas and starts from the current view.
+        if (!hasZoomCanvas())
+        {
+            focusCells = grid.controller.selected;
+            focusSource = grid.controller.source();
+            focusEpoch = grid.controller.state.documentEpoch;
+            layoutCanvas();
+            if (!hasZoomCanvas())
+                return false;
+            applyCamera (normalCamera);
+        }
+        zoomed = true;
+        animateTo (zoomCamera);
+        return true;
+    }
+
+    void GridViewport::resetZoom()
+    {
+        animation.stopTimer();
+        clearPan();
+        focusCells.reset();
+        zoomed = wholePattern = false;
+        layoutCanvas();
+        applyCamera (normalCamera);
+        grid.setInterceptsMouseClicks (true, true);
+    }
+
+    bool GridViewport::containsCell (Location location) const
+    {
+        const auto bounds = getLocalArea (&grid, grid.cellBounds (location));
+        return !bounds.isEmpty() && getLocalBounds().toFloat().contains (bounds.getCentre());
+    }
+
+    void GridViewport::layoutCanvas()
+    {
+        grid.layout = base;
+        normalCamera = {};
+        if (!hasZoomCanvas())
+        {
+            grid.setBounds (getLocalBounds());
+            return;
+        }
+
+        juce::Rectangle<float> selection;
+        for (int ch = 0; ch < base.channels; ++ch)
+            for (int step = 0; step < base.steps; ++step)
+            {
+                const Location location { ch, step };
+                if (focusCells.test (static_cast<size_t> (location.key())))
+                    selection = selection.getUnion (base.cell (location).getUnion (grid.cellBounds (location)));
+            }
+
+        const auto available = getLocalBounds().toFloat().reduced (12.0f);
+        if (selection.isEmpty() || available.isEmpty())
+        {
+            resetZoom();
+            return;
+        }
+
+        // Leave one step and one row of context on each side of a single cell.
+        const float stepWidth = base.cellWidth(), rowHeight = base.rowHeight();
+        const auto frame = focusCells.count() == 1 ? selection.expanded (stepWidth, rowHeight) : selection;
+        const float scale = juce::jmin (available.getWidth() / frame.getWidth(), available.getHeight() / frame.getHeight());
+        const auto view = (getLocalBounds().toFloat() / scale).withCentre (selection.getCentre());
+        const auto stepAt = [&] (float x) { return static_cast<float> (base.firstStep) + (x - base.gridLeft()) / stepWidth; };
+        const auto rowAt = [&] (float y) { return static_cast<float> (base.firstRow) + (y - base.cellsY()) / rowHeight; };
+        const int baseEndStep = base.firstStep + juce::roundToInt (base.gridWidth() / stepWidth);
+        const int baseEndRow = base.firstRow + base.visibleRows();
+
+        // Extend the existing page only as far as the camera can see, until the user pans.
+        const int firstStep = wholePattern ? 0 : juce::jlimit (0, base.firstStep, static_cast<int> (std::floor (stepAt (view.getX()))));
+        const int firstRow = wholePattern ? 0 : juce::jlimit (0, base.firstRow, static_cast<int> (std::floor (rowAt (view.getY()))));
+        const int endStep = juce::jmax (baseEndStep, wholePattern ? base.steps
+            : juce::jmin (base.steps, static_cast<int> (std::ceil (stepAt (view.getRight())))));
+        const int endRow = juce::jmax (baseEndRow, wholePattern ? base.channels
+            : juce::jmin (base.channels, static_cast<int> (std::ceil (rowAt (view.getBottom())))));
+
+        if (firstStep != base.firstStep || endStep != baseEndStep || firstRow != base.firstRow || endRow != baseEndRow)
+        {
+            grid.layout.firstStep = firstStep;
+            grid.layout.firstRow = firstRow;
+            grid.layout.gridExtent = Layout::GridExtent { endStep - firstStep, endRow - firstRow, stepWidth, rowHeight, base.gridLeft() };
+            normalCamera.offset = { static_cast<float> (firstStep - base.firstStep) * stepWidth,
+                                    static_cast<float> (firstRow - base.firstRow) * rowHeight };
+        }
+        const int extraWidth = juce::roundToInt (grid.layout.gridWidth() - base.gridWidth());
+        const int extraHeight = juce::roundToInt (static_cast<float> (grid.layout.visibleRows() - base.visibleRows()) * rowHeight);
+        grid.setBounds (0, 0, getWidth() + extraWidth, getHeight() + extraHeight);
+        zoomCamera = { scale, available.getCentre() - (selection.getCentre() - normalCamera.offset) * scale };
+    }
+
+    void GridViewport::applyCamera (Camera next)
+    {
+        camera = next;
+        grid.zoomEditing = zoomed;
+        grid.setTransform (juce::AffineTransform::scale (camera.scale).translated (camera.offset.x, camera.offset.y));
+    }
+
+    void GridViewport::animateTo (Camera target)
+    {
+        clearPan();
+        grid.clearHoverMarker();
+        grid.setInterceptsMouseClicks (false, false);
+        startCamera = camera;
+        endCamera = target;
+        animationStart = juce::Time::getMillisecondCounterHiRes();
+        animation.startTimerHz (60);
+    }
+
+    void GridViewport::advanceAnimation()
+    {
+        constexpr double durationMs = 170.0;
+        const float t = static_cast<float> ((juce::Time::getMillisecondCounterHiRes() - animationStart) / durationMs);
+        if (t < 1.0f)
+        {
+            const float eased = t * t * (3.0f - 2.0f * t);
+            applyCamera ({ startCamera.scale + (endCamera.scale - startCamera.scale) * eased,
+                           startCamera.offset + (endCamera.offset - startCamera.offset) * eased });
+            return;
+        }
+        if (!zoomed)
+        {
+            resetZoom();
+            grid.sync();
+            return;
+        }
+        animation.stopTimer();
+        applyCamera (endCamera);
+        grid.setInterceptsMouseClicks (true, true);
+    }
+
+    void GridViewport::mouseDown (const juce::MouseEvent& event) { beginPan (event); }
+    void GridViewport::mouseDrag (const juce::MouseEvent& event) { dragPan (event); }
+    void GridViewport::mouseUp (const juce::MouseEvent& event) { endPan (event); }
+    void GridViewport::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) { scrollPan (event, wheel); }
+
+    bool GridViewport::beginPan (const juce::MouseEvent& event)
+    {
+        if (!zoomed || animation.isTimerRunning())
+            return false;
+
+        const auto position = event.getEventRelativeTo (this).position;
+        if (event.source.isMouse())
+        {
+            if (!event.mods.isMiddleButtonDown() || grid.hasActiveGesture() || grid.controller.editing())
+                return false;
+            mousePan = position;
+            grid.clearHoverMarker();
+            return true;
+        }
+
+        if (!panTouches[0])
+        {
+            panTouches[0] = Touch { event.source.getIndex(), position };
+            if (!touchPanning)
+                selectionBeforeTouch = grid.controller.selected;
+            return touchPanning;
+        }
+        if (!panTouches[1] && panTouches[0]->index != event.source.getIndex())
+        {
+            panTouches[1] = Touch { event.source.getIndex(), position };
+            if (!std::exchange (touchPanning, true))
+            {
+                grid.cancelGesture();
+                if (grid.controller.selected != selectionBeforeTouch)
+                {
+                    grid.controller.selected = selectionBeforeTouch;
+                    grid.controller.notify();
+                }
+            }
+        }
+        return touchPanning;
+    }
+
+    bool GridViewport::dragPan (const juce::MouseEvent& event)
+    {
+        if (!zoomed)
+            return false;
+        const auto position = event.getEventRelativeTo (this).position;
+        if (event.source.isMouse())
+        {
+            if (!mousePan)
+                return false;
+            const auto delta = position - *mousePan;
+            mousePan = position;
+            panBy (delta);
+            return true;
+        }
+
+        for (auto& touch : panTouches)
+        {
+            if (!touch || touch->index != event.source.getIndex())
+                continue;
+            const auto delta = position - touch->position;
+            touch->position = position;
+            if (panTouches[0] && panTouches[1])
+                panBy (delta * 0.5f);
+            break;
+        }
+        return touchPanning;
+    }
+
+    bool GridViewport::endPan (const juce::MouseEvent& event)
+    {
+        if (event.source.isMouse())
+            return std::exchange (mousePan, std::nullopt).has_value();
+
+        const bool wasPanning = touchPanning;
+        for (auto& touch : panTouches)
+            if (touch && touch->index == event.source.getIndex())
+                touch.reset();
+        if (!panTouches[0] && !panTouches[1])
+            touchPanning = false;
+        return wasPanning;
+    }
+
+    bool GridViewport::scrollPan (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+    {
+        if (!hasZoomCanvas())
+            return false;
+        if (zoomed && !animation.isTimerRunning() && !grid.hasActiveGesture() && !grid.controller.editing() && !touchPanning && !mousePan)
+        {
+            constexpr float scrollDistance = 240.0f;
+            const float x = event.mods.isShiftDown() && !wheel.isSmooth ? wheel.deltaX + wheel.deltaY : wheel.deltaX;
+            const float y = event.mods.isShiftDown() && !wheel.isSmooth ? 0.0f : wheel.deltaY;
+            panBy ({ scrollDistance * x, scrollDistance * y });
+        }
+        return true;
+    }
+
+    void GridViewport::panBy (juce::Point<float> delta)
+    {
+        if (delta.isOrigin())
+            return;
+        if (!wholePattern)
+        {
+            const Location origin { 0, 0 };
+            const auto before = grid.layout.cell (origin).getPosition();
+            wholePattern = true;
+            layoutCanvas();
+            camera.offset += (before - grid.layout.cell (origin).getPosition()) * camera.scale;
+            grid.sync();
+        }
+
+        const auto area = getLocalBounds().toFloat().reduced (12.0f);
+        const auto& canvas = grid.layout;
+        const auto first = canvas.cell ({ canvas.channelForRow (0), 0 });
+        const auto last = canvas.cell ({ canvas.channelForRow (canvas.channels - 1), canvas.steps - 1 });
+        const auto content = first.getUnion (last) * camera.scale;
+        const auto constrain = [] (float next, float minimum, float maximum, float focus)
+        {
+            return juce::jlimit (juce::jmin (minimum, focus), juce::jmax (maximum, focus), next);
+        };
+        const auto next = camera.offset + delta;
+        applyCamera ({ camera.scale, {
+            constrain (next.x, area.getRight() - content.getRight(), area.getX() - content.getX(), zoomCamera.offset.x),
+            constrain (next.y, area.getBottom() - content.getBottom(), area.getY() - content.getY(), zoomCamera.offset.y)
+        } });
+    }
+
+    void GridViewport::clearPan()
+    {
+        mousePan.reset();
+        panTouches = {};
+        touchPanning = false;
+    }
 }

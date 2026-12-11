@@ -79,6 +79,16 @@ namespace ksh::ui
         bool settingsInHeader = false;
         bool tallMode = false, wideMode = false;
         int compactVisibleRows = defaultVisibleRows, firstRow = 0;
+        // The zoom canvas may extend past the current page without changing the cell pitch.
+        struct GridExtent
+        {
+            int columns, rows;
+            float stepWidth, rowHeight, left;
+            JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
+            bool operator== (const GridExtent&) const = default;
+            JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+        };
+        std::optional<GridExtent> gridExtent;
         JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
         bool operator== (const Layout&) const = default;
         JUCE_END_IGNORE_WARNINGS_GCC_LIKE
@@ -94,7 +104,7 @@ namespace ksh::ui
         {
             return juce::jmin ((page / span) * span, pageCount - span);
         }
-        int visibleSteps() const { return juce::jmin (visibleStepPages() * compactStepsPerPage, steps - firstStep); }
+        int visibleSteps() const { return juce::jmin (gridExtent ? gridExtent->columns : visibleStepPages() * compactStepsPerPage, steps - firstStep); }
         static int beatAccentStride (double beatsPerStep)
         {
             const int stepsPerBeat = gridSpanForBeats (1.0, beatsPerStep);
@@ -108,6 +118,8 @@ namespace ksh::ui
                                             : toolbarY() + 2 * toolbarPadding + toolbarCaptionSpace + touchTarget + (previewHeight - inspectorHeight()); }
         float cellWidth() const
         {
+            if (gridExtent)
+                return gridExtent->stepWidth;
             if (!compact && wideMode)
                 return gridWidth() / static_cast<float> (juce::jmax (wideModePages, visibleStepPages()) * compactStepsPerPage);
             const int columns = !compact && visibleStepPages() == stepPageCount()
@@ -131,6 +143,8 @@ namespace ksh::ui
         }
         float rowHeight() const
         {
+            if (gridExtent)
+                return gridExtent->rowHeight;
             if (compact)
                 return (gridHeight() - cellsY() - compactInspectorGap) / static_cast<float> (compactVisibleRows);
             return static_cast<float> (fullGridWidth) / compactStepsPerPage - 2.0f * (fullCellInsetX - cellInsetY);
@@ -155,6 +169,8 @@ namespace ksh::ui
         int compactPatternRailWidth() const { return compact && phoneRowControls && !compactOnPhone ? 120 : 0; }
         float gridLeft() const
         {
+            if (gridExtent)
+                return gridExtent->left;
             const float left = compact ? 104.0f : static_cast<float> (fullGridStart);
             if (compact && phoneRowControls)
                 return left;
@@ -162,6 +178,8 @@ namespace ksh::ui
         }
         float gridWidth() const
         {
+            if (gridExtent)
+                return static_cast<float> (gridExtent->columns) * gridExtent->stepWidth;
             if (!compact)
                 return static_cast<float> (fullGridWidth * (wideMode ? wideModePages : 1));
             return width() - gridLeft() - static_cast<float> (compactPatternRailWidth() + compactClearSpace() + rowEndPadding() - rowGridOffset());
@@ -179,7 +197,7 @@ namespace ksh::ui
         float height() const { return compact ? compactHeight : previewY() + inspectorHeight() + (hasFooter() ? footerHeight : 0); }
         int displayRow (int channel) const { return reverseRows ? channels - 1 - channel : channel; }
         int channelForRow (int row) const { return reverseRows ? channels - 1 - row : row; }
-        int visibleRows() const { return juce::jmin (channels, compact ? compactVisibleRows : tallMode ? channels : defaultVisibleRows); }
+        int visibleRows() const { return juce::jmin (channels, gridExtent ? gridExtent->rows : compact ? compactVisibleRows : tallMode ? channels : defaultVisibleRows); }
         int maxFirstRow() const { return channels - visibleRows(); }
         int lastVisibleRow() const { return firstRow + visibleRows() - 1; }
         int firstRowToReveal (int channel) const

@@ -2,6 +2,7 @@
 
 #include "KickSnareHatEngine.h"
 #include "KshNativePlayback.h"
+#include "KshTestKit.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <readerwriterqueue.h>
@@ -123,7 +124,8 @@ public:
                                      std::optional<int> endGlobalStepExclusive = std::nullopt,
                                      int firstPlaybackSample = 0,
                                      const PlaybackMacros* blockMacros = nullptr,
-                                     PlaybackPageLoop pageLoop = {});
+                                     PlaybackPageLoop pageLoop = {},
+                                     TestKit::Block* testKit = nullptr);
 
     /** Sources currently chosen for generative modes, tagged with the engine generation they extend. */
     [[nodiscard]] GeneratedSourcesFrame generatedSourcesFrame() const;
@@ -139,6 +141,7 @@ private:
         size_t order;
         size_t key;
         juce::uint8 velocity;
+        int row;
     };
 
     struct PendingNoteOn
@@ -262,8 +265,8 @@ private:
                                 double stepDurationMs, MidiPlaybackResult&);
     void collectAuditionNotes (int numSamples, double callbackTimeMs);
     void emitRestartNoteOffs (juce::MidiBuffer&);
-    bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs);
-    void renderAttacksAndGates (int numSamples, juce::MidiBuffer&);
+    bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int row);
+    void renderAttacksAndGates (int numSamples, juce::MidiBuffer&, TestKit::Block*);
     void scheduleController (const PlaybackSnapshot&, const PlaybackMacros&, const Cell&, int part, int row, int source,
                              int globalStep, double stepBeat, double beatsPerStep, double beat, int earliestSample, int endSample);
     void renderControllers (const PlaybackSnapshot&, const PlaybackMacros&, const MidiPatternSelectionBlock&, int sourceAtStart,

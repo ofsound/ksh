@@ -1255,7 +1255,7 @@ namespace ksh::ui
                                   : rowClear ? juce::jmin (20.0f, r.getHeight() * 0.65f)
                                   : keyboardArrow ? 28.0f
                                   : icon == "eye" ? 20.0f
-                                  : icon == "gear" ? 24.0f
+                                  : icon == "gear" || icon == "zoomSelection" ? 24.0f
                                   : icon == "recordLock" ? juce::jmin (40.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.9f)
                                   : b.getHeight() >= 60 ? (historyIcon ? 32.0f : 34.0f)
                                   : footerControl ? 22.0f
@@ -1378,6 +1378,20 @@ namespace ksh::ui
                     path.lineTo (10, 12);
                     path.lineTo (8, 12);
                     path.closeSubPath();
+                }
+                else if (icon == "zoomSelection")
+                {
+                    const bool zoomed = b.getToggleState();
+                    const float outer = insetFooterArtwork ? 9.5f : 8.5f;
+                    const float corner = zoomed ? outer - 4.0f : outer;
+                    const float arm = zoomed ? 4.0f : -4.5f;
+                    for (float x : { -1.0f, 1.0f })
+                        for (float y : { -1.0f, 1.0f })
+                        {
+                            path.startNewSubPath (12.0f + corner * x, 12.0f + (corner + arm) * y);
+                            path.lineTo (12.0f + corner * x, 12.0f + corner * y);
+                            path.lineTo (12.0f + (corner + arm) * x, 12.0f + corner * y);
+                        }
                 }
                 else if (icon == "gear")
                 {

@@ -1,3 +1,4 @@
+#include "helpers/native_ui_helpers.h"
 #include <PluginEditor.h>
 #include <ui/KshFooterMenu.h>
 #include <catch2/catch_test_macros.hpp>
@@ -32,9 +33,8 @@ namespace
 
     PatternGrid& phoneGrid (NativeEditor& editor)
     {
-        for (auto* child : editor.getChildren())
-            if (auto* grid = dynamic_cast<PatternGrid*> (child))
-                return *grid;
+        if (auto* grid = findPatternGrid (editor))
+            return *grid;
         throw std::runtime_error ("Missing phone grid");
     }
 
@@ -531,8 +531,8 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     CHECK (grid.isVisible());
     CHECK (grid.layout.cellWidth() >= 42.0f);
     CHECK (grid.layout.cellHeight() >= 33.0f);
-    CHECK (grid.getY() == Layout::compactHeaderHeight);
-    CHECK (grid.getBottom() + Layout::compactInspectorHeight == editor.getHeight());
+    CHECK (gridBoundsInEditor (grid).getY() == Layout::compactHeaderHeight);
+    CHECK (gridBoundsInEditor (grid).getBottom() + Layout::compactInspectorHeight == editor.getHeight());
     for (int ch = 0; ch < 8; ++ch)
         for (int s = 0; s < 16; ++s)
         {
@@ -991,7 +991,7 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     CHECK_FALSE (finish->isVisible());
     CHECK (static_cast<float> (jam.getProperties()["jamWaitPulse"]) > 0.0f);
     const auto& grid = phoneGrid (editor);
-    REQUIRE (inputRoll->getBounds() == grid.getBounds());
+    REQUIRE (inputRoll->getBounds() == gridBoundsInEditor (grid));
     const auto waiting = inputRoll->createComponentSnapshot (inputRoll->getLocalBounds());
     CHECK (waiting.getPixelAt (0, waiting.getHeight() / 2).isTransparent());
     CHECK (waiting.getPixelAt (waiting.getWidth() / 2, 0).isTransparent());
@@ -2156,7 +2156,7 @@ TEST_CASE ("iPhone step pages edit the correct cells and cancel a resized gestur
     editor.setSize (814, 409);
     auto& grid = phoneGrid (editor);
     const auto selectBounds = phoneButton (editor, "Select modifier").getBounds();
-    const auto gridBounds = grid.getBounds();
+    const auto gridBounds = gridBoundsInEditor (grid);
     editor.controller.command ("source_steps", { 1, steps });
     REQUIRE (grid.layout.steps == steps);
     CHECK (phoneButton (editor, "Select modifier").getBounds() == selectBounds);
@@ -2182,7 +2182,7 @@ TEST_CASE ("iPhone step pages edit the correct cells and cancel a resized gestur
     pager.mouseUp (phoneEvent (pager, lastTile, firstTile, 0));
     CHECK_FALSE (pager.isVisible());
     CHECK (grid.layout.visibleSteps() == steps);
-    CHECK (grid.getBounds() == gridBounds);
+    CHECK (gridBoundsInEditor (grid) == gridBounds);
     auto& loopPager = openPhoneStepPager (editor);
     const auto tap = [&] (int clicks)
     {
@@ -2492,18 +2492,19 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         capturePhone (editor, "ipad-auv3-compact-grid");
     auto& grid = phoneGrid (editor);
     const int headerY = standalone ? 0 : 4;
-    CHECK (grid.getY() == Layout::compactHeaderHeight + headerY);
+    CHECK (gridBoundsInEditor (grid).getY() == Layout::compactHeaderHeight + headerY);
     if (!hasPatternRail)
     {
         CHECK (phoneButton (editor, "Pattern bank").getX() == 0);
         CHECK (phoneButton (editor, "Pattern bank").getY() == headerY);
         CHECK (phoneButton (editor, "Pattern bank").getHeight() == Layout::compactHeaderHeight);
     }
-    CHECK (phoneButton (editor, "Open menu").getRight() == grid.getRight());
+    CHECK (phoneButton (editor, "Open menu").getRight() == gridBoundsInEditor (grid).getRight());
     if (!standalone)
     {
         const auto& velocity = phoneButton (editor, "Velocity editing layer");
         const auto& select = phoneButton (editor, "Select modifier");
+        const auto& zoom = phoneButton (editor, "Zoom to Selection");
         const auto& undo = phoneButton (editor, "undo");
         const auto& redo = phoneButton (editor, "redo");
         const auto& generate = phoneButton (editor, "Generate");
@@ -2513,7 +2514,8 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         const auto& menu = phoneButton (editor, "Open menu");
         constexpr int gap = 10;
         CHECK (velocity.getX() == (hasPatternRail ? 0 : phoneButton (editor, "Pattern bank").getRight() + gap));
-        CHECK (undo.getX() - select.getRight() == gap);
+        CHECK (zoom.getX() == select.getRight());
+        CHECK (undo.getX() - zoom.getRight() == gap);
         CHECK (redo.getX() == undo.getRight());
         CHECK (pads.getX() - generate.getRight() == gap);
         CHECK (record.getX() - pads.getRight() == gap);
@@ -2522,7 +2524,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         CHECK (generate.getX() > redo.getRight());
     }
     phoneButton (editor, "Open menu").onClick();
-    CHECK (phoneButton (editor, "Close menu").getRight() == grid.getRight());
+    CHECK (phoneButton (editor, "Close menu").getRight() == gridBoundsInEditor (grid).getRight());
     CHECK (phoneButton (editor, "Close menu").getY() == headerY);
     CHECK_FALSE (grid.isVisible());
     CHECK (phoneButton (editor, "Settings").getToggleState());
@@ -2572,7 +2574,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
             const auto first = phoneButton (editor, "Select pattern 1").getBounds();
             const auto rightColumn = phoneButton (editor, "Select pattern 9").getBounds();
             const auto mute = phoneButton (editor, "M").getBounds();
-            CHECK (first.getX() > grid.getRight());
+            CHECK (first.getX() > gridBoundsInEditor (grid).getRight());
             CHECK (first.getY() == 0);
             CHECK (rightColumn.getY() == first.getY());
             CHECK (rightColumn.getX() > first.getRight());
@@ -2603,7 +2605,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         editor.controller.command ("source_steps", { 1, 64 });
         auto* stepPager = &openPhoneStepPager (editor);
         CHECK (editor.getLocalArea (stepPager, stepPager->getLocalBounds()).getY() > phoneButton (editor, "Close step pager").getBottom());
-        CHECK (editor.getLocalArea (stepPager, stepPager->getLocalBounds()).getRight() <= grid.getRight());
+        CHECK (editor.getLocalArea (stepPager, stepPager->getLocalBounds()).getRight() <= gridBoundsInEditor (grid).getRight());
         capturePhone (editor, "ipad-auv3-compact-pager");
         const auto fourthPage = stepPager->getChildComponent (3)->getBounds().toFloat().getCentre();
         stepPager->mouseDown (phoneEvent (*stepPager, fourthPage, fourthPage));
@@ -3645,7 +3647,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     REQUIRE (chaos->isVisible());
     auto& stepGrid = phoneGrid (editor);
     CHECK (stepGrid.isVisible());
-    CHECK (stepGrid.getBottom() == generator->getY());
+    CHECK (gridBoundsInEditor (stepGrid).getBottom() == generator->getY());
     CHECK (generator->getLocalBounds().contains (density->getBounds().getUnion (chaos->getBounds())));
     CHECK (density->getRight() < chaos->getX());
     CHECK (density->getHeight() >= 42);
@@ -3704,6 +3706,14 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (metronome.getY() == metronomeSound.getY());
     metronome.setToggleState (true, juce::sendNotificationSync);
     CHECK (processor.isStandaloneMetronomeEnabled());
+    auto& testKit = phoneButton (editor, "Use test kit");
+    CHECK (testKit.isVisible());
+    CHECK (testKit.getY() > metronome.getBottom());
+    CHECK (testKit.getBottom() <= phoneButton (editor, "Recording timing options").getY());
+    CHECK_FALSE (testKit.getToggleState());
+    testKit.onClick();
+    CHECK (processor.isTestKitEnabled());
+    CHECK (testKit.getToggleState());
     for (auto* child : editor.getChildren())
         if (child->getTitle() == "Switch accent")
             CHECK_FALSE (child->isVisible());
@@ -3747,7 +3757,7 @@ TEST_CASE ("iOS performance pads replace the inspector independently of record a
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.sync();
     auto& grid = phoneGrid (editor);
-    const auto gridBounds = grid.getBounds();
+    const auto gridBounds = gridBoundsInEditor (grid);
     for (int ch = 0; ch < 8; ++ch)
     {
         auto* title = dynamic_cast<juce::TextButton*> (grid.rowTitle (ch));
@@ -3769,10 +3779,10 @@ TEST_CASE ("iOS performance pads replace the inspector independently of record a
         if (compact)
             CHECK (trigger.getWidth() >= 120);
         else
-            CHECK (trigger.getParentComponent()->getY() == grid.getBottom());
+            CHECK (trigger.getParentComponent()->getY() == gridBoundsInEditor (grid).getBottom());
         CHECK (trigger.getButtonText().isEmpty());
     }
-    CHECK (grid.getBounds() == gridBounds);
+    CHECK (gridBoundsInEditor (grid) == gridBounds);
     auto& playbackPad = phoneButton (editor, "Trigger channel 1");
     const auto flashBrightness = [&]
     {
@@ -4215,7 +4225,7 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
     scroll->mouseDown (phoneEvent (*scroll, scrollPoint, scrollPoint, juce::ModifierKeys::leftButtonModifier, 2));
     scroll->mouseUp (phoneEvent (*scroll, scrollPoint, scrollPoint, 0, 2));
     CHECK (editor.layout.compactGridZen);
-    CHECK (grid.getBounds() == editor.getLocalBounds());
+    CHECK (gridBoundsInEditor (grid) == editor.getLocalBounds());
     CHECK (grid.layout.rowHeight() > fullHeight);
     scroll->mouseDown (phoneEvent (*scroll, scrollPoint, scrollPoint));
     scroll->mouseUp (phoneEvent (*scroll, scrollPoint, scrollPoint, 0));
@@ -4226,7 +4236,7 @@ TEST_CASE ("iPhone visible rows enlarge the grid and scroll without changing the
         editor.setCompactVisibleRows (count);
         CHECK (rowZoom->getValue() == Catch::Approx (count));
         CHECK (scroll->isVisible());
-        CHECK (grid.getBottom() + Layout::compactInspectorHeight == editor.getHeight());
+        CHECK (gridBoundsInEditor (grid).getBottom() + Layout::compactInspectorHeight == editor.getHeight());
         CHECK (grid.layout.rowHeight() == Catch::Approx (fullHeight * 8.0f / static_cast<float> (count)));
         for (int start = 0; start <= 8 - count; ++start)
         {

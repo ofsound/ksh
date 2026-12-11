@@ -1,4 +1,5 @@
 #include "helpers/test_helpers.h"
+#include "helpers/native_ui_helpers.h"
 #include <PluginEditor.h>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -31,7 +32,7 @@ TEST_CASE ("All sixteen tracks are reachable in either row order", "[native-ui][
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.setVisible (true);
 
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     juce::ScrollBar* scroll = nullptr;
     juce::TextButton* reverse = nullptr;
     juce::TextButton* show16 = nullptr;
@@ -40,8 +41,6 @@ TEST_CASE ("All sixteen tracks are reachable in either row order", "[native-ui][
     juce::Component* padStrip = nullptr;
     for (auto* component : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (component))
-            grid = candidate;
         if (component->getTitle() == "Scroll rows")
             scroll = dynamic_cast<juce::ScrollBar*> (component);
         if (component->getTitle() == "Reverse row order")
@@ -94,7 +93,7 @@ TEST_CASE ("All sixteen tracks are reachable in either row order", "[native-ui][
     REQUIRE (scroll->isVisible());
     REQUIRE (editor.layout.channels == 16);
     REQUIRE (editor.layout.visibleRows() == 8);
-    const auto gridBounds = grid->getBounds();
+    const auto gridBounds = gridBoundsInEditor (*grid);
     const auto cellInFirstSlot = editor.layout.cell ({ 0, 0 });
     CHECK (scroll->getX() > cellInFirstSlot.getRight());
     juce::Component* clear = nullptr;
@@ -129,12 +128,12 @@ TEST_CASE ("All sixteen tracks are reachable in either row order", "[native-ui][
         CHECK (editor.getComponentAt (clearBounds.getRight(), y) == scroll);
     }
     CHECK (editor.getComponentAt (scroll->getBounds().getCentreX(), y) == scroll);
-    CHECK (editor.getComponentAt (grid->getRight() - 1, y) == scroll);
+    CHECK (editor.getComponentAt (gridBoundsInEditor (*grid).getRight() - 1, y) == scroll);
     CHECK (grid->rowTitle (0)->isVisible());
     CHECK_FALSE (grid->rowTitle (15)->isVisible());
 
     scroll->setCurrentRangeStart (8, juce::sendNotificationSync);
-    CHECK (grid->getBounds() == gridBounds);
+    CHECK (gridBoundsInEditor (*grid) == gridBounds);
     CHECK (grid->rowTitle (15)->isVisible());
     CHECK (grid->layout.at (cellInFirstSlot.getCentre()) == Location { 8, 0 });
 
@@ -217,12 +216,10 @@ TEST_CASE ("Tall Mode adds eight rows and fits the desktop display", "[native-ui
     auto* view = dynamic_cast<NativeEditor*> (window.getChildComponent (0));
     REQUIRE (view != nullptr);
     auto& editor = *view;
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     juce::ScrollBar* scroll = nullptr;
     for (auto* component : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (component))
-            grid = candidate;
         if (component->getTitle() == "Scroll rows")
             scroll = dynamic_cast<juce::ScrollBar*> (component);
     }
@@ -415,9 +412,7 @@ TEST_CASE ("Row power ink reflects mute after a tap and remains stable when hove
 {
     PluginProcessor processor;
     NativeEditor editor (processor);
-    PatternGrid* grid = nullptr;
-    for (auto* child : editor.getChildren())
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child)) grid = candidate;
+    auto* grid = findPatternGrid (editor);
     REQUIRE (grid != nullptr);
     RowPlaybackButton* power = nullptr;
     for (auto* child : grid->getChildren())
@@ -1362,13 +1357,11 @@ TEST_CASE ("Select modifier supports tap latch momentary use and physical Shift 
     PluginProcessor processor;
     NativeEditor editor (processor);
     GestureButton* select = nullptr;
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     for (auto* child : editor.getChildren())
     {
         if (auto* button = dynamic_cast<GestureButton*> (child); button && button->getProperties().contains ("selectMode"))
             select = button;
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
     }
     REQUIRE (select != nullptr);
     REQUIRE (grid != nullptr);
@@ -1863,6 +1856,224 @@ namespace
         const auto now = juce::Time::getCurrentTime();
         return { juce::Desktop::getInstance().getMainMouseSource(), position, juce::ModifierKeys (modifiers), 1, 0, 0, 0, 0, &grid, &grid, now, origin, now, clicks, dragged };
     }
+}
+
+TEST_CASE ("Selection zoom fits the live grid and edits one roll hit at a time", "[native-ui][selection-zoom]")
+{
+    const bool compact = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 32 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 16, 1, 80, 60, 1, 1, 3 }));
+    NativeEditor editor (processor);
+    if (compact)
+        editor.setCompactViewport (true, 814, 390);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    auto* grid = findPatternGrid (editor);
+    auto* zoom = dynamic_cast<juce::TextButton*> (editor.findChildWithID ("zoomToSelection"));
+    REQUIRE (grid != nullptr);
+    REQUIRE (zoom != nullptr);
+    CHECK (zoom->isVisible());
+    CHECK_FALSE (zoom->isEnabled());
+    const Location roll { 1, 15 };
+    auto& viewport = *grid->getParentComponent();
+    const auto originalView = editor.layout;
+    const auto originalCell = viewport.getLocalArea (grid, grid->cellBounds (roll));
+    const auto waitForAnimation = []
+    {
+        const auto end = juce::Time::getMillisecondCounterHiRes() + 240.0;
+        while (juce::Time::getMillisecondCounterHiRes() < end)
+        {
+            juce::Thread::sleep (10);
+            juce::Timer::callPendingTimersSynchronously();
+        }
+    };
+
+    editor.controller.selectLatched = true;
+    editor.controller.selected.set (static_cast<size_t> (roll.key()));
+    const auto selection = editor.controller.selected;
+    editor.sync();
+    REQUIRE (zoom->isEnabled());
+    zoom->onClick();
+    REQUIRE (zoom->getToggleState());
+    waitForAnimation();
+    const auto largerCell = viewport.getLocalArea (grid, grid->cellBounds (roll));
+    const auto available = viewport.getLocalBounds().toFloat().reduced (12.0f);
+    const auto context = viewport.getLocalArea (grid, grid->cellBounds (roll).expanded (grid->layout.cellWidth(), grid->layout.rowHeight()));
+    CHECK (available.expanded (0.1f).contains (context));
+    CHECK (largerCell.getCentreX() == Catch::Approx (available.getCentreX()));
+    CHECK (largerCell.getCentreY() == Catch::Approx (available.getCentreY()));
+    CHECK (grid->layout.stepVisible (roll.step + 1));
+    CHECK (grid->layout.stepVisible (roll.step + 2));
+    CHECK (largerCell.getWidth() / originalCell.getWidth() == Catch::Approx (largerCell.getHeight() / originalCell.getHeight()));
+    CHECK (juce::jmax (context.getWidth() / available.getWidth(), context.getHeight() / available.getHeight()) == Catch::Approx (1.0f));
+
+    constexpr int leftButton = juce::ModifierKeys::leftButtonModifier;
+    const auto face = grid->layout.cellArtwork (grid->cellBounds (roll));
+    const auto divider = face.getPosition().translated (face.getWidth() / 3.0f, 3.0f);
+    const auto nextDivider = divider.translated (face.getWidth() / 3.0f, 8.0f);
+    const auto originalRoll = editor.controller.cell (roll);
+    grid->mouseDown (gridEvent (*grid, divider, divider, leftButton));
+    grid->mouseDrag (gridEvent (*grid, nextDivider, divider, leftButton, true));
+    grid->mouseUp (gridEvent (*grid, nextDivider, divider, 0, true));
+    CHECK (editor.controller.cell (roll).splitVelocity (0) == 80);
+    CHECK (editor.controller.cell (roll).splitVelocity (1) > 80);
+    CHECK (editor.controller.cell (roll).splitVelocity (2) == 80);
+    CHECK (editor.controller.selected == selection);
+    editor.controller.undo();
+    CHECK (editor.controller.cell (roll) == originalRoll);
+
+    for (int click = 1; click <= 2; ++click)
+    {
+        grid->mouseDown (gridEvent (*grid, divider, divider, leftButton, false, click));
+        grid->mouseUp (gridEvent (*grid, divider, divider, 0, false, click));
+        CHECK (editor.controller.selected == selection);
+        CHECK (editor.controller.cell (roll) == originalRoll);
+    }
+    REQUIRE (editor.controller.editing());
+    grid->finishVelocityDrawing();
+
+    const auto dragMiddleHit = [&]
+    {
+        const auto start = face.getCentre().withY (face.getY() + face.getHeight() * 0.3f);
+        const auto end = start.translated (face.getWidth() * 0.24f, face.getHeight() * 0.2f);
+        grid->mouseDown (gridEvent (*grid, start, start, leftButton));
+        grid->mouseDrag (gridEvent (*grid, end, start, leftButton, true));
+        grid->mouseUp (gridEvent (*grid, end, start, 0, true));
+        CHECK (editor.controller.selected == selection);
+    };
+    dragMiddleHit();
+    CHECK (editor.controller.cell (roll).splitVelocity (0) == 80);
+    CHECK (editor.controller.cell (roll).splitVelocity (1) < 80);
+    CHECK (editor.controller.cell (roll).splitVelocity (2) == 80);
+    juce::TextButton* chance = nullptr;
+    for (auto* component : editor.getChildren())
+        if (auto* button = dynamic_cast<juce::TextButton*> (component);
+            button != nullptr && button->getTitle() == (compact ? "Prob editing layer" : "Chance editing layer"))
+            chance = button;
+    REQUIRE (chance != nullptr);
+    chance->onClick();
+    CHECK (chance->getToggleState());
+    CHECK (editor.controller.selected == selection);
+    dragMiddleHit();
+    CHECK (editor.controller.cell (roll).splitGates[0].probability() == 100);
+    CHECK (editor.controller.cell (roll).splitGates[1].probability() < 100);
+    CHECK (editor.controller.cell (roll).splitGates[2].probability() == 100);
+    CHECK (editor.controller.cell (roll).probability == 60);
+
+    if (const auto directory = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", ""); directory.isNotEmpty())
+    {
+        const juce::File root (directory);
+        REQUIRE (root.createDirectory().wasOk());
+        auto stream = root.getChildFile (compact ? "selection-zoom-phone.png" : "selection-zoom-desktop.png").createOutputStream();
+        REQUIRE (stream != nullptr);
+        REQUIRE (stream->setPosition (0));
+        REQUIRE (stream->truncate().wasOk());
+        REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds(), true), *stream));
+    }
+
+    auto wheel = juce::MouseWheelDetails {};
+    wheel.deltaX = -0.4f;
+    wheel.isSmooth = true;
+    grid->mouseWheelMove (gridEvent (*grid, {}, {}, 0), wheel);
+    CHECK (viewport.getLocalArea (grid, grid->cellBounds (roll)).getX() < largerCell.getX());
+    CHECK (editor.layout == originalView);
+    CHECK (editor.keyPressed (juce::KeyPress ('z', {}, 'z')));
+    CHECK_FALSE (zoom->getToggleState());
+    waitForAnimation();
+    CHECK (grid->getTransform().isIdentity());
+    CHECK (editor.layout == originalView);
+    CHECK (editor.controller.selected == selection);
+    CHECK (viewport.getLocalArea (grid, grid->cellBounds (roll)) == originalCell);
+
+    const Location oppositeCorner { 4, 19 };
+    editor.controller.selected.set (static_cast<size_t> (oppositeCorner.key()));
+    editor.sync();
+    zoom->onClick();
+    waitForAnimation();
+    REQUIRE (grid->layout.stepVisible (oppositeCorner.step));
+    const auto zoomedArea = viewport.getLocalArea (grid, grid->cellBounds (roll).getUnion (grid->cellBounds (oppositeCorner)));
+    CHECK (available.expanded (0.1f).contains (zoomedArea));
+    CHECK (juce::jmax (zoomedArea.getWidth() / available.getWidth(), zoomedArea.getHeight() / available.getHeight()) == Catch::Approx (1.0f));
+    editor.controller.selected.reset();
+    editor.sync();
+    REQUIRE (zoom->isEnabled());
+    zoom->onClick();
+    waitForAnimation();
+    CHECK_FALSE (zoom->isEnabled());
+    CHECK (editor.controller.selected.none());
+    CHECK (editor.layout == originalView);
+}
+
+TEST_CASE ("Mute Mode gestures change playback without editing the pattern", "[native-ui][mute-mode]")
+{
+    struct Transport final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override { return position; }
+        PositionInfo position;
+    } transport;
+    PluginProcessor processor;
+    processor.setPlayHead (&transport);
+    transport.position.setBpm (120.0);
+    transport.position.setPpqPosition (0.0);
+    transport.position.setIsPlaying (true);
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 77 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 2, 1, 93 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 2, 1, 1, 1, 77 }));
+    NativeEditor editor (processor);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid != nullptr);
+    const auto first = grid->cellBounds ({ 0, 0 }).getCentre();
+    const auto second = grid->cellBounds ({ 1, 1 }).getCentre();
+    const auto empty = grid->cellBounds ({ 0, 2 }).getCentre();
+    const auto originalCells = editor.controller.state.playback.sources[0];
+    const auto play = [&]
+    {
+        constexpr int samples = 12000;
+        processor.prepareToPlay (48000.0, samples);
+        juce::AudioBuffer<float> audio (2, samples);
+        juce::MidiBuffer midi;
+        processor.processBlock (audio, midi);
+        std::vector<int> velocities;
+        for (const auto event : midi)
+        {
+            const auto message = event.getMessage();
+            if (message.isNoteOn())
+                velocities.push_back (message.getVelocity());
+        }
+        return velocities;
+    };
+    const auto gesture = [&] (juce::Point<float> start, juce::Point<float> end)
+    {
+        constexpr int left = juce::ModifierKeys::leftButtonModifier;
+        grid->mouseDown (gridEvent (*grid, start, start, left));
+        if (start != end)
+            grid->mouseDrag (gridEvent (*grid, end, start, left, true));
+        grid->mouseUp (gridEvent (*grid, end, start, 0, start != end));
+    };
+
+    CHECK (play() == std::vector { 77, 93 });
+    grid->setMuteMode (true);
+    gesture (empty, empty);
+    CHECK (play() == std::vector { 77, 93 });
+    gesture (first, first);
+    CHECK (play() == std::vector { 93 });
+    gesture (first, second); // A muted anchor unmutes the whole marquee.
+    CHECK (play() == std::vector { 77, 93 });
+    gesture (first, second);
+    CHECK (play().empty());
+    CHECK (editor.controller.selected.none());
+    CHECK_FALSE (editor.controller.canUndo());
+    CHECK (editor.controller.state.playback.sources[0] == originalCells);
+
+    editor.controller.selectSource (1);
+    CHECK (play() == std::vector { 77 });
+    editor.controller.selectSource (0);
+    CHECK (play().empty());
+    grid->setMuteMode (false);
+    CHECK (play() == std::vector { 77, 93 });
 }
 
 TEST_CASE ("Grid cell artwork has a small inset and keeps full hit zones", "[native-ui][render]")
@@ -2521,12 +2732,10 @@ TEST_CASE ("Step presets dismiss on clicks elsewhere in the editor", "[native-ui
     REQUIRE (processor.dispatchUiEngineCommand ("channels", { channels }));
     NativeEditor editor (processor);
     editor.setSize (Layout::fullWidth, Layout::fullHeight);
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     juce::Component* inspectorControl = nullptr;
     for (auto* child : editor.getChildren())
     {
-        if (auto* patternGrid = dynamic_cast<PatternGrid*> (child))
-            grid = patternGrid;
         if (auto* inspector = dynamic_cast<PreviewPanel*> (child))
             for (auto* control : inspector->getChildren())
                 if (inspector->isVisible() && control->getTitle() == "Selected velocity offset")
@@ -2589,12 +2798,10 @@ TEST_CASE ("Chance strip click opens the row-coloured Cycle inspector for the se
     controller.selected.set (static_cast<size_t> (clicked.key()));
     editor.sync();
 
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     CycleEditor* cycle = nullptr;
     for (auto* child : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
         if (auto* inspector = dynamic_cast<PreviewPanel*> (child); inspector != nullptr && inspector->isVisible())
             for (auto* control : inspector->getChildren())
                 if (auto* candidate = dynamic_cast<CycleEditor*> (control); candidate != nullptr && candidate->isVisible())
@@ -2654,14 +2861,12 @@ TEST_CASE ("Selected cells highlight Select on desktop and touch", "[native-ui][
         editor.setCompactViewport (true, 814, 409);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.controller.layer = GENERATE (Layer::velocity, Layer::chance);
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     juce::TextButton* velocity = nullptr;
     juce::TextButton* chance = nullptr;
     juce::TextButton* select = nullptr;
     for (auto* child : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
         if (auto* button = dynamic_cast<juce::TextButton*> (child))
         {
             if (button->getProperties().contains ("layerSegment"))
@@ -3881,10 +4086,7 @@ TEST_CASE ("Bulk selection clears on a plain grid click without editing cells", 
     NativeEditor editor (processor);
     editor.controller.layer = Layer::chance;
     editor.setSize (Layout::fullWidth, juce::roundToInt (editor.layout.height()));
-    PatternGrid* grid = nullptr;
-    for (auto* child : editor.getChildren())
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
+    auto* grid = findPatternGrid (editor);
     REQUIRE (grid != nullptr);
 
     const bool marquee = GENERATE (false, true);
@@ -4212,12 +4414,10 @@ TEST_CASE ("Option temporarily shows Chance while the button preserves its latch
 {
     PluginProcessor processor;
     NativeEditor editor (processor);
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     GestureButton* toggle = nullptr;
     for (auto* child : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
         if (auto* button = dynamic_cast<GestureButton*> (child); button && button->getProperties().contains ("layerSegment") && static_cast<int> (button->getProperties()["layerSegment"]) == 1)
             toggle = button;
     }
@@ -4268,10 +4468,7 @@ TEST_CASE ("Option edits unselected Chance values and keeps the gesture layer un
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 90, 60 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 2, 1, 70, 80 }));
     NativeEditor editor (processor);
-    PatternGrid* grid = nullptr;
-    for (auto* child : editor.getChildren())
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
+    auto* grid = findPatternGrid (editor);
     REQUIRE (grid != nullptr);
     const auto before = editor.controller.cell ({ 0, 0 });
     const auto second = editor.controller.cell ({ 0, 1 });
@@ -4307,14 +4504,12 @@ TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch
     if (viewport != 0)
         editor.setCompactViewport (true, 814, 409, viewport == 2);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     juce::TextButton* heading = nullptr;
     juce::TextButton* selectHeading = nullptr;
     juce::TextButton* copy = nullptr;
     for (auto* child : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
         if (auto* button = dynamic_cast<juce::TextButton*> (child))
         {
             if (button->getProperties().contains ("layerSegment") && static_cast<int> (button->getProperties()["layerSegment"]) == 1)
@@ -4903,11 +5098,10 @@ TEST_CASE ("Piano note chooser browses without editing and assigns one undoable 
     PluginProcessor processor;
     NativeEditor editor (processor);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     NoteChooser* chooser = nullptr;
     for (auto* child : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child)) grid = candidate;
         if (auto* candidate = dynamic_cast<NoteChooser*> (child)) chooser = candidate;
     }
     REQUIRE (grid != nullptr);
@@ -5027,14 +5221,12 @@ TEST_CASE ("The row chooser swaps the step inspector for Scale and transposes in
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.setVisible (true);
 
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     NoteChooser* chooser = nullptr;
     ScaleInspector* inspector = nullptr;
     AccentWordmark* branding = nullptr;
     for (auto* child : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
         if (auto* candidate = dynamic_cast<NoteChooser*> (child))
             chooser = candidate;
         if (auto* candidate = dynamic_cast<ScaleInspector*> (child))
@@ -5172,11 +5364,10 @@ TEST_CASE ("Piano note chooser switches rows with one outside click", "[native-u
     NativeEditor editor (processor);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.setVisible (true);
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     NoteChooser* chooser = nullptr;
     for (auto* child : editor.getChildren())
     {
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child)) grid = candidate;
         if (auto* candidate = dynamic_cast<NoteChooser*> (child)) chooser = candidate;
     }
     REQUIRE (grid != nullptr);
@@ -5303,11 +5494,10 @@ TEST_CASE ("Piano keys assign on press and audition each scrubbed note once", "[
         editor.setCompactViewport (true, 814, 409);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     NoteChooser* chooser = nullptr;
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (editor);
     for (auto* child : editor.getChildren())
     {
         if (auto* candidate = dynamic_cast<NoteChooser*> (child)) chooser = candidate;
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child)) grid = candidate;
     }
     REQUIRE (chooser != nullptr);
     REQUIRE (grid != nullptr);
@@ -7001,10 +7191,7 @@ TEST_CASE ("Track color popover stays above toolbar segments and follows the vis
 {
     PluginProcessor processor;
     NativeEditor editor (processor);
-    PatternGrid* grid = nullptr;
-    for (auto* child : editor.getChildren())
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child))
-            grid = candidate;
+    auto* grid = findPatternGrid (editor);
     REQUIRE (grid != nullptr);
     const int firstTrack = editor.layout.channelForRow (editor.layout.firstRow);
     const int secondTrack = editor.layout.channelForRow (editor.layout.firstRow + 1);
@@ -7258,6 +7445,10 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     }
     REQUIRE (settingsButton != nullptr);
     CHECK (std::find (footer.begin(), footer.end(), settingsButton) != footer.end());
+    const auto* zoomButton = editor.findChildWithID ("zoomToSelection");
+    REQUIRE (zoomButton != nullptr);
+    CHECK (std::find (footer.begin(), footer.end(), zoomButton) != footer.end());
+    CHECK (zoomButton->getBounds().withX (settingsButton->getX()) == settingsButton->getBounds());
     const auto findSettingsItem = [] (const juce::String& title) -> juce::AccessibilityHandler*
     {
         const auto find = [&title] (auto&& self, juce::Component& component) -> juce::AccessibilityHandler*
@@ -7295,6 +7486,9 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         CHECK (popup->getBottom() <= windowContent.getLocalArea (settingsButton, settingsButton->getLocalBounds()).getY());
         CHECK (findSettingsItem ("Show tooltips") != nullptr);
         CHECK (findSettingsItem ("Reverse row order") != nullptr);
+        auto* muteMode = findSettingsItem ("Mute Mode");
+        REQUIRE (muteMode != nullptr);
+        CHECK_FALSE (muteMode->getCurrentState().isChecked());
         auto* numbers = findSettingsItem ("Show values");
         REQUIRE (numbers != nullptr);
         auto* colors = findSettingsItem ("Channel colors");
@@ -7376,7 +7570,7 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         REQUIRE_FALSE (popupCompletionPending());
         CHECK (audioSettingsOpens == (standalone ? 1 : 0));
     }
-    REQUIRE (footer.size() == (standalone ? 3 : 1));
+    REQUIRE (footer.size() == (standalone ? 4 : 2));
     std::sort (footer.begin(), footer.end(), [] (auto* a, auto* b) { return a->getX() < b->getX(); });
     CHECK (footerArtworkBounds (footer.back()->getBounds().toFloat()).toNearestInt().getRight() == editor.getWidth() - Layout::outerGutter);
     for (size_t i = 1; i < footer.size(); ++i)
@@ -7414,11 +7608,7 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
                 continue;
             CHECK ((overlap.isEmpty() || overlap.getWidth() <= 1));
         }
-    auto* grid = [&] {
-        for (auto* child : editor.getChildren())
-            if (auto* result = dynamic_cast<PatternGrid*> (child)) return result;
-        return static_cast<PatternGrid*> (nullptr);
-    }();
+    auto* grid = findPatternGrid (editor);
     REQUIRE (grid != nullptr);
     const auto cell = grid->layout.cell ({ 0, 0 });
     CHECK (cell.getWidth() * tabletScale >= 44.0f);
@@ -7894,7 +8084,7 @@ TEST_CASE ("Generate applies Density and Complexity while keeping the main grid 
     auto* view = dynamic_cast<NativeEditor*> (editor->getChildComponent (0));
     REQUIRE (view != nullptr);
     GeneratorInspector* inspector = nullptr;
-    PatternGrid* grid = nullptr;
+    auto* grid = findPatternGrid (*view);
     juce::TextButton* generate = nullptr;
     juce::TextButton* pads = nullptr;
     juce::Component* padStrip = nullptr;
@@ -7902,7 +8092,6 @@ TEST_CASE ("Generate applies Density and Complexity while keeping the main grid 
     for (auto* child : view->getChildren())
     {
         if (auto* candidate = dynamic_cast<GeneratorInspector*> (child)) inspector = candidate;
-        if (auto* candidate = dynamic_cast<PatternGrid*> (child)) grid = candidate;
         if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->getButtonText() == "Generate")
             generate = button;
         if (child->getTitle() == "Show pads")
@@ -7919,7 +8108,7 @@ TEST_CASE ("Generate applies Density and Complexity while keeping the main grid 
     REQUIRE (padStrip != nullptr);
     CHECK (generate->isVisible());
     CHECK (generate->getRight() <= pads->getX());
-    const auto gridBounds = grid->getBounds();
+    const auto gridBounds = gridBoundsInEditor (*grid);
     generate->onClick();
     REQUIRE (inspector->isVisible());
     CHECK (view->controller.cell ({ 0, 0 }).enabled);
@@ -7932,7 +8121,7 @@ TEST_CASE ("Generate applies Density and Complexity while keeping the main grid 
     CHECK_FALSE (padStrip->isVisible());
     REQUIRE (inspector->isVisible());
     CHECK (grid->isVisible());
-    CHECK (grid->getBounds() == gridBounds);
+    CHECK (gridBoundsInEditor (*grid) == gridBounds);
     CHECK (generate->getToggleState());
     juce::Slider* density = nullptr;
     juce::Slider* chaos = nullptr;
