@@ -630,18 +630,19 @@ namespace ksh::ui
         g.fillEllipse (9.1f, 8.4f, 2.6f, 2.2f);
     }
 
+    inline constexpr float popupMenuGlowInset = 10.5f;
+
     class LookAndFeel final : public juce::LookAndFeel_V4
     {
         static constexpr int popupBorderSize = 14;
         static constexpr int popupContentInset = popupBorderSize + popupMenuRowPadding;
         static constexpr float popupHeaderFontSize = 13.0f;
-        static constexpr float popupGlowInset = 10.5f;
         melatonin::DropShadow popupGlow { juce::Colours::transparentBlack, 10, {}, 1 };
         melatonin::DropShadow popupButtonGlow { juce::Colours::transparentBlack, 5, {}, 1 };
 
         void paintMenuBackground (juce::Graphics& g, int width, int height, juce::Colour accent, juce::Rectangle<float> anchorBounds = {})
         {
-            const auto bounds = juce::Rectangle<float> (static_cast<float> (width), static_cast<float> (height)).reduced (popupGlowInset);
+            const auto bounds = juce::Rectangle<float> (static_cast<float> (width), static_cast<float> (height)).reduced (popupMenuGlowInset);
             paintPopupPanel (g, popupPanelOutline (bounds, 7.0f, anchorBounds), accent, popupGlow);
         }
 

@@ -7483,7 +7483,10 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         auto* popup = juce::Component::getCurrentlyModalComponent();
         REQUIRE (popup != nullptr);
         CHECK (popup->getParentComponent() == &windowContent);
-        CHECK (popup->getBottom() <= windowContent.getLocalArea (settingsButton, settingsButton->getLocalBounds()).getY());
+        // The menu window includes padding for the glow around the panel.
+        const auto panelBounds = popup->getBounds().toFloat().reduced (popupMenuGlowInset);
+        const auto buttonBounds = windowContent.getLocalArea (settingsButton, settingsButton->getLocalBounds()).toFloat();
+        CHECK (panelBounds.getBottom() <= buttonBounds.getY());
         CHECK (findSettingsItem ("Show tooltips") != nullptr);
         CHECK (findSettingsItem ("Reverse row order") != nullptr);
         auto* muteMode = findSettingsItem ("Mute Mode");
