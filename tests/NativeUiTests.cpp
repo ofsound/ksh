@@ -1015,7 +1015,9 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     CHECK (primary->isEnabled());
     CHECK (favorite->isVisible());
    #if JUCE_MODAL_LOOPS_PERMITTED
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+    while (!readOnlyDescription->isVisible() && juce::Time::getMillisecondCounterHiRes() < deadline)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
     CHECK (readOnlyDescription->isVisible());
     CHECK (readOnlyDescription->getText() == "A sparse rhythm");
    #endif

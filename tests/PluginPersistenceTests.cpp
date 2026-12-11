@@ -84,6 +84,24 @@ ScaleMapping readScale (PluginProcessor& plugin)
 {
     return captureScale (plugin.enginePlaybackSnapshot().channels);
 }
+
+const juce::TextEditor* waitForProjectPreview (const ui::ProjectBrowser& browser)
+{
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+    auto* messages = juce::MessageManager::getInstance();
+    do
+    {
+        for (auto* child : browser.getChildren())
+            if (const auto* editor = dynamic_cast<juce::TextEditor*> (child);
+                editor != nullptr && editor->isReadOnly() && editor->isVisible() && editor->getTitle() == "Project description")
+                return editor;
+
+        messages->runDispatchLoopUntil (20);
+    }
+    while (juce::Time::getMillisecondCounterHiRes() < deadline);
+
+    return nullptr;
+}
 } // namespace
 
 TEST_CASE ("parsePersistencePayload accepts v1 JSON", "[plugin][persistence]")
@@ -700,13 +718,7 @@ TEST_CASE ("Save As writes project details to nested folders from the project br
     REQUIRE (list != nullptr);
     CHECK (list->getSelectedRow() == -1);
     list->selectRow (1);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
-    const juce::TextEditor* preview = nullptr;
-    for (auto* child : browser->getChildren())
-    {
-        if (auto* control = dynamic_cast<juce::TextEditor*> (child); control && control->isVisible() && control->isReadOnly())
-            preview = control;
-    }
+    const auto* preview = waitForProjectPreview (*browser);
     REQUIRE (preview != nullptr);
     CHECK (preview->getText() == "Preview another project");
     CHECK (preview->getX() > list->getRight());
@@ -926,16 +938,11 @@ TEST_CASE ("The project browser remembers favorites and protects unsaved changes
     auto* favorites = findButton (browser, "Favorites");
     REQUIRE (favorites != nullptr);
     favorites->onClick();
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (160);
-    juce::TextEditor* description = nullptr;
+    const auto* description = waitForProjectPreview (browser);
     juce::ListBox* list = nullptr;
     for (auto* child : browser.getChildren())
-    {
-        if (child->getTitle() == "Project description" && child->isVisible())
-            description = dynamic_cast<juce::TextEditor*> (child);
         if (auto* candidate = dynamic_cast<juce::ListBox*> (child))
             list = candidate;
-    }
     REQUIRE (description != nullptr);
     REQUIRE (list != nullptr);
     CHECK (description->getText() == "No description");
