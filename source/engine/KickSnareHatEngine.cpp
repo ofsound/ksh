@@ -463,7 +463,7 @@ void KickSnareHatEngine::setScaleMapping (const ScaleMapping& mapping)
         const auto& output = mapping[index];
         auto& channel = channels[index];
         channel.note = output.note;
-        channel.controller = output.controller;
+        channel.controller = output.controller && !channel.sound.enabled;
         channel.ccNumber = output.ccNumber;
         channel.ccChannel = output.ccChannel;
     }
@@ -480,12 +480,22 @@ void KickSnareHatEngine::setChannelLock (int channel, int lock)
     status ([&] { return "channel_lock " + std::to_string (channel + 1) + " " + (locked < 0 ? "random" : std::to_string (locked + 1)); });
 }
 
+void KickSnareHatEngine::setChannelSound (int channel, int control, int value)
+{
+    auto& track = channels[static_cast<size_t> (clampChannel (channel))];
+    track.sound.set (control, value);
+    if (track.sound.enabled)
+        track.controller = false;
+    ++playbackSnapshotVersion_;
+}
+
 void KickSnareHatEngine::setChannelController (int channel, bool enabled, int number, int midiChannel)
 {
-    auto& row = channels[static_cast<size_t> (clampChannel (channel))];
-    row.controller = enabled;
-    row.ccNumber = clampInt (number, 0, 127);
-    row.ccChannel = clampInt (midiChannel, 1, 16);
+    auto& track = channels[static_cast<size_t> (clampChannel (channel))];
+    track.sound.enabled = false;
+    track.controller = enabled;
+    track.ccNumber = clampInt (number, 0, 127);
+    track.ccChannel = clampInt (midiChannel, 1, 16);
     ++playbackSnapshotVersion_;
 }
 
@@ -794,16 +804,16 @@ void KickSnareHatEngine::replaceActivePattern (const SourcePattern& pattern, int
     settings.rate = "16n";
     for (int channel = 0; channel < channelCount; ++channel)
     {
-        const auto row = static_cast<size_t> (channel);
-        if (channels[row].controller)
+        const auto track = static_cast<size_t> (channel);
+        if (channels[track].controller)
         {
-            clampLoopRange (settings.loopRanges[row], settings.stepCount);
+            clampLoopRange (settings.loopRanges[track], settings.stepCount);
             continue;
         }
-        sources[source][row] = pattern[row];
-        settings.loopRanges[row] = { 0, settings.stepCount };
-        settings.playbackModes[row] = PlaybackMode::normal;
-        sourceChannelMutes[source][row] = false;
+        sources[source][track] = pattern[track];
+        settings.loopRanges[track] = { 0, settings.stepCount };
+        settings.playbackModes[track] = PlaybackMode::normal;
+        sourceChannelMutes[source][track] = false;
     }
     generationMode = GenerationMode::staticSource;
     setTempo (bpm);
@@ -1094,13 +1104,13 @@ nlohmann::json KickSnareHatEngine::snapshot() const
             { "playbackMode", playbackModeToString (channels[static_cast<size_t> (channel)].playbackMode) }
         });
 
-        nlohmann::json row = nlohmann::json::array();
+        nlohmann::json track = nlohmann::json::array();
 
         const int length = generationMode == GenerationMode::staticSource ? stepCount : generatedStepCount;
         for (int step = 0; step < length; ++step)
-            row.push_back (cellToJson (generated[static_cast<size_t> (channel)][static_cast<size_t> (step)], true));
+            track.push_back (cellToJson (generated[static_cast<size_t> (channel)][static_cast<size_t> (step)], true));
 
-        generatedOut.push_back (row);
+        generatedOut.push_back (track);
     }
 
     return {
@@ -1180,7 +1190,8 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     nlohmann::json ccValues = nlohmann::json::array();
     nlohmann::json ccGlides = nlohmann::json::array();
     nlohmann::json splitCcValues = nlohmann::json::array();
-    nlohmann::json ccRows = nlohmann::json::array();
+    auto soundTracks = nlohmann::json::array();
+    nlohmann::json ccTracks = nlohmann::json::array();
     nlohmann::json channelsOut = nlohmann::json::array();
     nlohmann::json sourceSettingsOut = nlohmann::json::array();
     nlohmann::json mutes = nlohmann::json::array();
@@ -1194,7 +1205,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
             {
                 const auto& cell = patterns[static_cast<size_t> (source)][static_cast<size_t> (channel)][static_cast<size_t> (step)];
 
-                // Keep the existing v1 cell rows unambiguous with the historical
+                // Keep the existing v1 cell tracks unambiguous with the historical
                 // ten-field cycle-offset layout. Nudge is an optional sparse extension.
                 if (cell.nudge != 0)
                     nudges.push_back ({ source, channel, step, cell.nudge });
@@ -1243,10 +1254,23 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     for (int channel = 0; channel < Constants::maxChannels; ++channel)
     {
         const auto& channelState = settingsIn.channels[static_cast<size_t> (channel)];
+        const auto& sound = channelState.sound;
+        if (sound != TrackSound {})
+        {
+            auto entry = nlohmann::json::array ({ channel, sound.enabled ? 1 : 0, sound.selected,
+                                                  sound.room, sound.echo, sound.sync, sound.level, sound.balance });
+            for (const auto& patch : sound.patches)
+            {
+                entry.push_back (patch.sampleIndex);
+                entry.push_back (patch.tone);
+                entry.push_back (patch.saturation);
+            }
+            soundTracks.push_back (std::move (entry));
+        }
         if (channelState.controller || channelState.ccNumber != 1
             || channelState.ccChannel != Constants::defaultMidiChannel)
-            // Keep the retired row Glide field at zero for existing v1 readers.
-            ccRows.push_back ({ channel, channelState.controller ? 1 : 0, channelState.ccNumber, channelState.ccChannel, 0 });
+            // Keep the retired track Glide field at zero for existing v1 readers.
+            ccTracks.push_back ({ channel, channelState.controller ? 1 : 0, channelState.ccNumber, channelState.ccChannel, 0 });
         channelsOut.push_back (nlohmann::json::array ({
             channelState.label,
             channelState.note,
@@ -1274,12 +1298,12 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
 
     for (int source = 0; source < Constants::sourceCount; ++source)
     {
-        nlohmann::json row = nlohmann::json::array();
+        nlohmann::json track = nlohmann::json::array();
 
         for (int channel = 0; channel < Constants::maxChannels; ++channel)
-            row.push_back (settingsIn.sourceChannelMutes[static_cast<size_t> (source)][static_cast<size_t> (channel)] ? 1 : 0);
+            track.push_back (settingsIn.sourceChannelMutes[static_cast<size_t> (source)][static_cast<size_t> (channel)] ? 1 : 0);
 
-        mutes.push_back (row);
+        mutes.push_back (track);
     }
 
     nlohmann::json state {
@@ -1307,8 +1331,10 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
         state["cellSpans"] = std::move (spans);
     if (! splitGates.empty())
         state["splitGates"] = std::move (splitGates);
-    if (! ccRows.empty())
-        state["ccRows"] = std::move (ccRows);
+    if (!soundTracks.empty())
+        state["soundRows"] = std::move (soundTracks);
+    if (! ccTracks.empty())
+        state["ccRows"] = std::move (ccTracks);
     if (! ccValues.empty())
         state["ccValues"] = std::move (ccValues);
     if (! ccGlides.empty())
@@ -1358,18 +1384,18 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
     if (! keyIs ("deviceActive", &nlohmann::json::is_boolean) && ! keyIs ("deviceActive", &nlohmann::json::is_number))
         return false;
 
-    for (const auto& row : state.at ("channels"))
+    for (const auto& track : state.at ("channels"))
     {
-        if (! row.is_array() || row.size() < 4
-            || ! row[0].is_string() || ! row[1].is_number() || ! row[2].is_number() || ! row[3].is_number()
-            || (row.size() > 4 && ! row[4].is_string())
-            || (row.size() > 5 && ! row[5].is_number()))
+        if (! track.is_array() || track.size() < 4
+            || ! track[0].is_string() || ! track[1].is_number() || ! track[2].is_number() || ! track[3].is_number()
+            || (track.size() > 4 && ! track[4].is_string())
+            || (track.size() > 5 && ! track[5].is_number()))
             return false;
     }
 
-    for (const auto& row : state.at ("sourceChannelMutes"))
+    for (const auto& track : state.at ("sourceChannelMutes"))
     {
-        if (! allNumbers (row))
+        if (! allNumbers (track))
             return false;
     }
 
@@ -1379,7 +1405,7 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
             return false;
     }
 
-    for (const auto& [key, fields] : { std::pair { "cellNudges", 4u }, { "cellSpans", 4u }, { "ccValues", 4u }, { "ccGlides", 4u }, { "ccRows", 5u }, { "splitCcValues", 5u } })
+    for (const auto& [key, fields] : { std::pair { "cellNudges", 4u }, { "cellSpans", 4u }, { "ccValues", 4u }, { "ccGlides", 4u }, { "ccRows", 5u }, { "soundRows", 20u }, { "splitCcValues", 5u } })
     {
         const auto entries = state.find (key);
         if (entries == state.end())
@@ -1416,22 +1442,22 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
                 && std::all_of (modes.begin(), modes.end(), [] (const auto& mode) { return mode.is_string(); });
         };
 
-        for (const auto& row : state.at ("sourceSettings"))
+        for (const auto& track : state.at ("sourceSettings"))
         {
-            if (row.is_array())
+            if (track.is_array())
             {
-                if ((! row.empty() && ! row[0].is_number())
-                    || (row.size() > 1 && ! row[1].is_string())
-                    || (row.size() > 2 && row[2].is_array() && ! validRanges (row[2]))
-                    || (row.size() > 3 && ! validModes (row[3])))
+                if ((! track.empty() && ! track[0].is_number())
+                    || (track.size() > 1 && ! track[1].is_string())
+                    || (track.size() > 2 && track[2].is_array() && ! validRanges (track[2]))
+                    || (track.size() > 3 && ! validModes (track[3])))
                     return false;
             }
-            else if (row.is_object())
+            else if (track.is_object())
             {
-                if ((row.contains ("stepCount") && ! row.at ("stepCount").is_number())
-                    || (row.contains ("rate") && ! row.at ("rate").is_string())
-                    || (row.contains ("loopRanges") && row.at ("loopRanges").is_array() && ! validRanges (row.at ("loopRanges")))
-                    || (row.contains ("playbackModes") && ! validModes (row.at ("playbackModes"))))
+                if ((track.contains ("stepCount") && ! track.at ("stepCount").is_number())
+                    || (track.contains ("rate") && ! track.at ("rate").is_string())
+                    || (track.contains ("loopRanges") && track.at ("loopRanges").is_array() && ! validRanges (track.at ("loopRanges")))
+                    || (track.contains ("playbackModes") && ! validModes (track.at ("playbackModes"))))
                     return false;
             }
         }
@@ -1447,10 +1473,10 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
 
     stepCount = clampInt (state["stepCount"].get<int>(), 1, Constants::maxSteps);
     const auto& channelsIn = state["channels"];
-    constexpr int originalRowCapacity = 8;
-    const int savedRowCount = state["channelCount"].get<int>();
-    const bool expandOriginalRows = savedRowCount == originalRowCapacity && channelsIn.size() == originalRowCapacity;
-    channelCount = expandOriginalRows ? Constants::maxChannels : clampInt (savedRowCount, 1, Constants::maxChannels);
+    constexpr int originalTrackCapacity = 8;
+    const int savedTrackCount = state["channelCount"].get<int>();
+    const bool expandOriginalTracks = savedTrackCount == originalTrackCapacity && channelsIn.size() == originalTrackCapacity;
+    channelCount = expandOriginalTracks ? Constants::maxChannels : clampInt (savedTrackCount, 1, Constants::maxChannels);
     const int previousGeneratedStepCount = generatedStepCount;
     generatedStepCount = clampInt (state.value ("generatedStepCount", stepCount), 1, Constants::maxSteps);
     refreshSteps = clampInt (state["refreshSteps"].get<int>(), 1, generatedStepCount);
@@ -1488,10 +1514,10 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
             if (source >= static_cast<int> (settingsIn.size()))
                 continue;
 
-            const auto& row = settingsIn[static_cast<size_t> (source)];
+            const auto& track = settingsIn[static_cast<size_t> (source)];
             auto& settings = sourceSettings[static_cast<size_t> (source)];
-            const auto* modes = row.is_array() && row.size() > 3 ? &row[3]
-                : row.is_object() && row.contains ("playbackModes") ? &row["playbackModes"] : nullptr;
+            const auto* modes = track.is_array() && track.size() > 3 ? &track[3]
+                : track.is_object() && track.contains ("playbackModes") ? &track["playbackModes"] : nullptr;
             if (modes != nullptr)
             {
                 hasSourceModes[static_cast<size_t> (source)] = true;
@@ -1499,17 +1525,17 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                     settings.playbackModes[ch] = normalizePlaybackMode ((*modes)[ch].get<std::string>());
             }
 
-            if (row.is_array())
+            if (track.is_array())
             {
-                if (! row.empty())
-                    settings.stepCount = clampInt (row[0].get<int>(), 1, Constants::maxSteps);
+                if (! track.empty())
+                    settings.stepCount = clampInt (track[0].get<int>(), 1, Constants::maxSteps);
 
-                if (row.size() > 1)
-                    settings.rate = Constants::normalizeRate (row[1].get<std::string>());
+                if (track.size() > 1)
+                    settings.rate = Constants::normalizeRate (track[1].get<std::string>());
 
-                if (row.size() > 2 && row[2].is_array())
+                if (track.size() > 2 && track[2].is_array())
                 {
-                    const auto& rangesIn = row[2];
+                    const auto& rangesIn = track[2];
                     for (int channel = 0; channel < Constants::maxChannels; ++channel)
                     {
                         if (channel >= static_cast<int> (rangesIn.size()) || ! rangesIn[static_cast<size_t> (channel)].is_array())
@@ -1525,14 +1551,14 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                     }
                 }
             }
-            else if (row.is_object())
+            else if (track.is_object())
             {
-                settings.stepCount = clampInt (row.value ("stepCount", settings.stepCount), 1, Constants::maxSteps);
-                settings.rate = Constants::normalizeRate (row.value ("rate", settings.rate));
+                settings.stepCount = clampInt (track.value ("stepCount", settings.stepCount), 1, Constants::maxSteps);
+                settings.rate = Constants::normalizeRate (track.value ("rate", settings.rate));
 
-                if (row.contains ("loopRanges") && row["loopRanges"].is_array())
+                if (track.contains ("loopRanges") && track["loopRanges"].is_array())
                 {
-                    const auto& rangesIn = row["loopRanges"];
+                    const auto& rangesIn = track["loopRanges"];
                     for (int channel = 0; channel < Constants::maxChannels; ++channel)
                     {
                         if (channel >= static_cast<int> (rangesIn.size()) || ! rangesIn[static_cast<size_t> (channel)].is_array())
@@ -1560,32 +1586,52 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
     {
         if (channel < static_cast<int> (channelsIn.size()))
         {
-            const auto& row = channelsIn[static_cast<size_t> (channel)];
-            channels[static_cast<size_t> (channel)].label = row[0].get<std::string>();
-            channels[static_cast<size_t> (channel)].note = clampInt (row[1].get<int>(), 0, 127);
-            channels[static_cast<size_t> (channel)].lock = clampInt (row[2].get<int>(), -1, Constants::sourceCount - 1);
-            channels[static_cast<size_t> (channel)].loopLength = clampInt (row[3].get<int>(), 1, stepCount);
+            const auto& track = channelsIn[static_cast<size_t> (channel)];
+            channels[static_cast<size_t> (channel)].label = track[0].get<std::string>();
+            channels[static_cast<size_t> (channel)].note = clampInt (track[1].get<int>(), 0, 127);
+            channels[static_cast<size_t> (channel)].lock = clampInt (track[2].get<int>(), -1, Constants::sourceCount - 1);
+            channels[static_cast<size_t> (channel)].loopLength = clampInt (track[3].get<int>(), 1, stepCount);
 
-            if (row.size() > 4)
-                channels[static_cast<size_t> (channel)].playbackMode = normalizePlaybackMode (row[4].get<std::string>());
+            if (track.size() > 4)
+                channels[static_cast<size_t> (channel)].playbackMode = normalizePlaybackMode (track[4].get<std::string>());
 
-            if (row.size() > 5)
-                channels[static_cast<size_t> (channel)].loopStart = clampInt (row[5].get<int>(), 0, stepCount - 1);
+            if (track.size() > 5)
+                channels[static_cast<size_t> (channel)].loopStart = clampInt (track[5].get<int>(), 0, stepCount - 1);
         }
 
         clampChannelLoopRange (channels[static_cast<size_t> (channel)], stepCount);
     }
 
-    if (const auto rows = state.find ("ccRows"); rows != state.end())
-        for (const auto& row : *rows)
+    if (const auto tracks = state.find ("soundRows"); tracks != state.end())
+        for (const auto& entry : *tracks)
         {
-            const int index = row[0].get<int>();
+            const int index = entry[0].get<int>();
+            if (index < 0 || index >= Constants::maxChannels)
+                continue;
+            auto& sound = channels[static_cast<size_t> (index)].sound;
+            for (size_t i = 0; i < sound.patches.size(); ++i)
+            {
+                sound.set (TrackSound::module, static_cast<int> (i));
+                sound.set (TrackSound::sample, entry[8 + 3 * i].get<int>());
+                sound.set (TrackSound::filter, entry[9 + 3 * i].get<int>());
+                sound.set (TrackSound::drive, entry[10 + 3 * i].get<int>());
+            }
+            sound.set (TrackSound::module, entry[2].get<int>());
+            sound.enabled = entry[1].get<int>() != 0;
+            for (int control = TrackSound::reverb; control <= TrackSound::pan; ++control)
+                sound.set (control, entry[static_cast<size_t> (control - 1)].get<int>());
+        }
+
+    if (const auto tracks = state.find ("ccRows"); tracks != state.end())
+        for (const auto& track : *tracks)
+        {
+            const int index = track[0].get<int>();
             if (index < 0 || index >= Constants::maxChannels)
                 continue;
             auto& channel = channels[static_cast<size_t> (index)];
-            channel.controller = row[1].get<int>() != 0;
-            channel.ccNumber = clampInt (row[2].get<int>(), 0, 127);
-            channel.ccChannel = clampInt (row[3].get<int>(), 1, 16);
+            channel.controller = !channel.sound.enabled && track[1].get<int>() != 0;
+            channel.ccNumber = clampInt (track[2].get<int>(), 0, 127);
+            channel.ccChannel = clampInt (track[3].get<int>(), 1, 16);
         }
 
     for (int source = 0; source < Constants::sourceCount; ++source)
@@ -1594,7 +1640,7 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
         for (int channel = 0; channel < Constants::maxChannels; ++channel)
         {
             auto& range = settings.loopRanges[static_cast<size_t> (channel)];
-            if (expandOriginalRows && channel >= originalRowCapacity)
+            if (expandOriginalTracks && channel >= originalTrackCapacity)
             {
                 range = { 0, settings.stepCount };
                 continue;
@@ -1629,15 +1675,15 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
         if (source >= static_cast<int> (mutesIn.size()))
             continue;
 
-        const auto& muteRow = mutesIn[static_cast<size_t> (source)];
+        const auto& muteTrack = mutesIn[static_cast<size_t> (source)];
 
         for (int channel = 0; channel < Constants::maxChannels; ++channel)
         {
-            if (channel >= static_cast<int> (muteRow.size()))
+            if (channel >= static_cast<int> (muteTrack.size()))
                 continue;
 
             sourceChannelMutes[static_cast<size_t> (source)][static_cast<size_t> (channel)] =
-                muteRow[static_cast<size_t> (channel)].get<int>() != 0;
+                muteTrack[static_cast<size_t> (channel)].get<int>() != 0;
         }
     }
 

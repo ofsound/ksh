@@ -319,7 +319,7 @@ TEST_CASE ("Standalone sync launches MIDI and the metronome in the same block", 
     midi.clear();
     clock.block = { nowNs + 50000000, 0.1, 100.0, 0, true, false, false };
     plugin.processBlock (audio, midi);
-    REQUIRE (plugin.triggerRowFromUi (1, 91));
+    REQUIRE (plugin.triggerTrackFromUi (1, 91));
     REQUIRE (plugin.takePatternRecordingEdits().cells.size() == 1);
     CHECK (plugin.engineStateSnapshot().sources[0][1][0].velocity == 91);
 

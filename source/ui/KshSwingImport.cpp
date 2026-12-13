@@ -489,7 +489,7 @@ namespace ksh::ui
             return measureAudioGroove (*reader, samples, waveOnsets (*reader, samples, cancelled), beatsPerStep, referenceBpm, cancelled).result;
         }
 
-        constexpr int drumRows = 3, stepsPerBar = 16, barsPerPattern = Constants::maxSteps / stepsPerBar;
+        constexpr int drumTracks = 3, stepsPerBar = 16, barsPerPattern = Constants::maxSteps / stepsPerBar;
         constexpr int maximumBars = Constants::sourceCount * barsPerPattern;
 
         struct DrumHit
@@ -497,7 +497,7 @@ namespace ksh::ui
             double time, strength;
         };
 
-        using DrumTracks = std::array<std::vector<DrumHit>, drumRows>;
+        using DrumTracks = std::array<std::vector<DrumHit>, drumTracks>;
 
         // Measure the change in spectral energy around each transient. Using
         // both sides of the attack suppresses sustained notes and drum tails.
@@ -655,7 +655,7 @@ namespace ksh::ui
             return 1;
         }
 
-        int printDrumTrack (DocumentState& document, size_t row, const std::vector<DrumHit>& hits,
+        int printDrumTrack (DocumentState& document, size_t track, const std::vector<DrumHit>& hits,
                             double origin, double stepSeconds, ImportedSwing swing, int endStep)
         {
             if (hits.empty())
@@ -686,7 +686,7 @@ namespace ksh::ui
                     continue;
                 }
                 const auto roll = matchedRoll (std::span (hits).subspan (i), stepSeconds, timing);
-                auto& cell = document.sources[static_cast<size_t> (step / Constants::maxSteps)][row]
+                auto& cell = document.sources[static_cast<size_t> (step / Constants::maxSteps)][track]
                                              [static_cast<size_t> (step % Constants::maxSteps)];
                 const auto vel = velocity (hits[i]);
                 if (!cell.enabled || vel > cell.velocity || roll > cell.roll)
@@ -769,19 +769,19 @@ namespace ksh::ui
 
         auto document = std::make_unique<DocumentState>();
         auto& settings = document->settings;
-        settings.channelCount = drumRows;
+        settings.channelCount = drumTracks;
         settings.tempo = result.bpm;
         settings.swing = swing.amount;
         settings.swingSubdivisionIndex = swing.target;
         settings.stepCount = settings.generatedStepCount = settings.refreshSteps = std::min (result.bars, barsPerPattern) * stepsPerBar;
         constexpr std::array labels { "Kick", "Snare", "Hat" };
         constexpr std::array pitches { 36, 38, 42 };
-        for (size_t row = 0; row < labels.size(); ++row)
+        for (size_t track = 0; track < labels.size(); ++track)
         {
-            settings.channels[row].label = labels[row];
-            settings.channels[row].note = pitches[row];
-            settings.channels[row].loopLength = settings.stepCount;
-            result.hits += printDrumTrack (*document, row, tracks[row], origin, stepSeconds, swing, result.bars * stepsPerBar);
+            settings.channels[track].label = labels[track];
+            settings.channels[track].note = pitches[track];
+            settings.channels[track].loopLength = settings.stepCount;
+            result.hits += printDrumTrack (*document, track, tracks[track], origin, stepSeconds, swing, result.bars * stepsPerBar);
         }
         if (result.hits == 0)
         {

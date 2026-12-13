@@ -87,6 +87,7 @@ namespace ksh::ui
                 visit (t.label, x.label, y.label);
                 visit (t.note, x.note, y.note);
                 visit (t.controller, x.controller, y.controller);
+                visit (t.sound, x.sound, y.sound);
                 visit (t.ccNumber, x.ccNumber, y.ccNumber);
                 visit (t.ccChannel, x.ccChannel, y.ccChannel);
                 visit (t.lock, x.lock, y.lock);
@@ -128,27 +129,27 @@ namespace ksh::ui
         (void) processor.takePatternRecordingEdits();
         processor.getUiBridge().onNoteHit = [this] (const NativeHit& hit) {
             const auto until = juce::Time::getMillisecondCounterHiRes() + 200.0;
-            const auto row = hit.uiChannel - 1;
-            if (row < 0 || row >= Constants::maxChannels)
+            const auto track = hit.uiChannel - 1;
+            if (track < 0 || track >= Constants::maxChannels)
                 return;
             if (onPlaybackHit)
-                onPlaybackHit (row, hit.velocity);
+                onPlaybackHit (track, hit.velocity);
             if (hit.uiGeneratedStep > 0 && hit.uiGeneratedStep <= Constants::maxSteps)
-                generatedFlashes[static_cast<size_t> (row)][static_cast<size_t> (hit.uiGeneratedStep - 1)] = until;
+                generatedFlashes[static_cast<size_t> (track)][static_cast<size_t> (hit.uiGeneratedStep - 1)] = until;
             if (hit.uiSource == source() + 1 && hit.uiSourceStep > 0 && hit.uiSourceStep <= Constants::maxSteps)
             {
-                sourceFlashes[static_cast<size_t> (row)][static_cast<size_t> (hit.uiSourceStep - 1)] = juce::Time::getMillisecondCounterHiRes() + sourceFlashDurationMs;
+                sourceFlashes[static_cast<size_t> (track)][static_cast<size_t> (hit.uiSourceStep - 1)] = juce::Time::getMillisecondCounterHiRes() + sourceFlashDurationMs;
             }
         };
         processor.getUiBridge().onCycleVisit = [this] (const NativeCycleVisit& visit) {
             if (visit.source != source() + 1 || visit.channel < 1 || visit.channel > Constants::maxChannels
                 || visit.step < 1 || visit.step > Constants::maxSteps)
                 return;
-            const auto row = static_cast<size_t> (visit.channel - 1);
+            const auto track = static_cast<size_t> (visit.channel - 1);
             const auto step = static_cast<size_t> (visit.step - 1);
-            sourceCycleFlashes[row][step] = juce::Time::getMillisecondCounterHiRes() + 200.0;
-            sourceCycleSteps[row][step] = visit.cycleStep;
-            sourceSplitCycleSteps[row][step] = visit.splitSteps;
+            sourceCycleFlashes[track][step] = juce::Time::getMillisecondCounterHiRes() + 200.0;
+            sourceCycleSteps[track][step] = visit.cycleStep;
+            sourceSplitCycleSteps[track][step] = visit.splitSteps;
         };
     }
     EditorController::~EditorController()
@@ -175,7 +176,7 @@ namespace ksh::ui
     }
     bool EditorController::canFitSpans (std::span<const Location> targets, int span) const
     {
-        // Selection targets are ordered by row and step.
+        // Selection targets are ordered by track and step.
         Location previous;
         for (auto location : targets)
         {
@@ -206,20 +207,20 @@ namespace ksh::ui
     Cell EditorController::cellForRhythmEdit (Location location) const
     {
         const auto& saved = cell (location);
-        auto value = saved.enabled || isControllerRow (location.channel) ? saved : Cell {};
+        auto value = saved.enabled || isControllerTrack (location.channel) ? saved : Cell {};
         value.enabled = true;
         return value;
     }
     bool EditorController::glidesToNext (Location location) const
     {
-        return isControllerRow (location.channel) && cell (location).ccGlide != 0;
+        return isControllerTrack (location.channel) && cell (location).ccGlide != 0;
     }
     void EditorController::toggleCcGlide (const std::vector<Location>& locations)
     {
         if (editing())
             return;
 
-        const auto isCcStep = [this] (Location p) { return isControllerRow (p.channel) && cell (p).enabled; };
+        const auto isCcStep = [this] (Location p) { return isControllerTrack (p.channel) && cell (p).enabled; };
         if (!std::ranges::any_of (locations, isCcStep))
             return;
         const bool glide = std::ranges::any_of (locations, [&] (Location p) { return isCcStep (p) && !glidesToNext (p); });
@@ -240,8 +241,43 @@ namespace ksh::ui
             processor.endUiParameterGesture (gestureParameter);
         gestureParameter.clear();
     }
+    void EditorController::finishWheelEdit()
+    {
+        if (wheelTimer.isTimerRunning() && !applyingWheel)
+            commit();
+    }
+    void EditorController::wheelEdit (juce::Component& owner, int target, const juce::String& label, const std::function<void()>& apply)
+    {
+        ValueControl::endPendingWheelGesture();
+        if (processor.getUiBridge().getDocumentEpoch() != epoch)
+        {
+            refresh();
+            return;
+        }
+        if (wheelTimer.isTimerRunning() && (wheelOwner.getComponent() != &owner || target != wheelTarget
+                                            || source() != wheelSource || label != gestureLabel))
+            finishWheelEdit();
+        if (!wheelTimer.isTimerRunning())
+        {
+            if (transaction)
+                return;
+            begin (label);
+            wheelOwner = &owner;
+            wheelTarget = target;
+            wheelSource = source();
+        }
+        const juce::ScopedValueSetter<bool> applying (applyingWheel, true);
+        apply();
+        flush();
+        if (transaction)
+            wheelTimer.startTimer (350);
+        else
+            wheelTimer.stopTimer();
+        notify();
+    }
     void EditorController::begin (const juce::String& label, const juce::String& parameter)
     {
+        finishWheelEdit();
         ValueControl::endPendingWheelGesture();
         if (transaction)
             return;
@@ -256,6 +292,7 @@ namespace ksh::ui
     }
     void EditorController::commit()
     {
+        wheelTimer.stopTimer();
         ValueControl::endPendingWheelGesture();
         if (!transaction)
             return;
@@ -340,6 +377,7 @@ namespace ksh::ui
     }
     void EditorController::cancel()
     {
+        wheelTimer.stopTimer();
         ValueControl::endPendingWheelGesture();
         pending.clear();
         if (transaction && epoch == processor.getUiBridge().getDocumentEpoch())
@@ -355,6 +393,7 @@ namespace ksh::ui
     }
     void EditorController::clearHistory()
     {
+        wheelTimer.stopTimer();
         ValueControl::endPendingWheelGesture();
         pending.clear();
         transaction = false;
@@ -425,6 +464,7 @@ namespace ksh::ui
     }
     void EditorController::command (std::string_view selector, const nlohmann::json& args, const juce::String& label)
     {
+        finishWheelEdit();
         collectRecordingEdits();
         const bool single = !transaction && label.isNotEmpty();
         if (single)
@@ -605,7 +645,7 @@ namespace ksh::ui
         commit();
         notify();
     }
-    void EditorController::clearRow (int ch)
+    void EditorController::clearTrack (int ch)
     {
         if (source() < 0)
             return;

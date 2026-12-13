@@ -7,23 +7,23 @@
 
 namespace ksh
 {
-    struct RowOutput
+    struct TrackOutput
     {
         int note;
         bool controller;
         int ccNumber;
         int ccChannel;
 
-        static RowOutput from (const Channel& row) { return { row.note, row.controller, row.ccNumber, row.ccChannel }; }
-        bool operator== (const RowOutput&) const = default;
+        static TrackOutput from (const Channel& track) { return { track.note, track.controller, track.ccNumber, track.ccChannel }; }
+        bool operator== (const TrackOutput&) const = default;
     };
 
-    using ScaleMapping = std::array<RowOutput, Constants::maxChannels>;
+    using ScaleMapping = std::array<TrackOutput, Constants::maxChannels>;
 
     inline ScaleMapping captureScale (const std::array<Channel, Constants::maxChannels>& channels)
     {
         ScaleMapping mapping;
-        std::transform (channels.begin(), channels.end(), mapping.begin(), RowOutput::from);
+        std::transform (channels.begin(), channels.end(), mapping.begin(), TrackOutput::from);
         return mapping;
     }
 
@@ -36,19 +36,19 @@ namespace ksh
         {
             constexpr int octaveSize = 12;
             constexpr int base = Constants::defaultChannelNotes.front();
-            int totalDifference = 0, noteRows = 0;
-            for (int row = 0; row < channelCount; ++row)
+            int totalDifference = 0, noteTracks = 0;
+            for (int track = 0; track < channelCount; ++track)
             {
-                const auto index = static_cast<size_t> (row);
+                const auto index = static_cast<size_t> (track);
                 if (!mapping[index].controller)
                 {
                     totalDifference += mapping[index].note - (base + pitches[index]);
-                    ++noteRows;
+                    ++noteTracks;
                 }
             }
-            // Keep the voicing intact and minimize movement across the project’s note rows.
+            // Keep the voicing intact and minimize movement across the project’s note tracks.
             const auto [lowest, highest] = std::minmax_element (pitches.begin(), pitches.end());
-            const auto nearest = std::lround (static_cast<double> (totalDifference) / (std::max (1, noteRows) * octaveSize));
+            const auto nearest = std::lround (static_cast<double> (totalDifference) / (std::max (1, noteTracks) * octaveSize));
             shift = base + std::clamp (static_cast<int> (nearest), -(base + *lowest) / octaveSize,
                                         (127 - base - *highest) / octaveSize) * octaveSize;
         }
@@ -58,17 +58,17 @@ namespace ksh
         return mapping;
     }
 
-    inline nlohmann::json scaleRowsToJson (const ScaleMapping& mapping)
+    inline nlohmann::json scaleTracksToJson (const ScaleMapping& mapping)
     {
-        auto rows = nlohmann::json::array();
-        for (const auto& row : mapping)
-            rows.push_back ({ row.note, row.controller, row.ccNumber, row.ccChannel });
-        return rows;
+        auto tracks = nlohmann::json::array();
+        for (const auto& track : mapping)
+            tracks.push_back ({ track.note, track.controller, track.ccNumber, track.ccChannel });
+        return tracks;
     }
 
-    inline std::optional<ScaleMapping> parseScaleRows (const nlohmann::json& rows)
+    inline std::optional<ScaleMapping> parseScaleTracks (const nlohmann::json& tracks)
     {
-        if (!rows.is_array() || rows.size() != Constants::maxChannels)
+        if (!tracks.is_array() || tracks.size() != Constants::maxChannels)
             return std::nullopt;
 
         ScaleMapping mapping;
@@ -78,11 +78,11 @@ namespace ksh
         };
         for (size_t index = 0; index < mapping.size(); ++index)
         {
-            const auto& row = rows[index];
-            if (!row.is_array() || row.size() != 4 || !inRange (row[0], 0, 127) || !row[1].is_boolean()
-                || !inRange (row[2], 0, 127) || !inRange (row[3], 1, 16))
+            const auto& track = tracks[index];
+            if (!track.is_array() || track.size() != 4 || !inRange (track[0], 0, 127) || !track[1].is_boolean()
+                || !inRange (track[2], 0, 127) || !inRange (track[3], 1, 16))
                 return std::nullopt;
-            mapping[index] = { row[0].get<int>(), row[1].get<bool>(), row[2].get<int>(), row[3].get<int>() };
+            mapping[index] = { track[0].get<int>(), track[1].get<bool>(), track[2].get<int>(), track[3].get<int>() };
         }
         return mapping;
     }

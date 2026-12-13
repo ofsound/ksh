@@ -5,8 +5,8 @@ namespace ksh::ui
 {
     namespace
     {
-        constexpr auto allRowsLabel = "All rows";
-        constexpr float allRowsLabelSize = 24.0f;
+        constexpr auto allTracksLabel = "All tracks";
+        constexpr float allTracksLabelSize = 24.0f;
         struct FactoryPreset
         {
             const char* label;
@@ -33,8 +33,8 @@ namespace ksh::ui
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         setWantsKeyboardFocus (true);
         constexpr std::array labels { "−12", "−1", "+1", "+12" };
-        constexpr std::array titles { "Transpose all rows down an octave", "Transpose all rows down a semitone",
-                                      "Transpose all rows up a semitone", "Transpose all rows up an octave" };
+        constexpr std::array titles { "Transpose all tracks down an octave", "Transpose all tracks down a semitone",
+                                      "Transpose all tracks up a semitone", "Transpose all tracks up an octave" };
         for (size_t i = 0; i < transposes.size(); ++i)
         {
             auto& button = transposes[i];
@@ -133,11 +133,11 @@ namespace ksh::ui
             {
                 std::optional<int> shift;
                 bool matches = true;
-                for (size_t row = 0; row < mapping.size(); ++row)
+                for (size_t track = 0; track < mapping.size(); ++track)
                 {
-                    if (mapping[row].controller || preset.pitches[row] < 0)
+                    if (mapping[track].controller || preset.pitches[track] < 0)
                         continue;
-                    const int offset = mapping[row].note - preset.pitches[row];
+                    const int offset = mapping[track].note - preset.pitches[track];
                     if (shift && *shift != offset)
                     {
                         matches = false;
@@ -154,12 +154,12 @@ namespace ksh::ui
         factory.setButtonText (presetName);
         int lowest = 127, highest = 0;
         bool hasNotes = false;
-        for (const auto& row : controller.state.playback.channels)
-            if (!row.controller)
+        for (const auto& track : controller.state.playback.channels)
+            if (!track.controller)
             {
                 hasNotes = true;
-                lowest = std::min (lowest, row.note);
-                highest = std::max (highest, row.note);
+                lowest = std::min (lowest, track.note);
+                highest = std::max (highest, track.note);
             }
         factory.setEnabled (hasNotes);
         for (size_t i = 0; i < transposes.size(); ++i)
@@ -237,10 +237,10 @@ namespace ksh::ui
             button.getProperties().set ("gridToolbarAction", !compact);
             button.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 18.0f);
         }
-        auto row = body.withSizeKeepingCentre (body.getWidth(), buttonHeight);
+        auto toolbar = body.withSizeKeepingCentre (body.getWidth(), buttonHeight);
         if (saving)
         {
-            auto form = row.withSizeKeepingCentre (std::min (row.getWidth(), 680), buttonHeight);
+            auto form = toolbar.withSizeKeepingCentre (std::min (toolbar.getWidth(), 680), buttonHeight);
             if (compact)
                 form.translate (0, -8);
             cancel.setBounds (form.removeFromRight (84));
@@ -261,10 +261,10 @@ namespace ksh::ui
 
         if (!compact)
         {
-            row = body.withSizeKeepingCentre (body.getWidth(), buttonHeight + Layout::toolbarCaptionSpace);
-            row.removeFromTop (Layout::toolbarCaptionSpace);
+            toolbar = body.withSizeKeepingCentre (body.getWidth(), buttonHeight + Layout::toolbarCaptionSpace);
+            toolbar.removeFromTop (Layout::toolbarCaptionSpace);
         }
-        const int captionWidth = compact ? 64 : juce::jmax (84, juce::GlyphArrangement::getStringWidthInt (font (allRowsLabelSize, true), allRowsLabel));
+        const int captionWidth = compact ? 64 : juce::jmax (84, juce::GlyphArrangement::getStringWidthInt (font (allTracksLabelSize, true), allTracksLabel));
         const int captionGap = compact ? 16 : wideMode ? 28 : 24;
         const int buttonCount = static_cast<int> (transposes.size());
         const int transposeLabelWidth = compact ? 76 : 0;
@@ -273,7 +273,7 @@ namespace ksh::ui
         const int presetsLabelWidth = compact ? 56 : 0;
         const int openWidth = compact ? 78 : 96;
         const int saveWidth = compact ? 74 : 94;
-        const int availableForPreset = row.getWidth() - captionWidth - captionGap - groupWidth
+        const int availableForPreset = toolbar.getWidth() - captionWidth - captionGap - groupWidth
             - presetsLabelWidth - openWidth - saveWidth - 3 * gap;
         const int presetWidth = compact ? juce::jlimit (82, 168, availableForPreset) : wideMode ? 170 : 162;
         if (wideMode)
@@ -281,40 +281,40 @@ namespace ksh::ui
             constexpr int groupGap = 28;
             const int contentWidth = captionWidth + captionGap + presetWidth + openWidth + saveWidth
                 + 2 * gap + groupGap + groupWidth;
-            row = row.withSizeKeepingCentre (contentWidth, row.getHeight());
+            toolbar = toolbar.withSizeKeepingCentre (contentWidth, toolbar.getHeight());
         }
-        caption = row.removeFromLeft (captionWidth);
-        row.removeFromLeft (captionGap);
+        caption = toolbar.removeFromLeft (captionWidth);
+        toolbar.removeFromLeft (captionGap);
         if (compact)
         {
             const int groupSpacing = juce::jmax (0, availableForPreset - presetWidth) / 3;
-            row.removeFromLeft (groupSpacing);
-            row.removeFromRight (groupSpacing);
+            toolbar.removeFromLeft (groupSpacing);
+            toolbar.removeFromRight (groupSpacing);
         }
         else
         {
             caption.translate (12, 0);
             const int presetsWidth = presetWidth + openWidth + saveWidth + 2 * gap;
-            const int spaceBeforeTranspose = juce::jmax (0, row.getWidth() - presetsWidth - groupWidth);
-            row.removeFromLeft (juce::roundToInt (0.15f * static_cast<float> (spaceBeforeTranspose)));
+            const int spaceBeforeTranspose = juce::jmax (0, toolbar.getWidth() - presetsWidth - groupWidth);
+            toolbar.removeFromLeft (juce::roundToInt (0.15f * static_cast<float> (spaceBeforeTranspose)));
         }
-        presetsCaption = row.removeFromLeft (presetsLabelWidth);
-        const auto place = [&row, gap] (juce::Component& component, int width)
+        presetsCaption = toolbar.removeFromLeft (presetsLabelWidth);
+        const auto place = [&toolbar, gap] (juce::Component& component, int width)
         {
-            component.setBounds (row.removeFromLeft (width));
-            row.removeFromLeft (gap);
+            component.setBounds (toolbar.removeFromLeft (width));
+            toolbar.removeFromLeft (gap);
         };
         place (factory, presetWidth);
         place (open, openWidth);
         place (saveAs, saveWidth);
-        auto transposeGroup = row.removeFromRight (groupWidth);
+        auto transposeGroup = toolbar.removeFromRight (groupWidth);
         transposeCaption = transposeGroup.removeFromLeft (transposeLabelWidth);
         if (!compact)
         {
             const int distanceToPresets = juce::jmax (0, transposeGroup.getX() - saveAs.getRight());
             transposeGroup.translate (-distanceToPresets / 2, 0);
             constexpr int labelHeight = 18;
-            const int labelY = row.getY() - Layout::toolbarCaptionSpace;
+            const int labelY = toolbar.getY() - Layout::toolbarCaptionSpace;
             presetsCaption = factory.getBounds().getUnion (saveAs.getBounds()).withY (labelY).withHeight (labelHeight);
             transposeCaption = transposeGroup.withY (labelY).withHeight (labelHeight);
         }
@@ -325,7 +325,7 @@ namespace ksh::ui
             transposes[index].setBounds (transposeGroup.removeFromLeft (buttonHeight));
             transposeGroup.removeFromLeft (gap);
         }
-        status.setBounds (compact ? juce::Rectangle<int>() : body.withY (row.getBottom() + 4).withHeight (22));
+        status.setBounds (compact ? juce::Rectangle<int>() : body.withY (toolbar.getBottom() + 4).withHeight (22));
     }
 
     void ScaleInspector::paint (juce::Graphics& g)
@@ -343,7 +343,7 @@ namespace ksh::ui
         }
         if (!saving)
         {
-            text (g, allRowsLabel, caption.toFloat(), compact ? 15.0f : allRowsLabelSize, Palette::text, true, juce::Justification::centredLeft);
+            text (g, allTracksLabel, caption.toFloat(), compact ? 15.0f : allTracksLabelSize, Palette::text, true, juce::Justification::centredLeft);
             const float groupLabelSize = compact ? 13.0f : labelFontSize;
             text (g, "Presets", presetsCaption.toFloat(), groupLabelSize, Palette::muted, true, juce::Justification::centredLeft);
             text (g, "Transpose", transposeCaption.toFloat(), groupLabelSize, Palette::muted, true, juce::Justification::centredLeft);
@@ -383,7 +383,10 @@ namespace ksh::ui
         const auto epoch = controller.processor.getUiBridge().getDocumentEpoch();
         const auto generation = ++menuGeneration;
         const juce::Component::SafePointer<ScaleInspector> safe (this);
-        showAnchoredPopup (menu, footerMenuOptions (anchor).withParentComponent (getParentComponent()),
+        auto options = footerMenuOptions (anchor).withParentComponent (getParentComponent());
+        if (!compactFormArea.isEmpty() && (&anchor == &factory || &anchor == &open) && menu.getNumItems() > 5)
+            options = options.withMaximumNumColumns (2).withMinimumNumColumns (2);
+        showAnchoredPopup (menu, options,
             [safe, epoch, generation, onSelect = std::move (select)] (int selected)
             {
                 if (selected > 0 && safe != nullptr && safe->isVisible()
@@ -484,17 +487,17 @@ namespace ksh::ui
         controller.refresh();
         auto mapping = captureScale (controller.state.playback.channels);
         const bool transposeNamedScale = namedScale && namedScale->second == mapping;
-        for (auto& row : mapping)
-            if (!row.controller)
+        for (auto& track : mapping)
+            if (!track.controller)
             {
-                const auto pitch = row.note + offset;
+                const auto pitch = track.note + offset;
                 if (!juce::isPositiveAndBelow (pitch, 128))
                     return;
-                row.note = pitch;
+                track.note = pitch;
             }
         if (transposeNamedScale)
             namedScale->second = mapping;
-        apply (mapping, "Transpose all row notes");
+        apply (mapping, "Transpose all track notes");
     }
 
     void ScaleInspector::apply (const ScaleMapping& mapping, const juce::String& action)

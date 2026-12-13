@@ -30,7 +30,7 @@ namespace ksh::ui
                    std::function<void()> importExternal = {}, bool confirmOpen = false, ReadDetails = {}, juce::File lastFolder = {},
                    StorageLocations = { {}, {}, {}, false });
         void dismiss();
-        void setRowArea (juce::Rectangle<int>);
+        void setTrackArea (juce::Rectangle<int>);
         void refreshCurrentProject();
         std::function<void (const juce::File&)> onDismiss;
         std::function<void()> onRestore;
@@ -149,8 +149,8 @@ namespace ksh::ui
         juce::StringArray favoritePaths;
         std::vector<std::unique_ptr<BrowserButton>> breadcrumbs;
         juce::Array<int> hiddenBreadcrumbs;
-        juce::Rectangle<int> rowArea, breadcrumbBounds, locationGroupBounds, emptyBounds, previewBounds;
-        juce::Rectangle<int> panelBounds() const { return rowArea.isEmpty() ? getLocalBounds() : rowArea; }
+        juce::Rectangle<int> trackArea, breadcrumbBounds, locationGroupBounds, emptyBounds, previewBounds;
+        juce::Rectangle<int> panelBounds() const { return trackArea.isEmpty() ? getLocalBounds() : trackArea; }
         juce::Rectangle<int> previewIdentityBounds, previewDescriptionBounds, previewDatesBounds;
         juce::File previewFile;
         std::optional<Details> preview;

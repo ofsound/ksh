@@ -4,6 +4,7 @@
 
 #include <array>
 #include <bit>
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -132,7 +133,7 @@ struct Cell
     int span = 1; // Grid steps occupied by this roll.
     std::array<SplitGate, Constants::maxRoll> splitGates {};
     std::array<uint8_t, Constants::maxRoll> splitVelocities {}; // Zero inherits the step velocity.
-    int ccValue = -1; // An unset value inherits velocity when a Note row is switched to CC.
+    int ccValue = -1; // An unset value inherits velocity when a Note track is switched to CC.
     std::array<uint8_t, Constants::maxRoll> splitCcValues {}; // Zero inherits the step CC value. Otherwise stores value + 1.
     int ccGlide = 0; // 0 holds, 1 glides.
 
@@ -256,6 +257,44 @@ inline bool Cell::unconditional() const
     return out;
 }
 
+struct TrackSound
+{
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan };
+    static constexpr std::array names { "Kick", "Snare", "Hat", "FX" };
+    static constexpr std::array divisions { "1/32", "1/16", "1/8 T", "1/8", "1/8 D", "1/4" };
+    static constexpr std::array beats { 0.125, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0 };
+
+    struct Patch
+    {
+        int sampleIndex = 0, tone = 0, saturation = 0;
+        bool operator== (const Patch&) const = default;
+    };
+    bool enabled = false;
+    int selected = 0;
+    std::array<Patch, 4> patches {};
+    int room = 0, echo = 0, sync = 3, level = 80, balance = 0;
+    bool operator== (const TrackSound&) const = default;
+    const Patch& current() const { return patches[static_cast<size_t> (selected)]; }
+    const char* name() const { return names[static_cast<size_t> (selected)]; }
+
+    void set (int control, int value)
+    {
+        auto& patch = patches[static_cast<size_t> (selected)];
+        switch (control)
+        {
+            case module: selected = std::clamp (value, 0, 3); enabled = true; break;
+            case sample: patch.sampleIndex = std::clamp (value, 0, 9); break;
+            case filter: patch.tone = std::clamp (value, -100, 100); break;
+            case drive: patch.saturation = std::clamp (value, 0, 100); break;
+            case reverb: room = std::clamp (value, 0, 100); break;
+            case delay: echo = std::clamp (value, 0, 100); break;
+            case division: sync = std::clamp (value, 0, 5); break;
+            case volume: level = std::clamp (value, 0, 100); break;
+            case pan: balance = std::clamp (value, -100, 100); break;
+        }
+    }
+};
+
 struct Channel
 {
     std::string label;
@@ -265,6 +304,7 @@ struct Channel
     int loopLength = Constants::maxSteps;
     PlaybackMode playbackMode = PlaybackMode::normal;
     bool controller = false;
+    TrackSound sound {};
     int ccNumber = 1;
     int ccChannel = Constants::defaultMidiChannel;
 
@@ -281,13 +321,13 @@ struct LoopRange
 
 // A span owns empty steps on its right. If a loop edit or another hit takes
 // those steps, retain the saved span and use an ordinary roll until it fits.
-[[nodiscard]] inline bool rollSpanFits (const std::array<Cell, Constants::maxSteps>& row,
+[[nodiscard]] inline bool rollSpanFits (const std::array<Cell, Constants::maxSteps>& track,
                                        LoopRange loop, int step, int span)
 {
     if (step < loop.loopStart || step + span > loop.loopStart + loop.loopLength)
         return false;
     for (int next = step + 1; next < step + span; ++next)
-        if (row[static_cast<size_t> (next)].enabled)
+        if (track[static_cast<size_t> (next)].enabled)
             return false;
     return true;
 }

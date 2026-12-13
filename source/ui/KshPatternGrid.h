@@ -15,27 +15,27 @@ namespace ksh::ui
         ~PatternGrid() override;
         Layout layout;
         std::function<void (int)> channelSettings;
-        std::function<void (int)> rowTriggered;
+        std::function<void (int)> trackTriggered;
         std::function<void()> layerChanged;
         std::function<void (bool fillEmptySelection)> openStepInspector;
         std::function<void()> revealGridHeader;
         std::function<void (int, juce::Component&)> noteChooserRequested;
         std::function<void (int, juce::Component&)> trackColourRequested;
-        std::function<void (int)> scrollRows;
+        std::function<void (int)> scrollTracks;
         std::function<void (Location)> revealKeyboardCell;
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
         bool copySelection = false;
         juce::Component* openPresetMenu() const;
         void sync();
-        void setRowOutlinesVisible (bool);
+        void setTrackOutlinesVisible (bool);
         void setCyclePreviewPressed (bool);
         juce::Rectangle<float> loopHandleBounds (int channel, bool end) const;
         void updatePlayback();
         void refreshAccent();
         void advanceDirection (int channel);
-        NoteInput& rowNoteInput (int channel) { return rows[static_cast<size_t> (channel)].note; }
-        juce::TextButton& rowSettingsButton (int channel) { return rows[static_cast<size_t> (channel)].more; }
-        juce::Component* rowTitle (int channel) { return juce::isPositiveAndBelow (channel, static_cast<int> (rows.size())) ? &rows[static_cast<size_t> (channel)].label : nullptr; }
+        NoteInput& trackNoteInput (int channel) { return tracks[static_cast<size_t> (channel)].note; }
+        juce::TextButton& trackSettingsButton (int channel) { return tracks[static_cast<size_t> (channel)].more; }
+        juce::Component* trackTitle (int channel) { return juce::isPositiveAndBelow (channel, static_cast<int> (tracks.size())) ? &tracks[static_cast<size_t> (channel)].label : nullptr; }
         void paint (juce::Graphics&) override;
         void paintOverChildren (juce::Graphics&) override;
         void visibilityChanged() override;
@@ -52,6 +52,7 @@ namespace ksh::ui
         void updateModifiers (const juce::ModifierKeys&);
         void cancelGesture();
         void finishVelocityDrawing();
+        juce::Rectangle<float> velocityDrawingBounds() const;
         bool handleCellPopupMouseDown (const juce::Component* clicked);
         bool hasActiveGesture() const;
         Layer displayLayer() const;
@@ -71,6 +72,18 @@ namespace ksh::ui
         bool zoomEditing = false;
         bool muteMode = false, displayedMuteMode = false;
         PerformanceStepMutes performanceMutes;
+        enum class LiveControl { power, mute, solo };
+        struct LiveSweep
+        {
+            juce::MouseInputSource pointer;
+            int source, anchor;
+            LiveControl control;
+            PerformanceTrackMix before;
+            bool shift, clear;
+        };
+        std::optional<LiveSweep> liveSweep;
+        void applyLiveSweep (const LiveSweep&, int last);
+        void publishMix (int source, const PerformanceTrackMix&);
         struct MuteGesture
         {
             juce::MouseInputSource pointer;
@@ -87,6 +100,7 @@ namespace ksh::ui
         void endMuteGesture (const juce::MouseEvent&);
         bool cyclePreviewVisible = false;
         void clearCyclePreview();
+        WheelSteps wheelSteps;
         juce::TimedCallback cyclePreviewTimer { [this] { clearCyclePreview(); } };
         static constexpr float selectionGlowExtent = 20.0f;
         // Share the cached, position-independent blur across equal-sized cells.
@@ -125,40 +139,41 @@ namespace ksh::ui
             }
         };
         std::array<AccessibleCell, Constants::cellsPerPattern> accessibleCells;
-        struct Row
+        struct Track
         {
             juce::TextButton clear { juce::String::fromUTF8 ("×") };
-            RowPlaybackButton direction { "Direction" }, mute { juce::String::fromUTF8 ("⏻") };
-            RowTriggerButton label;
+            TrackPlaybackButton livePower { "Power" }, liveMute { "M" }, liveSolo { "S" };
+            TrackPlaybackButton direction { "Direction" }, mute { juce::String::fromUTF8 ("⏻") };
+            TrackTriggerButton label;
             ClearFlash clearFlash { clear };
             NoteInput note;
             GestureButton more { "..." };
         };
-        std::array<Row, Constants::maxChannels> rows;
-        enum class RowControl { power, direction, settings };
-        using RowControlValue = std::variant<bool, PlaybackMode>;
-        struct RowSwipe
+        std::array<Track, Constants::maxChannels> tracks;
+        enum class TrackControl { power, direction, settings };
+        using TrackControlValue = std::variant<bool, PlaybackMode>;
+        struct TrackSwipe
         {
             juce::MouseInputSource pointer;
             int channel, source;
             uint64_t epoch;
-            RowControl control;
+            TrackControl control;
             bool extendSolo;
             bool clickPending = true;
-            int endRow = -1;
+            int endTrack = -1;
             std::optional<EditorController::SoloChannels> initialSolo;
-            std::array<RowControlValue, Constants::maxChannels> initialValues {};
+            std::array<TrackControlValue, Constants::maxChannels> initialValues {};
         };
-        std::optional<RowSwipe> rowSwipe;
+        std::optional<TrackSwipe> trackSwipe;
         static constexpr int soloHoldMs = 450;
         uint64_t soloPress = 0;
-        void beginRowSwipe (int channel, RowControl, const juce::MouseEvent&);
-        void updateRowSwipe (const juce::MouseEvent&);
-        void endRowSwipe (const juce::MouseEvent&, const GestureButton&);
-        bool rowSwipeMatches (int channel, RowControl, const juce::MouseEvent&) const;
-        bool rowSwipeCurrent (const RowSwipe&) const;
-        void holdRowSolo();
-        RowControlValue rowControlValue (const RowSwipe&, int channel) const;
+        void beginTrackSwipe (int channel, TrackControl, const juce::MouseEvent&);
+        void updateTrackSwipe (const juce::MouseEvent&);
+        void endTrackSwipe (const juce::MouseEvent&, const GestureButton&);
+        bool trackSwipeMatches (int channel, TrackControl, const juce::MouseEvent&) const;
+        bool trackSwipeCurrent (const TrackSwipe&) const;
+        void holdTrackSolo();
+        TrackControlValue trackControlValue (const TrackSwipe&, int channel) const;
         void setDirection (int channel, PlaybackMode);
         int displayedSource = -2;
         uint64_t displayedEpoch = 0;
@@ -259,7 +274,7 @@ namespace ksh::ui
             }
         } };
         bool pointerInGrid = false;
-        bool rowOutlinesVisible = true;
+        bool trackOutlinesVisible = true;
         juce::Point<float> origin, current;
         double velocityAnchorPulseStarted = 0.0;
         juce::TimedCallback velocityAnchorPulseTimer { [this] { updateVelocityAnchorPulse(); } };
@@ -312,7 +327,7 @@ namespace ksh::ui
         int lineVelocity = 100;
         int valueStep = 0, valueVelocity = 100;
         float valueX = 0;
-        void updateRowControlColours (int channel);
+        void updateTrackControlColours (int channel);
         void updateSelection();
         int velocityAtY (float) const;
         std::optional<bool> loopHandleAt (juce::Point<float>) const;
@@ -329,7 +344,6 @@ namespace ksh::ui
         void updateVelocityAnchorPulse (bool finished = false);
         void finishVelocityTap();
         void beginVelocityDrawing (VelocityEdge);
-        juce::Rectangle<float> velocityDrawingBounds() const;
         void drawVelocity (juce::Point<float>);
         void dragVelocityValues (float x, int step, int velocity);
         void clearHoverMarker();

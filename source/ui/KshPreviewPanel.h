@@ -65,7 +65,7 @@ namespace ksh::ui
         void sync();
         void cancelGesture() { generator.cancelGesture(); }
         void generatePattern() { generator.apply(); }
-        void setGeneratorRowLimit (int limit) { generator.rowLimit = limit; }
+        void setGeneratorTrackLimit (int limit) { generator.trackLimit = limit; }
         void setWideMode (bool wide);
         void visibilityChanged() override;
         void paint (juce::Graphics&) override;
@@ -167,7 +167,7 @@ namespace ksh::ui
         bool popupTargetsAreCurrent() const;
         bool ccValueInspector = false;
         CycleEditor cycle;
-        std::optional<juce::Colour> rowAccent;
+        std::optional<juce::Colour> trackAccent;
         std::vector<std::pair<Location, Cell>> valueStarts;
         std::optional<Layer> previousLayer;
         size_t paintedSelectionCount = 0;

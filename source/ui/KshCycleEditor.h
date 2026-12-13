@@ -54,7 +54,7 @@ namespace ksh::ui
         int preferredWidth (int height) const
         {
             const int side = juce::jmax (0, height - (inlineLayout ? 8 : 56));
-            return 2 * beatPadding + 8 * side + 7 * beatGap + Layout::rowEndHandleSpace;
+            return 2 * beatPadding + 8 * side + 7 * beatGap + Layout::trackEndHandleSpace;
         }
         void cancelGesture()
         {
@@ -98,11 +98,11 @@ namespace ksh::ui
             {
                 const bool flashing = controller.playingStep > 0 && std::any_of (list.begin(), list.end(), [&] (Location p)
                 {
-                    const auto row = static_cast<size_t> (p.channel);
+                    const auto track = static_cast<size_t> (p.channel);
                     const auto step = static_cast<size_t> (p.step);
-                    if (controller.sourceCycleFlashes[row][step] <= now)
+                    if (controller.sourceCycleFlashes[track][step] <= now)
                         return false;
-                    const auto& phases = controller.sourceSplitCycleSteps[row][step];
+                    const auto& phases = controller.sourceSplitCycleSteps[track][step];
                     if (split)
                         return phases[static_cast<size_t> (*split)] == i + 1;
                     if (editAllSplits && controller.splitCount (p) > 1)
@@ -110,7 +110,7 @@ namespace ksh::ui
                         const auto end = phases.begin() + controller.splitCount (p);
                         return std::find (phases.begin(), end, i + 1) != end;
                     }
-                    return controller.sourceCycleSteps[row][step] == i + 1;
+                    return controller.sourceCycleSteps[track][step] == i + 1;
                 });
                 auto& bit = bits[static_cast<size_t> (i)];
                 if (bit.flashing != flashing)
@@ -125,7 +125,7 @@ namespace ksh::ui
             const int top = captionHeight + (inlineLayout ? 4 : 10);
             const int availableHeight = juce::jmax (0, getHeight() - captionHeight - (inlineLayout ? 8 : 56));
             const int availableWidth = juce::jmax (0, getWidth() - 2 * beatPadding - 7 * beatGap);
-            const int side = juce::jmin (juce::jmax (0, availableWidth - Layout::rowEndHandleSpace) / 8, availableHeight);
+            const int side = juce::jmin (juce::jmax (0, availableWidth - Layout::trackEndHandleSpace) / 8, availableHeight);
             const int length = juce::jlimit (1, 8, cycleLength);
             const int beatHeight = inlineLayout ? availableHeight : side;
             cellStride = side + beatGap;
@@ -137,7 +137,7 @@ namespace ksh::ui
             }
             const int lastBeatRight = bits[static_cast<size_t> (length - 1)].getRight();
             // Overlap the seam while leaving the centres of the neighbouring beats clickable.
-            const int gripWidth = juce::jmin (Layout::rowHandleWidth, cellStride - 2);
+            const int gripWidth = juce::jmin (Layout::trackHandleWidth, cellStride - 2);
             handle.setBounds (lastBeatRight + beatGap / 2 - gripWidth / 2, top, gripWidth, beatHeight);
             handle.toFront (false);
         }
@@ -154,6 +154,25 @@ namespace ksh::ui
             g.drawRoundedRectangle (range, 6, outlinedOnBareInspector ? 1.5f : 1.0f);
             if (!inlineLayout)
                 text (g, "CYCLE", { 120.0f, static_cast<float> (getHeight() - 30), static_cast<float> (getWidth() - 132), 20.0f }, 10, Palette::muted, true, juce::Justification::centredRight);
+        }
+        void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+        {
+            const int delta = wheelSteps.read (event, wheel, 1);
+            if (!isEnabled() || delta == 0 || bitDragging || pendingClick)
+                return;
+            const auto list = locations();
+            if (list.empty())
+                return;
+            controller.wheelEdit (*this, selectedSplit().value_or (-1), "Cycle length", [&]
+            {
+                for (const auto location : list)
+                {
+                    const auto cycle = cycleFor (controller.cell (location));
+                    const auto length = juce::jlimit (1, std::max (8, cycle.cycle), cycle.cycle + delta);
+                    if (length != cycle.cycle)
+                        setCycle (length, cycle.cycleMask, { location });
+                }
+            });
         }
         void mouseDown (const juce::MouseEvent& event) override
         {
@@ -379,6 +398,7 @@ namespace ksh::ui
             controller.commit();
             controller.notify();
         }
+        WheelSteps wheelSteps;
         int cycleLength = 1;
         int cellStride = 4;
         std::optional<std::tuple<bool, int, int, bool>> displayed;
@@ -389,7 +409,7 @@ namespace ksh::ui
             juce::String getTooltip() override
             {
                 return owner.immediateBeatTaps ? "Drag to change cycle length. Double-tap to reset the cycle."
-                                               : "Drag or use arrow keys to set cycle length. Double-click to reset the cycle.";
+                                               : "Scroll, drag or use arrow keys to set cycle length. Double-click to reset the cycle.";
             }
             void enablementChanged() override
             {

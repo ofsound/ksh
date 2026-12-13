@@ -249,12 +249,20 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
 
     if (selector == "scale_mapping")
     {
-        if (const auto mapping = parseScaleRows (args))
+        if (const auto mapping = parseScaleTracks (args))
         {
             engine.setScaleMapping (*mapping);
             return true;
         }
         return false;
+    }
+
+    if (selector == "channel_sound")
+    {
+        if (!args.is_array() || args.size() != 3)
+            return false;
+        engine.setChannelSound (zeroBased (argInt (args, 0, 1)), argInt (args, 1, -1), argInt (args, 2, 0));
+        return true;
     }
 
     if (selector == "channel_cc")

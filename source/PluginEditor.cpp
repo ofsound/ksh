@@ -279,7 +279,7 @@ bool PluginEditor::keyPressed (const juce::KeyPress& key)
 }
 bool PluginEditor::usesHostedTabletViewport() const
 {
-    return nativeView->layout.touchRows && processorRef.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3
+    return nativeView->layout.touchTracks && processorRef.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3
    #if JUCE_IOS
         && !isIPhone;
    #else
@@ -327,7 +327,7 @@ void PluginEditor::updateNativeSize()
     using ksh::ui::UiScale;
     float scale = UiScale::factor (processorRef.getProjectUiScalePercent());
    #if !JUCE_IOS
-    const bool expanded = layout.wideMode || (layout.tallMode && layout.visibleRows() > ksh::ui::Layout::defaultVisibleRows);
+    const bool expanded = layout.wideMode || (layout.tallMode && layout.visibleTracks() > ksh::ui::Layout::defaultVisibleTracks);
     const bool usePluginDefault = !processorRef.hasStandaloneTransport() && processorRef.getUserUiScalePercent() == 0;
     const juce::Displays::Display* display = nullptr;
     if (expanded || usePluginDefault)

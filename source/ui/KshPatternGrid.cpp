@@ -164,7 +164,7 @@ namespace ksh::ui
                 selectionAtOpen = editor.selected;
             else
                 targets = { press.location };
-            dismissOnPress = touchInput || owner.layout.touchRows;
+            dismissOnPress = touchInput || owner.layout.touchTracks;
             closeAfterChoice = !touchInput;
             trackingPress = true;
             // Keep the original anchor when the edit reshapes the hit, including swing offsets.
@@ -177,15 +177,15 @@ namespace ksh::ui
             if (container == nullptr)
                 container = &owner;
             container->addChildComponent (*this);
-            const int targetSize = owner.layout.touchRows && !owner.layout.compactOnPhone ? Layout::touchTarget : 52;
+            const int targetSize = owner.layout.touchTracks && !owner.layout.compactOnPhone ? Layout::touchTarget : 52;
             if (canEditGlide())
                 addAndMakeVisible (glide);
             else
                 removeChildComponent (&glide);
-            const int menuRows = rowsPerColumn + (hasGlideSection() ? 1 : 0);
+            const int menuItems = tracksPerColumn + (hasGlideSection() ? 1 : 0);
             const int frameHeight = 2 * contentInset + (hasGlideSection() ? sectionGap : 0);
-            rowHeight = juce::jlimit (1, targetSize, (container->getHeight() - frameHeight) / menuRows);
-            place (*container, 2 * columnWidth + columnGap + 2 * contentInset, frameHeight + menuRows * rowHeight);
+            trackHeight = juce::jlimit (1, targetSize, (container->getHeight() - frameHeight) / menuItems);
+            place (*container, 2 * columnWidth + columnGap + 2 * contentInset, frameHeight + menuItems * trackHeight);
             resized();
             setVisible (true);
             toFront (false);
@@ -272,7 +272,7 @@ namespace ksh::ui
             glide.setEnabled (canEditGlide());
             glide.setAccent (colour);
             glide.setToggleState (glide.isEnabled() && std::ranges::all_of (targets, [this] (Location p)
-                { return !owner.controller.isControllerRow (p.channel) || owner.controller.glidesToNext (p); }), juce::dontSendNotification);
+                { return !owner.controller.isControllerTrack (p.channel) || owner.controller.glidesToNext (p); }), juce::dontSendNotification);
             for (int i = 0; i < items.size(); ++i)
             {
                 auto* item = items[i];
@@ -303,11 +303,11 @@ namespace ksh::ui
 
         void resized() override
         {
-            const int presetsY = contentInset + (hasGlideSection() ? rowHeight + sectionGap : 0);
+            const int presetsY = contentInset + (hasGlideSection() ? trackHeight + sectionGap : 0);
             for (int i = 0; i < items.size(); ++i)
-                items[i]->setBounds (columnX (i / rowsPerColumn), presetsY + (i % rowsPerColumn) * rowHeight, columnWidth, rowHeight);
+                items[i]->setBounds (columnX (i / tracksPerColumn), presetsY + (i % tracksPerColumn) * trackHeight, columnWidth, trackHeight);
             if (hasGlideSection())
-                glide.setBounds (contentInset, contentInset, 2 * columnWidth + columnGap, rowHeight);
+                glide.setBounds (contentInset, contentInset, 2 * columnWidth + columnGap, trackHeight);
         }
 
         void paint (juce::Graphics& g) override
@@ -433,7 +433,7 @@ namespace ksh::ui
 
         bool canEditGlide() const
         {
-            return owner.controller.isControllerRow (press.location.channel) && (!fillingEmptySelection || targets.size() == 1);
+            return owner.controller.isControllerTrack (press.location.channel) && (!fillingEmptySelection || targets.size() == 1);
         }
 
         PresetButton* itemAt (juce::Point<int> position)
@@ -452,8 +452,8 @@ namespace ksh::ui
         static constexpr int glowInset = 12, contentInset = glowInset + 14;
         static constexpr float panelRadius = 7.0f;
         static constexpr int columnWidth = 160, columnGap = 8, sectionGap = 8;
-        static constexpr int rowsPerColumn = 3;
-        int rowHeight = 0;
+        static constexpr int tracksPerColumn = 3;
+        int trackHeight = 0;
         PatternGrid& owner;
         juce::OwnedArray<PresetButton> items;
         PresetButton glide { "Glide" };
@@ -478,7 +478,7 @@ namespace ksh::ui
 
     bool PatternGrid::hasActiveGesture() const
     {
-        return muteGesture || drag != Drag::none || velocityTap.has_value() || presetPress.has_value() || cyclePress.has_value() || splitPress.has_value() || rowSwipe.has_value()
+        return liveSweep || muteGesture || drag != Drag::none || velocityTap.has_value() || presetPress.has_value() || cyclePress.has_value() || splitPress.has_value() || trackSwipe.has_value()
             || (presetMenu != nullptr && presetMenu->isVisible());
     }
 
@@ -516,7 +516,7 @@ namespace ksh::ui
             }
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
         {
-            auto& r = rows[static_cast<size_t> (ch)];
+            auto& r = tracks[static_cast<size_t> (ch)];
             const std::array<std::pair<juce::TextButton*, const char*>, 2> icons { { { &r.clear, "clear" }, { &r.mute, "power" } } };
             for (auto [button, icon] : icons)
             {
@@ -535,61 +535,109 @@ namespace ksh::ui
             r.more.onClick = [this, ch] { if (channelSettings) channelSettings (ch); };
             r.more.interceptPress = [this] (const juce::MouseEvent& event)
             {
-                return !event.source.isMouse() && layout.touchRows && !layout.compactOnPhone && controller.selectHeld;
+                return !event.source.isMouse() && layout.touchTracks && !layout.compactOnPhone && controller.selectHeld;
             };
             r.label.setTitle ("Play track " + juce::String (ch + 1));
             r.label.setButtonText (juce::String (ch + 1));
-            r.label.getProperties().set ("rowNumber", true);
-            r.label.setTooltip ("Triggers this row. Records when armed.");
+            r.label.getProperties().set ("trackNumber", true);
+            r.label.setTooltip ("Triggers this track. Records when armed.");
             r.label.onClick = [this, ch, &r]
             {
-                if (controller.isControllerRow (ch))
+                if (controller.isControllerTrack (ch))
                 {
                     if (layout.compact && channelSettings)
                         channelSettings (ch);
                     else if (noteChooserRequested)
                         noteChooserRequested (ch, r.note);
                 }
-                else if (rowTriggered)
-                    rowTriggered (ch);
+                else if (trackTriggered)
+                    trackTriggered (ch);
             };
             r.label.showColourPicker = [this, ch]
             {
                 if (!layout.compactOnPhone && trackColourRequested)
-                    trackColourRequested (ch, rows[static_cast<size_t> (ch)].label);
+                    trackColourRequested (ch, tracks[static_cast<size_t> (ch)].label);
             };
-            r.clear.getProperties().set ("rowClear", true);
-            r.clear.setTooltip ("Double-click to clear row");
+            r.clear.getProperties().set ("trackClear", true);
+            r.clear.setTooltip ("Double-click to clear track");
             r.clear.onClick = [this, ch, &r]
             {
                 if (r.clearFlash.confirm())
-                    controller.clearRow (ch);
+                    controller.clearTrack (ch);
             };
             r.note.setTitle ("MIDI note channel " + juce::String (ch + 1));
-            r.note.insetRowArtwork = true;
+            r.note.insetTrackArtwork = true;
             r.note.format = [] (int note) { return juce::MidiMessage::getMidiNoteName (note, true, true, 4); };
             r.note.onChoose = [this, ch, &r] { if (noteChooserRequested) noteChooserRequested (ch, r.note); };
+            r.livePower.getProperties().set ("icon", "power");
+            const auto setupLive = [this, ch] (TrackPlaybackButton& button, LiveControl control, juce::String name, juce::String tip)
+            {
+                addChildComponent (button);
+                button.setTitle (name + " track " + juce::String (ch + 1));
+                button.setTooltip (tip + " Drag vertically to extend or shrink the range."
+                                   + (controller.keyboardModifiersEnabled ? " Command-click to reset this column." : ""));
+                button.setToggleable (true);
+                button.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+                const auto begin = [this, ch, control] (juce::MouseInputSource pointer, juce::ModifierKeys mods)
+                {
+                    const int source = controller.source();
+                    if (!muteMode || source < 0 || hasActiveGesture())
+                        return;
+                    liveSweep = LiveSweep { pointer, source, ch, control, performanceMutes.mix[static_cast<size_t> (source)],
+                                            mods.isShiftDown(), mods.isCommandDown() };
+                    applyLiveSweep (*liveSweep, ch);
+                };
+                button.pressed = [begin] (const juce::MouseEvent& e)
+                {
+                    if (e.mods.isLeftButtonDown() && !e.mods.isPopupMenu())
+                        begin (e.source, e.mods);
+                };
+                const auto update = [this, ch, control] (const juce::MouseEvent& e, bool done)
+                {
+                    if (!liveSweep || liveSweep->pointer != e.source || liveSweep->anchor != ch || liveSweep->control != control)
+                        return;
+                    const float y = e.getEventRelativeTo (this).position.y;
+                    const int offset = static_cast<int> ((y - layout.cellsY()) / layout.trackHeight());
+                    const int track = juce::jlimit (layout.firstTrack, layout.lastVisibleTrack(), layout.firstTrack + offset);
+                    applyLiveSweep (*liveSweep, layout.channelForTrack (track));
+                    if (done)
+                        liveSweep.reset();
+                };
+                button.dragged = [update] (const juce::MouseEvent& e) { update (e, false); };
+                button.released = [update] (const juce::MouseEvent& e) { update (e, true); };
+                button.onClick = [this, begin]
+                {
+                    if (liveSweep)
+                        return;
+                    begin (juce::Desktop::getInstance().getMainMouseSource(), juce::ModifierKeys::getCurrentModifiers());
+                    liveSweep.reset();
+                };
+            };
+            setupLive (r.livePower, LiveControl::power, "Power", "Temporarily switch track playback on or off.");
+            setupLive (r.liveMute, LiveControl::mute, "Mute", "Toggle mute. Solo temporarily overrides mutes.");
+            setupLive (r.liveSolo, LiveControl::solo, "Solo", controller.keyboardModifiersEnabled
+                           ? "Solo this track. Shift-click to add or remove tracks." : "Solo this track. Tap again to release.");
             r.mute.onClick = [this, ch] { if (!controller.exitSolo()) controller.toggleMute (ch); };
-            const std::array<std::pair<GestureButton*, RowControl>, 3> controls {
-                std::pair { &r.mute, RowControl::power },
-                std::pair { &r.direction, RowControl::direction },
-                std::pair { &r.more, RowControl::settings }
+            const std::array<std::pair<GestureButton*, TrackControl>, 3> controls {
+                std::pair { &r.mute, TrackControl::power },
+                std::pair { &r.direction, TrackControl::direction },
+                std::pair { &r.more, TrackControl::settings }
             };
             for (auto [button, control] : controls)
             {
                 button->pressed = [this, ch, control] (const juce::MouseEvent& event)
                 {
-                    beginRowSwipe (ch, control, event);
+                    beginTrackSwipe (ch, control, event);
                 };
                 button->dragged = [this, ch, control] (const juce::MouseEvent& event)
                 {
-                    if (rowSwipeMatches (ch, control, event))
-                        updateRowSwipe (event);
+                    if (trackSwipeMatches (ch, control, event))
+                        updateTrackSwipe (event);
                 };
                 button->released = [this, ch, control, button] (const juce::MouseEvent& event)
                 {
-                    if (rowSwipeMatches (ch, control, event))
-                        endRowSwipe (event, *button);
+                    if (trackSwipeMatches (ch, control, event))
+                        endTrackSwipe (event, *button);
                 };
             }
         }
@@ -606,157 +654,169 @@ namespace ksh::ui
         controller.command ("channel_playback_mode", { channel + 1, playbackModeToString (mode) }, "Playback direction");
     }
 
-    void PatternGrid::beginRowSwipe (int channel, RowControl control, const juce::MouseEvent& event)
+    void PatternGrid::beginTrackSwipe (int channel, TrackControl control, const juce::MouseEvent& event)
     {
-        if (!event.mods.isLeftButtonDown() || event.mods.isPopupMenu() || controller.source() < 0 || rowSwipe)
+        if (!event.mods.isLeftButtonDown() || event.mods.isPopupMenu() || controller.source() < 0 || trackSwipe)
             return;
 
-        const bool power = control == RowControl::power;
-        const bool extendSolo = control != RowControl::direction && (layout.usesTouchInspector() ? controller.useHeldSelect()
+        const bool power = control == TrackControl::power;
+        const bool extendSolo = control != TrackControl::direction && (layout.usesTouchInspector() ? (controller.useHeldSelect() || (layout.compactOnPhone && controller.selectLatched))
                                                             : controller.keyboardModifiersEnabled && event.mods.isShiftDown());
-        const bool soloSweep = extendSolo && !event.source.isMouse() && layout.touchRows && !layout.compactOnPhone;
-        rowSwipe = RowSwipe { event.source, channel, controller.source(), controller.state.documentEpoch, control, extendSolo,
+        const bool soloSweep = extendSolo && !event.source.isMouse() && layout.touchTracks && !layout.compactOnPhone;
+        trackSwipe = TrackSwipe { event.source, channel, controller.source(), controller.state.documentEpoch, control, extendSolo,
                              true, -1, soloSweep ? std::optional { controller.soloedChannels() } : std::nullopt };
         if (!power)
             return;
         const auto press = ++soloPress;
-        if (layout.compactOnPhone || extendSolo)
+        // Phone power needs Select plus a hold. Elsewhere Select is a tap modifier.
+        if (extendSolo != layout.compactOnPhone)
             return;
 
         const juce::Component::SafePointer<PatternGrid> safe (this);
         juce::Timer::callAfterDelay (soloHoldMs, [safe, press]
         {
             if (safe != nullptr && safe->soloPress == press)
-                safe->holdRowSolo();
+                safe->holdTrackSolo();
         });
     }
 
-    bool PatternGrid::rowSwipeMatches (int channel, RowControl control, const juce::MouseEvent& event) const
+    bool PatternGrid::trackSwipeMatches (int channel, TrackControl control, const juce::MouseEvent& event) const
     {
-        return rowSwipe && rowSwipe->channel == channel && rowSwipe->control == control && rowSwipe->pointer == event.source;
+        return trackSwipe && trackSwipe->channel == channel && trackSwipe->control == control && trackSwipe->pointer == event.source;
     }
 
-    bool PatternGrid::rowSwipeCurrent (const RowSwipe& swipe) const
+    bool PatternGrid::trackSwipeCurrent (const TrackSwipe& swipe) const
     {
         return swipe.source == controller.source() && swipe.epoch == controller.processor.getUiBridge().getDocumentEpoch();
     }
 
-    void PatternGrid::holdRowSolo()
+    void PatternGrid::holdTrackSolo()
     {
-        if (rowSwipe && rowSwipe->control == RowControl::power && rowSwipe->clickPending && rowSwipeCurrent (*rowSwipe))
+        if (trackSwipe && trackSwipe->control == TrackControl::power && trackSwipe->clickPending && trackSwipeCurrent (*trackSwipe))
         {
-            rowSwipe->clickPending = false;
-            controller.toggleSolo (rowSwipe->channel);
+            if (layout.compactOnPhone && !(controller.selectHeld || controller.selectLatched))
+                return;
+            trackSwipe->clickPending = false;
+            controller.toggleSolo (trackSwipe->channel, trackSwipe->extendSolo);
         }
     }
 
-    PatternGrid::RowControlValue PatternGrid::rowControlValue (const RowSwipe& swipe, int channel) const
+    PatternGrid::TrackControlValue PatternGrid::trackControlValue (const TrackSwipe& swipe, int channel) const
     {
         const auto index = static_cast<size_t> (channel);
         const auto& playback = controller.state.playback;
-        if (swipe.control == RowControl::power)
+        if (swipe.control == TrackControl::power)
             return playback.sourceChannelMutes[static_cast<size_t> (swipe.source)][index];
 
         return playback.channels[index].playbackMode;
     }
 
-    void PatternGrid::updateRowSwipe (const juce::MouseEvent& event)
+    void PatternGrid::updateTrackSwipe (const juce::MouseEvent& event)
     {
-        if (!rowSwipeCurrent (*rowSwipe)
-            || (rowSwipe->endRow < 0 && (!rowSwipe->clickPending || event.getDistanceFromDragStart() < 4)))
+        if (!trackSwipeCurrent (*trackSwipe)
+            || (trackSwipe->endTrack < 0 && (!trackSwipe->clickPending || event.getDistanceFromDragStart() < 4)))
             return;
 
-        const int channel = rowSwipe->channel;
-        const bool power = rowSwipe->control == RowControl::power;
+        const int channel = trackSwipe->channel;
+        const bool power = trackSwipe->control == TrackControl::power;
         if (power)
             ++soloPress;
 
         const float y = event.getEventRelativeTo (this).position.y;
-        const int first = layout.firstRow;
-        const int last = layout.lastVisibleRow();
-        const int anchorRow = layout.displayRow (channel);
+        const int first = layout.firstTrack;
+        const int last = layout.lastVisibleTrack();
+        const int anchorTrack = layout.displayTrack (channel);
         const int hitChannel = layout.channelAtY (y);
-        const int endRow = hitChannel >= 0 ? layout.displayRow (hitChannel) : y < layout.cellsY() ? first : last;
-        const int previousEnd = rowSwipe->endRow;
-        if (previousEnd == endRow)
+        const int endTrack = hitChannel >= 0 ? layout.displayTrack (hitChannel) : y < layout.cellsY() ? first : last;
+        const int previousEnd = trackSwipe->endTrack;
+        if (previousEnd == endTrack)
             return;
 
-        if (rowSwipe->initialSolo)
+        if (trackSwipe->initialSolo)
         {
-            if (previousEnd < 0 && endRow == anchorRow)
+            if (previousEnd < 0 && endTrack == anchorTrack)
                 return;
-            rowSwipe->clickPending = false;
-            rowSwipe->endRow = endRow;
-            auto group = *rowSwipe->initialSolo;
-            for (int row = juce::jmin (anchorRow, endRow); row <= juce::jmax (anchorRow, endRow); ++row)
-                group.flip (static_cast<size_t> (layout.channelForRow (row)));
+            trackSwipe->clickPending = false;
+            trackSwipe->endTrack = endTrack;
+            auto group = *trackSwipe->initialSolo;
+            for (int track = juce::jmin (anchorTrack, endTrack); track <= juce::jmax (anchorTrack, endTrack); ++track)
+                group.flip (static_cast<size_t> (layout.channelForTrack (track)));
             controller.setSoloChannels (group);
             return;
         }
 
         if (previousEnd < 0)
         {
-            if (endRow == anchorRow)
+            if (endTrack == anchorTrack)
                 return;
-            rowSwipe->clickPending = false;
-            if (power && (rowSwipe->extendSolo || controller.soloedChannels().any()))
+            trackSwipe->clickPending = false;
+            if (power && (trackSwipe->extendSolo || controller.soloedChannels().any()))
                 return;
-            controller.begin (power ? "Set row power" : "Set row direction");
-            if (!rowSwipe || !rowSwipeCurrent (*rowSwipe))
+            controller.begin (power ? "Set track power" : "Set track direction");
+            if (!trackSwipe || !trackSwipeCurrent (*trackSwipe))
                 return;
             for (int ch = 0; ch < layout.channels; ++ch)
-                rowSwipe->initialValues[static_cast<size_t> (ch)] = rowControlValue (*rowSwipe, ch);
+                trackSwipe->initialValues[static_cast<size_t> (ch)] = trackControlValue (*trackSwipe, ch);
         }
-        rowSwipe->endRow = endRow;
+        trackSwipe->endTrack = endTrack;
 
-        const auto inRange = [anchorRow] (int row, int end)
+        const auto inRange = [anchorTrack] (int track, int end)
         {
-            return end >= 0 && row >= juce::jmin (anchorRow, end) && row <= juce::jmax (anchorRow, end);
+            return end >= 0 && track >= juce::jmin (anchorTrack, end) && track <= juce::jmax (anchorTrack, end);
         };
-        const auto anchorValue = rowSwipe->initialValues[static_cast<size_t> (channel)];
-        const RowControlValue targetValue = power ? RowControlValue { !std::get<bool> (anchorValue) }
-                                                  : RowControlValue { nextPlaybackDirection (std::get<PlaybackMode> (anchorValue)) };
-        for (int row = first; row <= last && rowSwipe && rowSwipeCurrent (*rowSwipe); ++row)
+        const auto anchorValue = trackSwipe->initialValues[static_cast<size_t> (channel)];
+        const TrackControlValue targetValue = power ? TrackControlValue { !std::get<bool> (anchorValue) }
+                                                  : TrackControlValue { nextPlaybackDirection (std::get<PlaybackMode> (anchorValue)) };
+        for (int track = first; track <= last && trackSwipe && trackSwipeCurrent (*trackSwipe); ++track)
         {
-            const bool inside = inRange (row, endRow);
-            if (inside == inRange (row, previousEnd))
+            const bool inside = inRange (track, endTrack);
+            if (inside == inRange (track, previousEnd))
                 continue;
-            const int rowChannel = layout.channelForRow (row);
-            const auto initial = rowSwipe->initialValues[static_cast<size_t> (rowChannel)];
+            const int trackChannel = layout.channelForTrack (track);
+            const auto initial = trackSwipe->initialValues[static_cast<size_t> (trackChannel)];
             if (!inside && initial == targetValue)
                 continue;
 
             const auto value = inside ? targetValue : initial;
-            if (rowControlValue (*rowSwipe, rowChannel) == value)
+            if (trackControlValue (*trackSwipe, trackChannel) == value)
                 continue;
             if (power)
-                controller.command ("source_channel_mute", { rowSwipe->source + 1, rowChannel + 1, std::get<bool> (value) });
+                controller.command ("source_channel_mute", { trackSwipe->source + 1, trackChannel + 1, std::get<bool> (value) });
             else
-                setDirection (rowChannel, std::get<PlaybackMode> (value));
+                setDirection (trackChannel, std::get<PlaybackMode> (value));
         }
     }
 
-    void PatternGrid::endRowSwipe (const juce::MouseEvent& event, const GestureButton& button)
+    void PatternGrid::endTrackSwipe (const juce::MouseEvent& event, const GestureButton& button)
     {
-        updateRowSwipe (event);
-        const auto swipe = std::exchange (rowSwipe, std::nullopt);
+        updateTrackSwipe (event);
+        const auto swipe = std::exchange (trackSwipe, std::nullopt);
         if (!swipe)
             return;
-        if (swipe->endRow >= 0)
+        if (swipe->endTrack >= 0)
         {
             if (!swipe->initialSolo)
                 controller.commit();
             return;
         }
-        if (!swipe->clickPending || !rowSwipeCurrent (*swipe) || !button.getLocalBounds().contains (event.getPosition()))
+        if (!swipe->clickPending || !trackSwipeCurrent (*swipe) || !button.getLocalBounds().contains (event.getPosition()))
             return;
-        if (swipe->extendSolo && swipe->control == RowControl::power)
-            controller.toggleSolo (swipe->channel, true);
-        else if (swipe->control == RowControl::power && !layout.compactOnPhone
-                 && event.getDistanceFromDragStart() < 4 && event.getLengthOfMousePress() >= soloHoldMs)
-            controller.toggleSolo (swipe->channel);
-        else
-            button.onClick();
+        if (swipe->control == TrackControl::power)
+        {
+            const bool held = event.getDistanceFromDragStart() < 4 && event.getLengthOfMousePress() >= soloHoldMs;
+            if (layout.compactOnPhone && (held || swipe->extendSolo))
+            {
+                if (held && swipe->extendSolo && (controller.selectHeld || controller.selectLatched))
+                    controller.toggleSolo (swipe->channel, true);
+                return;
+            }
+            if (swipe->extendSolo || held)
+            {
+                controller.toggleSolo (swipe->channel, swipe->extendSolo);
+                return;
+            }
+        }
+        button.onClick();
     }
 
     juce::Rectangle<float> PatternGrid::loopHandleBounds (int channel, bool end) const
@@ -766,17 +826,17 @@ namespace ksh::ui
         if (!layout.stepVisible (boundary - (end ? 1 : 0)))
             return {};
         const auto slot = layout.cell ({ channel, boundary });
-        const float x = slot.getX() + (end ? Layout::rowVelocityGutter : -Layout::loopEdgeSpace);
+        const float x = slot.getX() + (end ? Layout::trackVelocityGutter : -Layout::loopEdgeSpace);
         return { x, slot.getCentreY() - Layout::touchTarget * 0.5f, Layout::loopGripWidth, Layout::touchTarget };
     }
     std::optional<bool> PatternGrid::loopHandleAt (juce::Point<float> point) const
     {
-        const int row = layout.channelAtY (point.y);
-        if (layout.compact || row < 0 || controller.source() < 0 || overviewLayer (displayLayer()))
+        const int track = layout.channelAtY (point.y);
+        if (layout.compact || track < 0 || controller.source() < 0 || overviewLayer (displayLayer()))
             return {};
-        if (loopHandleBounds (row, false).contains (point))
+        if (loopHandleBounds (track, false).contains (point))
             return false;
-        if (loopHandleBounds (row, true).contains (point))
+        if (loopHandleBounds (track, true).contains (point))
             return true;
         return {};
     }
@@ -798,7 +858,7 @@ namespace ksh::ui
             case Drag::marquee:
             case Drag::velocityLine: setMouseCursor (Cursor::CrosshairCursor); return;
             case Drag::velocityDraw:
-                setMouseCursor (pointerInGrid && layout.at (hoverPosition).channel == anchor.channel
+                setMouseCursor (pointerInGrid && velocityDrawingBounds().contains (hoverPosition)
                     ? Cursor::CrosshairCursor : Cursor::NormalCursor);
                 return;
             case Drag::loopStart:
@@ -829,10 +889,69 @@ namespace ksh::ui
 
     void PatternGrid::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
     {
+        const bool navigation = wheel.isSmooth && !event.mods.isCommandDown() && (zoomEditing || layout.maxFirstTrack() > 0);
+        if (!navigation && WheelSteps::vertical (wheel) && !event.mods.isShiftDown() && !muteMode && isEnabled()
+            && !hasActiveGesture() && !gesturePointer && controller.source() >= 0 && !overviewLayer (displayLayer())
+            && !loopHandleAt (event.position))
+        {
+            const auto location = cellAt (event.position);
+            if (location.valid() && controller.cell (location).enabled
+                && layout.cellArtwork (cellBounds (location)).contains (event.position)
+                && canSetPreset ({ location, event.position, controller.source(), controller.state.documentEpoch }))
+            {
+                const auto layer = displayLayer();
+                const bool cycle = layer == Layer::chance && cycleStripContains (location, event.position);
+                const bool group = !zoomEditing && controller.selected.count() > 1 && controller.selected.test (static_cast<size_t> (location.key()));
+                const int part = controller.splitCount (location) > 1 && (!group || cycle) ? splitIndexAt (location, event.position.x) : -1;
+                const int wheelTarget = location.key() * (Constants::maxRoll + 1) + part + 1;
+                const int delta = wheelSteps.read (event, wheel, cycle ? 1 : 5, wheelTarget);
+                if (delta == 0)
+                    return;
+                const auto label = cycle ? "Cycle length" : layer == Layer::chance ? "Step probability"
+                                    : controller.isControllerTrack (location.channel) ? "Step CC value" : "Step velocity";
+                controller.wheelEdit (*this, wheelTarget, label, [&]
+                {
+                    if (controller.chanceHeld)
+                        controller.chanceUsed = true;
+                    auto cell = controller.cell (location);
+                    const bool cc = controller.isControllerTrack (location.channel);
+                    if (cycle)
+                    {
+                        if (part >= 0)
+                        {
+                            auto& gate = cell.splitGates[static_cast<size_t> (part)];
+                            gate.setCycle (gate.cycle() + delta, gate.cycleMask());
+                        }
+                        else
+                        {
+                            cell.cycle = juce::jlimit (1, std::max (8, cell.cycle), cell.cycle + delta);
+                            cell.cycleMask = normalizeCycleMask (cell.cycleMask, cell.cycle);
+                        }
+                    }
+                    else if (group)
+                    {
+                        for (const auto p : controller.selection (true))
+                            controller.editCell (p, withInspectorOffset (controller.cell (p), layer, delta, controller.isControllerTrack (p.channel)));
+                        return;
+                    }
+                    else if (part < 0)
+                        cell = withValue (cell, layer, cellValue (cell, layer, cc) + delta, cc);
+                    else if (layer == Layer::chance)
+                    {
+                        auto& gate = cell.splitGates[static_cast<size_t> (part)];
+                        gate.setProbability (gate.probability() + delta);
+                    }
+                    else
+                        setSplitValue (cell, part, juce::jlimit (cc ? 0 : 1, 127, splitValue (cell, part, cc) + delta), cc);
+                    controller.editCell (location, cell);
+                });
+                return;
+            }
+        }
         if (viewport != nullptr && viewport->scrollPan (event, wheel))
             return;
-        if (layout.maxFirstRow() > 0 && scrollRows && std::abs (wheel.deltaY) > 0.0001f)
-            scrollRows (wheel.deltaY < 0 ? 1 : -1);
+        if (layout.maxFirstTrack() > 0 && scrollTracks && std::abs (wheel.deltaY) > 0.0001f)
+            scrollTracks (wheel.deltaY < 0 ? 1 : -1);
     }
     juce::Rectangle<float> PatternGrid::cellBounds (Location location) const
     {
@@ -1109,7 +1228,7 @@ namespace ksh::ui
     bool PatternGrid::velocityEdgeGestureAllowed (const juce::ModifierKeys& mods) const
     {
         if (zoomEditing)
-            return !controller.selectHeld && !(controller.keyboardModifiersEnabled && mods.isShiftDown()) && !isCopyMode();
+            return !controller.shiftDown (mods) && !isCopyMode();
         return controller.selected.none() && !controller.shiftDown (mods);
     }
     std::optional<PatternGrid::VelocityEdge> PatternGrid::velocityHintAt (juce::Point<float> point) const
@@ -1138,8 +1257,8 @@ namespace ksh::ui
         }
         if (hits < 2)
             return {};
-        const auto row = layout.cell ({ channel, layout.firstStep });
-        if (point.y < row.getY() || point.y >= row.getBottom())
+        const auto track = layout.cell ({ channel, layout.firstStep });
+        if (point.y < track.getY() || point.y >= track.getBottom())
             return {};
         const float fraction = layout.cellWidth() < 36.0f ? 0.38f : touch ? 0.30f : 0.25f;
         const float scale = juce::jmax (1.0f, getTransform().mat00);
@@ -1215,7 +1334,7 @@ namespace ksh::ui
                 {
                     float radius = distance;
                     const bool loopBoundary = step == loop.loopStart || step == loopEnd;
-                    if (start && touch && layout.touchRows && loopBoundary && !isVelocityGutter ({ channel, step }, x))
+                    if (start && touch && layout.touchTracks && loopBoundary && !isVelocityGutter ({ channel, step }, x))
                         radius = juce::jmin (radius, layout.cellWidth() * 0.32f);
                     const auto hit = active ? location : previous;
                     if (start && hit.valid() && controller.splitCount (hit) > 1)
@@ -1229,7 +1348,7 @@ namespace ksh::ui
                 }
             }
             // On a tablet, a hold at a split divider selects the clip. Dividers still snap line ends.
-            if (active && !(start && touch && layout.touchRows && layout.hasVelocityLines() && !zoomEditing))
+            if (active && !(start && touch && layout.touchTracks && layout.hasVelocityLines() && !zoomEditing))
             {
                 const auto roll = controller.splitCount (location);
                 if (roll < 2)
@@ -1270,13 +1389,13 @@ namespace ksh::ui
         }
         if (presetMenu != nullptr)
             presetMenu->leaveAnchor (e.getPosition());
-        const auto previousRow = pointerInGrid ? layout.channelAtY (hoverPosition.y) : -1;
+        const auto previousTrack = pointerInGrid ? layout.channelAtY (hoverPosition.y) : -1;
         const auto previousHandle = pointerInGrid ? loopHandleAt (hoverPosition) : std::nullopt;
         pointerInGrid = true;
         hoverPosition = e.position;
         updateModifiers (e.mods);
         const auto handle = loopHandleAt (hoverPosition);
-        if (handle != previousHandle || (handle && previousRow != layout.channelAtY (hoverPosition.y)))
+        if (handle != previousHandle || (handle && previousTrack != layout.channelAtY (hoverPosition.y)))
             repaint();
         if (drag != Drag::none)
         {
@@ -1302,7 +1421,10 @@ namespace ksh::ui
         if (!e.source.canHover() || (gesturePointer && *gesturePointer != e.source))
             return;
         if (drag == Drag::velocityDraw)
+        {
             velocityDrawPoint.reset();
+            repaint();
+        }
         if (presetMenu != nullptr)
             presetMenu->leaveAnchor (e.getPosition());
         if (pointerInGrid && loopHandleAt (hoverPosition))
@@ -1322,7 +1444,7 @@ namespace ksh::ui
         const bool swingChanged = displayedSwing != swing;
         const bool controllerTimingChanged = !juce::approximatelyEqual (controllerCurveRate, p.beatsPerStep);
         controllerCurveRate = p.beatsPerStep;
-        layout.channels = juce::jmin (p.channelCount, layout.rowLimit);
+        layout.channels = juce::jmin (p.channelCount, layout.trackLimit);
         layout.steps = p.stepCount;
         const bool patternChanged = displayedSource != controller.source() || displayedEpoch != controller.state.documentEpoch;
         const bool layoutChanged = laidOut.has_value() && laidOut->first != layout;
@@ -1336,6 +1458,7 @@ namespace ksh::ui
         if (patternChanged || layoutChanged)
         {
             muteGesture.reset();
+            liveSweep.reset();
             updateVelocityAnchorPulse (true);
             velocityTapTimer.stopTimer();
             velocityTap.reset();
@@ -1353,9 +1476,9 @@ namespace ksh::ui
             lastHandleClick.reset();
             displayedSource = controller.source();
             displayedEpoch = controller.state.documentEpoch;
-            rowSwipe.reset();
-            for (auto& row : rows)
-                row.clearFlash.cancel();
+            trackSwipe.reset();
+            for (auto& track : tracks)
+                track.clearFlash.cancel();
         }
         if (hoverEdge && velocityHintAt (hoverPosition) != hoverEdge)
             clearHoverMarker();
@@ -1379,49 +1502,64 @@ namespace ksh::ui
         const auto solo = controller.soloedChannels();
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
         {
-            auto& r = rows[static_cast<size_t> (ch)];
+            auto& r = tracks[static_cast<size_t> (ch)];
             const auto& channel = p.channels[static_cast<size_t> (ch)];
-            const bool visible = layout.channelVisible (ch);
+            const bool visible = layout.channelVisible (ch) && drag != Drag::velocityDraw;
             for (auto* button : std::array<juce::TextButton*, 3> { &r.clear, &r.direction, &r.mute })
             {
-                button->setVisible (visible && (!layout.phoneRowControls || button != &r.direction)
-                                    && (!layout.clearInRowSettings() || button != &r.clear));
+                button->setVisible (visible && !muteMode && (!layout.phoneTrackControls || button != &r.direction)
+                                    && (!layout.clearInTrackSettings() || button != &r.clear));
                 button->setEnabled (!muteMode && controller.source() >= 0);
             }
             r.label.setVisible (visible);
             r.label.setEnabled (!muteMode && (p.deviceActive || channel.controller));
             r.note.setEnabled (!muteMode);
             r.more.setEnabled (!muteMode);
-            r.label.allowColourPickerHold = layout.touchRows && !layout.compactOnPhone;
-            r.label.setTooltip (channel.controller ? "Edit CC row settings."
-                : layout.compactOnPhone ? "Triggers this row. Records when armed."
-                                                        : "Tap to trigger this row. Right-click or hold to choose its color.");
-            updateRowControlColours (ch);
-            r.note.setVisible (visible && !layout.compact);
+            r.label.allowColourPickerHold = layout.touchTracks && !layout.compactOnPhone;
+            r.label.setTooltip (channel.controller ? "Edit CC track settings."
+                : layout.compactOnPhone ? "Triggers this track. Records when armed."
+                                                        : "Tap to trigger this track. Right-click or hold to choose its color.");
+            updateTrackControlColours (ch);
+            r.note.setVisible (visible && !layout.compact && !muteMode);
             r.more.setVisible (visible && layout.compact);
+            r.note.setTitle ((channel.sound.enabled ? juce::String (channel.sound.name()) + " sound track "
+                                                   : channel.controller ? "MIDI CC track " : "MIDI note channel ") + juce::String (ch + 1));
+            r.note.setSoundName (channel.sound.enabled ? channel.sound.name() : "");
             r.note.setValue (channel.controller ? channel.ccNumber : channel.note);
             const int ccMode = channel.controller ? 1 + static_cast<int> (channel.playbackMode) : 0;
             if (displayedCcModes[static_cast<size_t> (ch)] != ccMode)
             {
                 displayedCcModes[static_cast<size_t> (ch)] = ccMode;
                 r.note.setStackedCcLabel (channel.controller);
-                r.note.setTitle ((channel.controller ? "MIDI CC row " : "MIDI note channel ") + juce::String (ch + 1));
+
                 r.label.setTitle ((channel.controller ? "Edit CC track " : "Play track ") + juce::String (ch + 1));
                 r.note.repaint();
                 fullPaint = true;
             }
-            if (r.more.getProperties().set ("rowCcNumber", layout.phoneRowControls && channel.controller))
+            if (r.more.getProperties().set ("trackCcNumber", layout.phoneTrackControls && channel.controller))
                 r.more.repaint();
-            if (layout.phoneRowControls)
-                r.more.setButtonText (channel.controller ? "CC " + juce::String (channel.ccNumber) : r.note.format (channel.note));
+            if (layout.phoneTrackControls)
+                r.more.setButtonText (channel.sound.enabled ? channel.sound.name() : channel.controller ? "CC " + juce::String (channel.ccNumber) : r.note.format (channel.note));
             else
-                r.more.setButtonText (channel.controller ? "CC" : "...");
+                r.more.setButtonText (channel.sound.enabled ? channel.sound.name() : channel.controller ? "CC" : "...");
             if (displayedNames != controller.noteNames)
                 r.note.repaint();
             r.direction.showDirection (channel.playbackMode);
             const auto range = controller.loop (ch);
             const auto index = static_cast<size_t> (ch);
-            const bool muted = controller.source() >= 0 && p.sourceChannelMutes[static_cast<size_t> (controller.source())][index];
+            const bool hasSource = controller.source() >= 0;
+            const auto sourceIndex = static_cast<size_t> (juce::jmax (0, controller.source()));
+            const auto& mix = performanceMutes.mix[sourceIndex];
+            const bool off = hasSource && (p.sourceChannelMutes[sourceIndex][index] != mix.powerFlips[index]);
+            const bool muted = off || mix.suppressed (index);
+            for (auto* button : { &r.livePower, &r.liveMute, &r.liveSolo })
+            {
+                button->setVisible (visible && muteMode && !layout.compact);
+                button->setEnabled (hasSource);
+            }
+            r.livePower.setToggleState (hasSource && !off, juce::dontSendNotification);
+            r.liveMute.setToggleState (mix.muted[index], juce::dontSendNotification);
+            r.liveSolo.setToggleState (mix.solo[index], juce::dontSendNotification);
             if (displayedLoopStart[index] != range.loopStart || displayedLoopLength[index] != range.loopLength
                 || displayedMutes[index] != muted)
                 repaint (layout.cell ({ ch, 0 }).withX (layout.gridLeft()).withWidth (layout.gridWidth())
@@ -1434,10 +1572,10 @@ namespace ksh::ui
             {
                 r.mute.repaint();
             }
-            const juce::String muteTip = solo.any() ? "Click to exit solo." : "Click to toggle this row. Drag to set a range and drag back to shrink it.";
-            r.mute.setTooltip (muteTip + (layout.compactOnPhone ? "" : " Hold to solo.")
-                + (layout.usesTouchInspector() ? " Hold Select while tapping to add or remove this row from the solo group."
-                   : controller.keyboardModifiersEnabled ? " Shift-click to add or remove this row from the solo group." : ""));
+            const juce::String muteTip = solo.any() ? "Click to exit solo." : "Click to toggle this track. Drag to set a range and drag back to shrink it.";
+            r.mute.setTooltip (muteTip + (layout.compactOnPhone ? juce::String (" With Select active, hold power to add or remove this track from solo.")
+                : juce::String (" Hold to solo.") + (layout.usesTouchInspector() ? " Hold Select while tapping to add or remove this track from the solo group."
+                   : controller.keyboardModifiersEnabled ? " Shift-click to add or remove this track from the solo group." : "")));
         }
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
         {
@@ -1498,18 +1636,18 @@ namespace ksh::ui
                 accessibleCells[static_cast<size_t> (location.key())].setBounds (cellBounds (location).toNearestInt());
             }
         const int gridRight = juce::roundToInt (layout.gridLeft() + layout.gridWidth());
-        const int clearOffset = layout.rowClearOffset() - layout.rowGridOffset();
-        const bool squareClear = !layout.compact && layout.maxFirstRow() == 0;
+        const int clearOffset = layout.trackClearOffset() - layout.trackGridOffset();
+        const bool squareClear = !layout.compact && layout.maxFirstTrack() == 0;
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
         {
-            auto& r = rows[static_cast<size_t> (ch)];
-            r.clear.getProperties().set ("squareRowClear", squareClear);
+            auto& r = tracks[static_cast<size_t> (ch)];
+            r.clear.getProperties().set ("squareTrackClear", squareClear);
             const auto cell = layout.cell ({ ch, 0 });
             if (layout.compact)
             {
                 const int y = juce::roundToInt (cell.getY());
-                const int height = juce::roundToInt (layout.rowHeight());
-                if (layout.phoneRowControls)
+                const int height = juce::roundToInt (layout.trackHeight());
+                if (layout.phoneTrackControls)
                 {
                     const int side = juce::jmin (32, height - 2);
                     const int buttonY = y + (height - side) / 2;
@@ -1524,15 +1662,15 @@ namespace ksh::ui
                     r.direction.setBounds (50, y, 16, height);
                     r.mute.setBounds (68, y, 16, height);
                 }
-                r.clear.setBounds (gridRight + Layout::compactRowClearLeadingGap + clearOffset, y, Layout::compactRowClearWidth, height);
+                r.clear.setBounds (gridRight + Layout::compactTrackClearLeadingGap + clearOffset, y, Layout::compactTrackClearWidth, height);
                 continue;
             }
-            const int height = juce::roundToInt (layout.rowHeight());
+            const int height = juce::roundToInt (layout.trackHeight());
             const int y = juce::roundToInt (cell.getCentreY()) - height / 2;
             r.label.setBounds (0, y, 48, height);
             constexpr int controlsLeft = 50;
             constexpr int gap = 2;
-            const int controlsRight = juce::roundToInt (layout.gridLeft()) - layout.rowGridOffset() - Layout::loopEdgeSpace - 10;
+            const int controlsRight = juce::roundToInt (layout.gridLeft()) - layout.trackGridOffset() - Layout::loopEdgeSpace - 10;
             juce::Rectangle<int> controls (controlsLeft, y, controlsRight - controlsLeft, height);
             const std::array<juce::Component*, 3> buttons { &r.note, &r.direction, &r.mute };
             for (size_t i = 0; i < buttons.size(); ++i)
@@ -1541,10 +1679,13 @@ namespace ksh::ui
                 buttons[i]->setBounds (controls.removeFromLeft ((controls.getWidth() - (remaining - 1) * gap) / remaining));
                 controls.removeFromLeft (gap);
             }
+            r.livePower.setBounds (r.note.getBounds());
+            r.liveMute.setBounds (r.direction.getBounds());
+            r.liveSolo.setBounds (r.mute.getBounds());
             r.note.valueFontSize = 16;
             const int clearLaneStart = gridRight + Layout::loopEdgeSpace;
-            const int gapBeforeClear = squareClear ? std::max (0, getWidth() - clearLaneStart - Layout::rowClearWidth) / 2 : 0;
-            r.clear.setBounds (clearLaneStart + gapBeforeClear, y, Layout::rowClearWidth, height);
+            const int gapBeforeClear = squareClear ? std::max (0, getWidth() - clearLaneStart - Layout::trackClearWidth) / 2 : 0;
+            r.clear.setBounds (clearLaneStart + gapBeforeClear, y, Layout::trackClearWidth, height);
         }
     }
     void PatternGrid::prepareProbabilityLabels (float size)
@@ -1609,11 +1750,22 @@ namespace ksh::ui
         const float scaledOutline = 1.0f / juce::jmax (1.0f, getTransform().mat00);
         const float scaledGlow = std::sqrt (scaledOutline);
         const float headingY = layout.cellsY() - 18.0f;
+        if (muteMode && !layout.compact)
+        {
+            const auto& header = tracks[static_cast<size_t> (layout.channelForTrack (layout.firstTrack))];
+            const auto caption = [&] (const juce::Component& button, const char* name)
+            {
+                text (g, name, button.getBounds().toFloat().withY (headingY).withHeight (16.0f), 12, Palette::muted, true);
+            };
+            caption (header.livePower, "On/Off");
+            caption (header.liveMute, "Mute");
+            caption (header.liveSolo, "Solo");
+        }
         if (layout.compact && overviewLayer (layer))
         {
             const auto name = layer == Layer::nudge ? "Nudge" : "Split";
-            const float y = layout.phoneRowControls ? headingY : layout.cellsY() - 32.0f;
-            text (g, juce::String (name) + " / overview", { 16.0f, y, layout.gridLeft() - 24.0f, layout.phoneRowControls ? 16.0f : 22.0f }, 12, Palette::accent, true, juce::Justification::centredLeft);
+            const float y = layout.phoneTrackControls ? headingY : layout.cellsY() - 32.0f;
+            text (g, juce::String (name) + " / overview", { 16.0f, y, layout.gridLeft() - 24.0f, layout.phoneTrackControls ? 16.0f : 22.0f }, 12, Palette::accent, true, juce::Justification::centredLeft);
         }
         const auto referenceCell = layout.cellArtwork (layout.cell ({ 0, layout.firstStep }));
         const float valueSize = juce::jmin (18.0f, referenceCell.getWidth() * 0.38f, referenceCell.getHeight() * 0.5f);
@@ -1874,11 +2026,11 @@ namespace ksh::ui
                 continue;
             const int source = controller.source();
             const auto& channel = controller.state.playback.channels[static_cast<size_t> (ch)];
-            const bool muted = source >= 0 && controller.state.playback.sourceChannelMutes[static_cast<size_t> (source)][static_cast<size_t> (ch)];
-            bool ghostRow = false;
+            const bool muted = displayedMutes[static_cast<size_t> (ch)];
+            bool ghostTrack = false;
             if (movingSelection)
-                for (int step = range.loopStart; step < juce::jmin (range.loopStart + range.loopLength, layout.firstStep + layout.visibleSteps()) && !ghostRow; ++step)
-                    ghostRow = controller.selected.test (static_cast<size_t> (Location { ch, step }.key()));
+                for (int step = range.loopStart; step < juce::jmin (range.loopStart + range.loopLength, layout.firstStep + layout.visibleSteps()) && !ghostTrack; ++step)
+                    ghostTrack = controller.selected.test (static_cast<size_t> (Location { ch, step }.key()));
             auto first = layout.cell ({ ch, range.loopStart });
             auto brace = first.withWidth (static_cast<float> (range.loopLength) * layout.cellWidth()).expanded (0, 1);
             brace = brace.getIntersection ({ layout.gridLeft(), brace.getY(), layout.gridWidth(), brace.getHeight() });
@@ -1890,16 +2042,16 @@ namespace ksh::ui
                     brace.setLeft (grips.front().getX());
                 if (!grips.back().isEmpty())
                     brace.setRight (grips.back().getRight());
-                brace = brace.withSizeKeepingCentre (brace.getWidth(), layout.rowHeight());
+                brace = brace.withSizeKeepingCentre (brace.getWidth(), layout.trackHeight());
             }
             g.setColour (loopTint);
             g.fillRoundedRectangle (brace, 6);
             // Lay down all beat slots before drawing shifted hits over them.
-            for (int pass = 0; pass < (ghostRow ? 3 : 2); ++pass)
+            for (int pass = 0; pass < (ghostTrack ? 3 : 2); ++pass)
             {
-                const juce::Graphics::ScopedSaveState rowClip (g);
+                const juce::Graphics::ScopedSaveState trackClip (g);
                 const bool drawHits = pass != 0;
-                const bool ghostPass = ghostRow && pass == 1;
+                const bool ghostPass = ghostTrack && pass == 1;
                 const bool fade = ghostPass || (drawHits && muted);
                 if (fade)
                 {
@@ -1917,7 +2069,7 @@ namespace ksh::ui
                     const bool selected = controller.selected.test (static_cast<size_t> (pos.key()));
                     const bool preview = pos == touchStepPreview && !cell.enabled;
                     if (drawHits && ((!cell.enabled && !preview) || (step < layout.firstStep && displayedSpan (pos) == 1)
-                                     || (ghostRow && selected != ghostPass)))
+                                     || (ghostTrack && selected != ghostPass)))
                         continue;
                     const auto slot = !drawHits ? layout.cell (pos) : preview ? emptyStepBounds (pos) : cellBounds (pos);
                     const auto cellArea = slot.expanded (playbackGlowExtent).getSmallestIntegerContainer();
@@ -1971,7 +2123,7 @@ namespace ksh::ui
             if (!draggingSelection && hasSelection)
                 paintSelection (ch, range, muted);
             // Keep the loop boundary and handles above the cells.
-            if (rowOutlinesVisible)
+            if (trackOutlinesVisible)
             {
                 const bool drawingVelocity = drag == Drag::velocityDraw && anchor.channel == ch;
                 g.setColour (drawingVelocity ? Palette::channel (ch, controller.drumColors).withAlpha (0.9f)
@@ -2043,12 +2195,12 @@ namespace ksh::ui
                 }
                 paintBrightRing (ring, 2.5f, remaining);
             }
-            const auto row = layout.cell (anchor);
-            const int minimum = controller.isControllerRow (anchor.channel) ? 0 : 1;
+            const auto track = layout.cell (anchor);
+            const int minimum = controller.isControllerTrack (anchor.channel) ? 0 : 1;
             const auto start = juce::Point<float> (velocityEdgeX (lineStart),
-                row.getBottom() - static_cast<float> (lineVelocity - minimum) / static_cast<float> (127 - minimum) * row.getHeight());
+                track.getBottom() - static_cast<float> (lineVelocity - minimum) / static_cast<float> (127 - minimum) * track.getHeight());
             const auto end = juce::Point<float> (velocityEdgeX (velocityLineEnd()),
-                juce::jlimit (row.getY(), row.getBottom(), current.y));
+                juce::jlimit (track.getY(), track.getBottom(), current.y));
             paintMarker (start, scaledOutline);
             if (std::abs (end.x - start.x) >= scaledOutline)
             {
@@ -2086,7 +2238,7 @@ namespace ksh::ui
 
                 const auto& cell = controller.cell (p);
                 auto slot = cell.enabled ? layout.cell (destination) : emptyStepBounds (destination);
-                const bool cc = controller.isControllerRow (destination.channel);
+                const bool cc = controller.isControllerTrack (destination.channel);
                 const auto span = displayedSpan (p);
                 if (cell.enabled)
                 {
@@ -2112,11 +2264,82 @@ namespace ksh::ui
         if (drag != Drag::velocityDraw)
             return;
 
-        const auto row = layout.cell (anchor);
-        const auto area = getLocalBounds().toFloat().withTop (layout.cellsY());
-        g.setColour (Palette::shell.withAlpha (0.78f));
-        g.fillRect (area.withBottom (row.getY()));
-        g.fillRect (area.withTop (row.getBottom()));
+        const auto track = velocityDrawingBounds();
+        const auto accent = Palette::channel (anchor.channel, controller.drumColors);
+        const bool cc = controller.isControllerTrack (anchor.channel);
+        const auto loop = controller.loop (anchor.channel);
+        const float scale = 1.0f / juce::jmax (1.0f, getTransform().mat00);
+        g.setColour (Palette::shell.withAlpha (0.85f));
+        g.fillRect (getLocalBounds().toFloat().withTop (layout.cellsY()));
+        g.setColour (Palette::shell);
+        g.fillRoundedRectangle (track.expanded (4 * scale), 6 * scale);
+        g.setColour (accent);
+        g.drawRoundedRectangle (track.expanded (3 * scale), 5 * scale, 1.5f * scale);
+
+        if (!zoomEditing)
+        {
+            const auto sidebar = track.withX (5).withWidth (track.getX() - 16);
+            const auto centre = sidebar.getCentreY();
+            text (g, "Track " + juce::String (anchor.channel + 1), sidebar.withY (centre - 42).withHeight (22), 17, accent, true);
+            text (g, cc ? "CC" : "Velocity", sidebar.withY (centre - 17).withHeight (20), 14, Palette::muted, true);
+            const auto value = velocityDrawPoint && track.contains (*velocityDrawPoint)
+                                   ? juce::String (velocityAtY (velocityDrawPoint->y)) : juce::String ("Draw");
+            text (g, value, sidebar.withY (centre + 6).withHeight (34), 23, Palette::text, true);
+        }
+
+        // Keep the original horizontal timing, including swing, nudge, splits and spans.
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (track.getSmallestIntegerContainer());
+        for (int step = layout.firstStep; step < layout.firstStep + layout.visibleSteps(); ++step)
+        {
+            const auto slot = layout.cell ({ anchor.channel, step });
+            const bool inLoop = step >= loop.loopStart && step < loop.loopStart + loop.loopLength;
+            g.setColour (!inLoop ? Palette::app : step % 4 == 0 ? Palette::raised : Palette::surface);
+            g.fillRoundedRectangle (track.withX (slot.getX()).withWidth (slot.getWidth()).reduced (scale, 0), 3 * scale);
+        }
+        for (int division = 1; division < 8; ++division)
+        {
+            const float y = track.getY() + track.getHeight() * static_cast<float> (division) / 8.0f;
+            g.setColour (Palette::text.withAlpha (division == 4 ? 0.35f : 0.12f));
+            g.fillRect (track.getX(), y, track.getWidth(), scale);
+        }
+        const int last = juce::jmin (layout.firstStep + layout.visibleSteps(), loop.loopStart + loop.loopLength);
+        for (int step = loop.loopStart; step < last; ++step)
+        {
+            const Location location { anchor.channel, step };
+            const auto& cell = controller.cell (location);
+            if (!cell.enabled)
+                continue;
+            const auto bounds = cellBounds (location);
+            const int roll = controller.splitCount (location);
+            for (int part = 0; part < roll; ++part)
+            {
+                auto segment = splitSegment (bounds, roll, part).withY (track.getY()).withHeight (track.getHeight()).getIntersection (track);
+                if (segment.isEmpty())
+                    continue;
+                const int value = roll == 1 ? cellValue (cell, Layer::velocity, cc) : splitValue (cell, part, cc);
+                const float fraction = cc ? static_cast<float> (value) / 127.0f : static_cast<float> (value - 1) / 126.0f;
+                const float barHeight = juce::jmax (2 * scale, track.getHeight() * fraction);
+                segment = segment.reduced (juce::jmin (segment.getWidth() * 0.1f, 2 * scale), 0);
+                g.setColour (accent.withAlpha (0.14f));
+                g.fillRoundedRectangle (segment, 3 * scale);
+                const auto bar = segment.withTop (segment.getBottom() - barHeight);
+                g.setColour (accent);
+                g.fillRoundedRectangle (bar, juce::jmin (3 * scale, barHeight / 2));
+                if (segment.getWidth() >= 23 * scale)
+                {
+                    const bool inside = barHeight >= 25 * scale;
+                    const auto label = segment.withY (bar.getY() + (inside ? 2 : -22) * scale).withHeight (20 * scale);
+                    text (g, juce::String (value), label, juce::jmin (16 * scale, segment.getWidth() * 0.51f),
+                          inside ? accent.contrasting() : Palette::text, true);
+                }
+            }
+        }
+        if (velocityDrawPoint && track.contains (*velocityDrawPoint))
+        {
+            g.setColour (Palette::text.withAlpha (0.8f));
+            g.fillRect (track.getX(), velocityDrawPoint->y, track.getWidth(), scale);
+        }
     }
 
     void PatternGrid::visibilityChanged()
@@ -2124,6 +2347,8 @@ namespace ksh::ui
         if (!isVisible())
         {
             muteGesture.reset();
+            if (const auto sweep = std::exchange (liveSweep, std::nullopt))
+                publishMix (sweep->source, sweep->before);
             clearCyclePreview();
             clearHoverMarker();
             updateVelocityAnchorPulse (true);
@@ -2150,6 +2375,11 @@ namespace ksh::ui
 
     bool PatternGrid::keyPressed (const juce::KeyPress& key)
     {
+        if (key.isKeyCode (juce::KeyPress::escapeKey) && liveSweep)
+        {
+            cancelGesture();
+            return true;
+        }
         if (key.isKeyCode (juce::KeyPress::escapeKey) && muteGesture)
         {
             muteGesture.reset();
@@ -2205,9 +2435,9 @@ namespace ksh::ui
             return false;
 
         if (!layout.channelVisible (location.channel) || !layout.stepVisible (location.step))
-            location = { layout.channelForRow (layout.firstRow), layout.firstStep };
+            location = { layout.channelForTrack (layout.firstTrack), layout.firstStep };
         if (vertical != 0)
-            location.channel = layout.channelForRow (wrap (layout.displayRow (location.channel) + vertical, layout.channels));
+            location.channel = layout.channelForTrack (wrap (layout.displayTrack (location.channel) + vertical, layout.channels));
         const auto loop = controller.loop (location.channel);
         location.step = juce::jlimit (loop.loopStart, loop.loopStart + loop.loopLength - 1, location.step);
         if (const auto owner = coveringSpan (location); owner.valid())
@@ -2261,7 +2491,7 @@ namespace ksh::ui
         {
             if (controller.cell (p).enabled == enable || (enable && coveringSpan (p).valid()))
                 continue;
-            auto cell = controller.isControllerRow (p.channel) ? controller.cell (p) : Cell {};
+            auto cell = controller.isControllerTrack (p.channel) ? controller.cell (p) : Cell {};
             cell.enabled = enable;
             controller.editCell (p, cell);
         }
@@ -2269,27 +2499,27 @@ namespace ksh::ui
             controller.selected.reset (static_cast<size_t> (location.key()));
     }
 
-    void PatternGrid::setRowOutlinesVisible (bool visible)
+    void PatternGrid::setTrackOutlinesVisible (bool visible)
     {
-        if (std::exchange (rowOutlinesVisible, visible) != visible)
+        if (std::exchange (trackOutlinesVisible, visible) != visible)
             repaint();
     }
 
-    void PatternGrid::updateRowControlColours (int channel)
+    void PatternGrid::updateTrackControlColours (int channel)
     {
-        auto& row = rows[static_cast<size_t> (channel)];
+        auto& track = tracks[static_cast<size_t> (channel)];
         const auto accent = Palette::channel (channel, controller.drumColors);
-        row.label.setColour (juce::TextButton::textColourOffId, accent);
-        if (layout.phoneRowControls)
-            row.more.setColour (juce::TextButton::buttonOnColourId, accent);
+        track.label.setColour (juce::TextButton::textColourOffId, accent);
+        if (layout.phoneTrackControls)
+            track.more.setColour (juce::TextButton::buttonOnColourId, accent);
         else
-            row.more.removeColour (juce::TextButton::buttonOnColourId);
+            track.more.removeColour (juce::TextButton::buttonOnColourId);
     }
 
     void PatternGrid::refreshAccent()
     {
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
-            updateRowControlColours (ch);
+            updateTrackControlColours (ch);
         if (presetMenu != nullptr)
             presetMenu->refresh();
         repaint();
@@ -2313,10 +2543,67 @@ namespace ksh::ui
         }
     }
 
+    void PatternGrid::publishMix (int source, const PerformanceTrackMix& mix)
+    {
+        if (!muteMode || source != controller.source() || source < 0
+            || performanceMutes.documentEpoch != controller.processor.getUiBridge().getDocumentEpoch())
+            return;
+        auto& currentMix = performanceMutes.mix[static_cast<size_t> (source)];
+        if (currentMix == mix)
+            return;
+        currentMix = mix;
+        controller.processor.setPerformanceStepMutes (performanceMutes);
+        controller.notify();
+        repaint();
+    }
+
+    void PatternGrid::applyLiveSweep (const LiveSweep& sweep, int last)
+    {
+        // Recompute from the press so reversing a sweep restores every crossed track.
+        auto mix = sweep.before;
+        const auto anchorIndex = static_cast<size_t> (sweep.anchor);
+        PerformanceTrackMix::Mask range;
+        for (int ch = std::min (last, sweep.anchor); ch <= std::max (last, sweep.anchor); ++ch)
+            range.set (static_cast<size_t> (ch));
+        if (sweep.control == LiveControl::power)
+        {
+            const auto& saved = controller.state.playback.sourceChannelMutes[static_cast<size_t> (sweep.source)];
+            const bool turnOff = saved[anchorIndex] == mix.powerFlips[anchorIndex];
+            for (size_t i = 0; i < range.size(); ++i)
+                if (range[i])
+                    mix.powerFlips[i] = saved[i] != turnOff;
+            if (sweep.clear)
+                mix.powerFlips.reset();
+        }
+        else if (sweep.control == LiveControl::mute)
+        {
+            if (sweep.clear)
+                mix.muted.reset();
+            else if (sweep.shift)
+                mix.muted ^= range;
+            else if (mix.muted[anchorIndex])
+                mix.muted &= ~range;
+            else
+                mix.muted |= range;
+        }
+        else if (sweep.clear || (!sweep.shift && last == sweep.anchor && mix.solo == range))
+            mix.solo.reset();
+        else if (!sweep.shift)
+            mix.solo = range;
+        else if (mix.solo[anchorIndex])
+            mix.solo &= ~range;
+        else
+            mix.solo |= range;
+        publishMix (sweep.source, mix);
+    }
+
     void PatternGrid::setMuteMode (bool enabled)
     {
-        if (std::exchange (muteMode, enabled) == enabled)
+        if (muteMode == enabled)
             return;
+        controller.finishWheelEdit();
+        liveSweep.reset();
+        muteMode = enabled;
 
         performanceMutes = {};
         performanceMutes.documentEpoch = controller.state.documentEpoch;
@@ -2359,7 +2646,7 @@ namespace ksh::ui
 
     void PatternGrid::beginMuteGesture (const juce::MouseEvent& event)
     {
-        if (muteGesture || !event.mods.isLeftButtonDown() || event.mods.isPopupMenu() || controller.source() < 0
+        if (liveSweep || muteGesture || !event.mods.isLeftButtonDown() || event.mods.isPopupMenu() || controller.source() < 0
             || layout.channelAtY (event.position.y) < 0
             || event.position.x < layout.gridLeft() || event.position.x >= layout.gridLeft() + layout.gridWidth())
             return;
@@ -2404,9 +2691,9 @@ namespace ksh::ui
             hitArea = hitArea.getIntersection (getLocalArea (viewport, viewport->getLocalBounds().toFloat()));
 
         Selection targets;
-        for (int row = layout.firstRow; row <= layout.lastVisibleRow(); ++row)
+        for (int track = layout.firstTrack; track <= layout.lastVisibleTrack(); ++track)
         {
-            const int channel = layout.channelForRow (row);
+            const int channel = layout.channelForTrack (track);
             const auto loop = controller.loop (channel);
             for (int step = loop.loopStart; step < loop.loopStart + loop.loopLength; ++step)
             {
@@ -2420,6 +2707,7 @@ namespace ksh::ui
 
     void PatternGrid::mouseDown (const juce::MouseEvent& e)
     {
+        controller.finishWheelEdit();
         if (viewport != nullptr && viewport->beginPan (e))
             return;
         if (muteMode)
@@ -2435,7 +2723,7 @@ namespace ksh::ui
 
         const bool popup = e.mods.isPopupMenu();
         const bool touch = !e.source.isMouse();
-        const bool tabletTouch = touch && layout.touchRows && !layout.compactOnPhone;
+        const bool tabletTouch = touch && layout.touchTracks && !layout.compactOnPhone;
         if (drag == Drag::velocityDraw)
         {
             mouseMove (e);
@@ -2480,7 +2768,7 @@ namespace ksh::ui
             if (isShowing())
                 grabKeyboardFocus();
             beginVelocityDrawing (edge);
-            velocityDrawPoint = e.position;
+            velocityDrawPoint.reset();
             mouseMove (e);
             return;
         }
@@ -2519,11 +2807,11 @@ namespace ksh::ui
         selectedAtStart = anchor.valid() && initialSelection.test (static_cast<size_t> (anchor.key()));
         touchCopyDrag = tabletTouch && controller.selectHeld && selectedAtStart;
         const bool selectMode = controller.selectLatched || controller.selectHeld;
-        const bool explicitSelection = controller.selectHeld || (controller.keyboardModifiersEnabled && e.mods.isShiftDown());
+        const bool explicitSelection = (zoomEditing && controller.selectLatched) || controller.selectHeld || (controller.keyboardModifiersEnabled && e.mods.isShiftDown());
         constexpr size_t bulkSelectionSize = 16;
         dismissSelectionOnClick = !explicitSelection && !controller.optionDown (e.mods) && initialSelection.any()
             && (initialSelection.count() >= bulkSelectionSize || (~initialSelection & selectableCells()).none());
-        const int row = layout.channelAtY (e.position.y);
+        const int track = layout.channelAtY (e.position.y);
         if (touch)
             pointerInGrid = false;
         const auto handle = loopHandleAt (e.position);
@@ -2576,8 +2864,8 @@ namespace ksh::ui
             return;
         if (handle)
         {
-            initialLoop = controller.loop (row);
-            anchor = { row, initialLoop.loopStart };
+            initialLoop = controller.loop (track);
+            anchor = { track, initialLoop.loopStart };
             drag = *handle ? Drag::loopEnd : Drag::loopStart;
             updateCursor();
             controller.begin ("Change loop range");
@@ -2591,7 +2879,7 @@ namespace ksh::ui
         const bool addTouchStep = emptyTouchStep && initialSelection.none();
         if (velocityEdges && !addTouchStep && (pendingVelocityEdge = velocityEdgeAt (e.position, touch)))
         {
-            const auto loop = controller.loop (row);
+            const auto loop = controller.loop (track);
             if (isVelocityGutter (*pendingVelocityEdge, origin.x))
             {
                 anchor = {};
@@ -2653,7 +2941,7 @@ namespace ksh::ui
         if (!original.enabled)
             original = Cell {};
         valueStep = anchor.step;
-        valueVelocity = cellValue (original, Layer::velocity, controller.isControllerRow (anchor.channel));
+        valueVelocity = cellValue (original, Layer::velocity, controller.isControllerTrack (anchor.channel));
         valueX = origin.x;
         originals.clear();
         if (selectedAtStart)
@@ -2712,7 +3000,7 @@ namespace ksh::ui
             {
                 cancelPresetHold();
                 beginVelocityLine (*edge);
-                if (layout.touchRows)
+                if (layout.touchTracks)
                 {
                     velocityAnchorPulseStarted = juce::Time::getMillisecondCounterHiRes();
                     velocityAnchorPulseTimer.startTimerHz (60);
@@ -2752,9 +3040,9 @@ namespace ksh::ui
             const auto area = juce::Rectangle<float> (origin, current);
             const auto hitArea = area.withWidth (juce::jmax (0.01f, area.getWidth()))
                                      .withHeight (juce::jmax (0.01f, area.getHeight()));
-            for (int row = layout.firstRow; row <= layout.lastVisibleRow(); ++row)
+            for (int track = layout.firstTrack; track <= layout.lastVisibleTrack(); ++track)
             {
-                const int channel = layout.channelForRow (row);
+                const int channel = layout.channelForTrack (track);
                 const auto loop = controller.loop (channel);
                 for (int s = loop.loopStart; s < juce::jmin (layout.steps, loop.loopStart + loop.loopLength); ++s)
                 {
@@ -2771,8 +3059,8 @@ namespace ksh::ui
     }
     int PatternGrid::velocityAtY (float y) const
     {
-        const auto r = layout.cell (anchor);
-        const int minimum = controller.isControllerRow (anchor.channel) ? 0 : 1;
+        const auto r = drag == Drag::velocityDraw ? velocityDrawingBounds() : layout.cell (anchor);
+        const int minimum = controller.isControllerTrack (anchor.channel) ? 0 : 1;
         return juce::jlimit (minimum, 127, jsRound (static_cast<float> (minimum)
             + (1 - (y - r.getY()) / r.getHeight()) * static_cast<float> (127 - minimum)));
     }
@@ -2846,10 +3134,11 @@ namespace ksh::ui
         if (!canSetPreset (press))
             return false;
         const auto& cell = controller.cell (press.location);
-        if (controller.splitCount (press.location) < 2)
+        const bool split = controller.splitCount (press.location) > 1;
+        if (!split && !(focused && layout.usesTouchInspector() && dragLayer == Layer::chance))
             return false;
         const int index = splitIndexAt (press.location, press.position.x);
-        const int value = dragLayer == Layer::velocity ? splitValue (cell, index, controller.isControllerRow (press.location.channel))
+        const int value = !split ? cell.probability : dragLayer == Layer::velocity ? splitValue (cell, index, controller.isControllerTrack (press.location.channel))
                             : cell.splitGates[static_cast<size_t> (index)].probability();
         splitPress = SplitPress { press, index, value, false, focused };
         if (!focused)
@@ -2894,7 +3183,7 @@ namespace ksh::ui
                 {
                     const auto location = splitPress->target.location;
                     const auto height = layout.cellArtwork (cellBounds (location)).getHeight();
-                    const bool cc = controller.isControllerRow (location.channel);
+                    const bool cc = controller.isControllerTrack (location.channel);
                     auto cell = controller.cell (location);
                     const int value = juce::jlimit (cc ? 0 : 1, 127, splitPress->value + dragOffset (-delta.y, height / 127.0f));
                     setSplitValue (cell, splitPress->index, value, cc);
@@ -2902,17 +3191,33 @@ namespace ksh::ui
                     controller.notify();
                     return;
                 }
-                const auto row = layout.cell (splitPress->target.location);
-                const auto location = cellAt (event.position.withY (row.getCentreY()));
+                const auto track = layout.cell (splitPress->target.location);
+                const auto location = cellAt (event.position.withY (track.getCentreY()));
                 const auto step = location.valid() ? location.step : event.position.x < layout.gridLeft() ? 0 : layout.steps - 1;
-                const int minimum = controller.isControllerRow (splitPress->target.location.channel) ? 0 : 1;
+                const int minimum = controller.isControllerTrack (splitPress->target.location.channel) ? 0 : 1;
                 dragVelocityValues (event.position.x, step, juce::jlimit (minimum, 127, splitPress->value + dragOffset (-delta.y, 1.25f)));
                 controller.notify();
             }
             else
             {
-                const auto track = probabilityTrack (layout.cellArtwork (cellBounds (splitPress->target.location)), true,
-                                                     layout.showsGridCycleStrip());
+                const auto location = splitPress->target.location;
+                const bool split = controller.splitCount (location) > 1;
+                const auto track = probabilityTrack (layout.cellArtwork (cellBounds (location)), split, layout.showsGridCycleStrip());
+                if (splitPress->focused && layout.usesTouchInspector())
+                {
+                    // Pointer deltas are already in grid coordinates. One visible bar spans 0–100%.
+                    const int value = juce::jlimit (0, 100, splitPress->value + juce::roundToInt (-delta.y * 100.0f / juce::jmax (1.0f, track.getHeight())));
+                    if (split)
+                        setSplitProbability (location, splitPress->index, value);
+                    else
+                    {
+                        auto cell = controller.cell (location);
+                        cell.probability = value;
+                        controller.editCell (location, cell);
+                        controller.notify();
+                    }
+                    return;
+                }
                 const float sensitivity = juce::jmax (0.30f, track.getHeight() / 100.0f);
                 setSplitProbability (splitPress->target.location, splitPress->index, splitPress->value + dragOffset (-delta.y, sensitivity));
             }
@@ -2925,6 +3230,7 @@ namespace ksh::ui
         anchor = { edge.channel, layout.firstStep };
         dragLayer = Layer::velocity;
         drag = Drag::velocityDraw;
+        sync();
         velocityDrawTouchTap = false;
         pointerInGrid = false;
         lastHandleClick.reset();
@@ -2937,6 +3243,7 @@ namespace ksh::ui
         if (drag != Drag::velocityDraw)
             return;
         drag = Drag::none;
+        sync();
         velocityDrawPoint.reset();
         updateCursor();
         controller.commit();
@@ -2945,25 +3252,34 @@ namespace ksh::ui
 
     juce::Rectangle<float> PatternGrid::velocityDrawingBounds() const
     {
-        return layout.cell (anchor).withWidth (layout.gridWidth());
+        if (drag != Drag::velocityDraw)
+            return {};
+        auto visible = juce::Rectangle<float> (layout.gridLeft(), layout.cellsY(), layout.gridWidth(),
+                                               layout.trackHeight() * static_cast<float> (layout.visibleTracks()));
+        if (viewport != nullptr)
+            visible = visible.getIntersection (getLocalArea (viewport, viewport->getLocalBounds().toFloat()));
+        // Leave a dismissal strip above and below, including in a pre-existing selection zoom.
+        const float height = juce::jmin (6.0f * layout.trackHeight(), 0.75f * visible.getHeight());
+        return visible.withSizeKeepingCentre (visible.getWidth(), height);
     }
 
     void PatternGrid::drawVelocity (juce::Point<float> point)
     {
-        const auto row = velocityDrawingBounds();
+        const auto track = velocityDrawingBounds();
         const auto previous = velocityDrawPoint.value_or (point);
-        if (!row.contains (point))
+        if (!track.contains (point))
         {
             velocityDrawPoint.reset();
+            repaint();
             return;
         }
         velocityDrawPoint = point;
-        // Connect consecutive positions inside the row so a fast sweep still reaches every active hit.
-        const auto start = row.contains (previous) ? previous : point;
+        // Connect consecutive positions inside the track so a fast sweep still reaches every active hit.
+        const auto start = track.contains (previous) ? previous : point;
         const float left = juce::jmin (start.x, point.x);
         const float right = juce::jmax (start.x, point.x);
         const auto loop = controller.loop (anchor.channel);
-        const bool cc = controller.isControllerRow (anchor.channel);
+        const bool cc = controller.isControllerTrack (anchor.channel);
         const int first = loop.loopStart;
         const int last = juce::jmin (layout.firstStep + layout.visibleSteps(), loop.loopStart + loop.loopLength);
         bool changed = false;
@@ -2973,12 +3289,12 @@ namespace ksh::ui
             auto cell = controller.cell (location);
             if (!cell.enabled || (step < layout.firstStep && displayedSpan (location) == 1))
                 continue;
-            const auto body = cellBounds (location);
+            const auto body = cellBounds (location).withY (track.getY()).withHeight (track.getHeight());
             const auto originalCell = cell;
             const int roll = controller.splitCount (location);
             for (int part = 0; part < roll; ++part)
             {
-                const auto bounds = splitSegment (body, roll, part).getIntersection (row);
+                const auto bounds = splitSegment (body, roll, part).getIntersection (track);
                 if (bounds.isEmpty() || bounds.getRight() <= left || bounds.getX() > right)
                     continue;
                 const float x = bounds.contains (point) ? point.x : juce::jlimit (left, right, bounds.getCentreX());
@@ -2997,13 +3313,13 @@ namespace ksh::ui
         }
         if (changed)
             controller.notify();
-        repaint (row.getSmallestIntegerContainer().expanded (6));
+        repaint (track.withLeft (0).getSmallestIntegerContainer().expanded (6));
     }
 
     void PatternGrid::dragVelocityValues (float x, int step, int velocity)
     {
         const auto loop = controller.loop (anchor.channel);
-        const bool cc = controller.isControllerRow (anchor.channel);
+        const bool cc = controller.isControllerTrack (anchor.channel);
         const int loopEnd = loop.loopStart + loop.loopLength;
         step = juce::jlimit (loop.loopStart, loopEnd - 1, step);
         const int first = juce::jmin (valueStep, step);
@@ -3168,7 +3484,7 @@ namespace ksh::ui
             const auto slot = layout.at (current);
             const bool crossedStep = touchStepPreview.valid() && std::abs (delta.x) >= 4.0f && std::abs (delta.x) > std::abs (delta.y)
                                      && slot.channel == anchor.channel && slot.step != anchor.step;
-            const bool tabletVelocityScrub = layout.touchRows && !layout.compact && dragLayer == Layer::velocity && drag == Drag::pending
+            const bool tabletVelocityScrub = layout.touchTracks && !layout.compact && dragLayer == Layer::velocity && drag == Drag::pending
                                              && anchor.valid() && original.enabled && std::abs (delta.y) >= 4.0f && std::abs (delta.y) >= std::abs (delta.x);
             const float slop = drag == Drag::heldSelection ? 5.0f : touchPresetPressSlop;
             if (!crossedStep && !tabletVelocityScrub && delta.getDistanceFromOrigin() < slop)
@@ -3208,9 +3524,9 @@ namespace ksh::ui
             controller.command ("channel_loop_length", { anchor.channel + 1, end - start + 1, start + 1 });
             return;
         }
-        const int targetRow = layout.firstRow + juce::jlimit (0, layout.visibleRows() - 1,
-            static_cast<int> (std::floor ((current.y - layout.cellsY()) / layout.rowHeight())));
-        target = { layout.channelForRow (targetRow), juce::jlimit (layout.firstStep, layout.firstStep + layout.visibleSteps() - 1, layout.firstStep + static_cast<int> (std::floor ((current.x - layout.gridLeft()) / layout.cellWidth()))) };
+        const int targetTrack = layout.firstTrack + juce::jlimit (0, layout.visibleTracks() - 1,
+            static_cast<int> (std::floor ((current.y - layout.cellsY()) / layout.trackHeight())));
+        target = { layout.channelForTrack (targetTrack), juce::jlimit (layout.firstStep, layout.firstStep + layout.visibleSteps() - 1, layout.firstStep + static_cast<int> (std::floor ((current.x - layout.gridLeft()) / layout.cellWidth()))) };
         if (drag == Drag::heldSelection)
         {
             if (origin.getDistanceFrom (current) < 5.0f)
@@ -3224,7 +3540,7 @@ namespace ksh::ui
             if (origin.getDistanceFrom (current) * scale < (selectedAtStart ? 5.0f : 4.0f))
                 return;
             const auto edge = std::exchange (pendingVelocityEdge, std::nullopt);
-            const bool tabletTouch = !e.source.isMouse() && layout.touchRows && layout.hasVelocityLines();
+            const bool tabletTouch = !e.source.isMouse() && layout.touchTracks && layout.hasVelocityLines();
             if (edge && (zoomEditing || !tabletTouch || isVelocityGutter (*edge, origin.x)))
                 beginVelocityLine (*edge);
             else
@@ -3269,7 +3585,7 @@ namespace ksh::ui
                 const Location location { anchor.channel, s };
                 if (controller.cell (location).enabled == enable || (enable && coveringSpan (location).valid()))
                     continue;
-                auto cell = controller.isControllerRow (location.channel) ? controller.cell (location) : Cell {};
+                auto cell = controller.isControllerTrack (location.channel) ? controller.cell (location) : Cell {};
                 cell.enabled = enable;
                 controller.editCell (location, cell);
             }
@@ -3278,14 +3594,14 @@ namespace ksh::ui
         {
             const float sensitivity = dragLayer == Layer::velocity ? 1.25f : 2.0f;
             const int offset = dragOffset (origin.y - current.y, sensitivity);
-            const bool cc = controller.isControllerRow (anchor.channel);
+            const bool cc = controller.isControllerTrack (anchor.channel);
             if (dragLayer == Layer::velocity && !selectedAtStart)
                 dragVelocityValues (current.x, target.step, juce::jlimit (cc ? 0 : 1, 127, cellValue (original, dragLayer, cc) + offset));
             else
                 for (const auto& [p, c] : originals)
                 {
-                    const bool ccRow = controller.isControllerRow (p.channel);
-                    auto next = withValue (c, dragLayer, cellValue (c, dragLayer, ccRow) + offset, ccRow);
+                    const bool ccTrack = controller.isControllerTrack (p.channel);
+                    auto next = withValue (c, dragLayer, cellValue (c, dragLayer, ccTrack) + offset, ccTrack);
                     if (!selectedAtStart)
                         next.enabled = true;
                     controller.editCell (p, next);
@@ -3308,7 +3624,7 @@ namespace ksh::ui
                 auto next = c;
                 if (endEdge != lineStart)
                 {
-                    const bool cc = controller.isControllerRow (p.channel);
+                    const bool cc = controller.isControllerTrack (p.channel);
                     if (c.enabled && c.roll > 1 && right > left)
                     {
                         const auto body = layout.cellArtwork (cellBounds (p));
@@ -3363,6 +3679,7 @@ namespace ksh::ui
         {
             mouseMove (e);
             velocityDrawPoint.reset();
+            repaint();
             return;
         }
         if (presetMenu != nullptr && presetMenu->isTrackingPress())
@@ -3426,7 +3743,7 @@ namespace ksh::ui
             }
         }
         // Tablet taps inside a step edit immediately. A gutter tap can still start a double-tap to draw.
-        const bool tabletStepTap = !e.source.isMouse() && layout.touchRows && !layout.compactOnPhone && anchor.valid();
+        const bool tabletStepTap = !e.source.isMouse() && layout.touchTracks && !layout.compactOnPhone && anchor.valid();
         if (drag == Drag::pending && pendingVelocityEdge && (zoomEditing || (!e.mouseWasDraggedSinceMouseDown() && !tabletStepTap)))
         {
             if (!e.mouseWasDraggedSinceMouseDown())
@@ -3469,6 +3786,9 @@ namespace ksh::ui
     }
     void PatternGrid::cancelGesture()
     {
+        const bool drawing = drag == Drag::velocityDraw;
+        if (const auto sweep = std::exchange (liveSweep, std::nullopt))
+            publishMix (sweep->source, sweep->before);
         muteGesture.reset();
         clearCyclePreview();
         gesturePointer.reset();
@@ -3491,10 +3811,12 @@ namespace ksh::ui
             presetMenu->close();
         clearHoverMarker();
         drag = Drag::none;
-        rowSwipe.reset();
+        trackSwipe.reset();
         lastHandleClick.reset();
         updateCursor();
         controller.cancel();
+        if (drawing)
+            sync();
         if (chanceWasHeld)
             controller.notify();
         repaint();
@@ -3616,8 +3938,10 @@ namespace ksh::ui
 
     bool GridViewport::toggleZoom()
     {
+        grid.controller.finishWheelEdit();
         if (zoomed && !grid.gesturePointer)
         {
+            clearPan();
             grid.finishVelocityTap();
             grid.finishVelocityDrawing();
         }
@@ -3690,34 +4014,34 @@ namespace ksh::ui
             return;
         }
 
-        // Leave one step and one row of context on each side of a single cell.
-        const float stepWidth = base.cellWidth(), rowHeight = base.rowHeight();
-        const auto frame = focusCells.count() == 1 ? selection.expanded (stepWidth, rowHeight) : selection;
+        // Leave one step and one track of context on each side of a single cell.
+        const float stepWidth = base.cellWidth(), trackHeight = base.trackHeight();
+        const auto frame = focusCells.count() == 1 ? selection.expanded (stepWidth, trackHeight) : selection;
         const float scale = juce::jmin (available.getWidth() / frame.getWidth(), available.getHeight() / frame.getHeight());
         const auto view = (getLocalBounds().toFloat() / scale).withCentre (selection.getCentre());
         const auto stepAt = [&] (float x) { return static_cast<float> (base.firstStep) + (x - base.gridLeft()) / stepWidth; };
-        const auto rowAt = [&] (float y) { return static_cast<float> (base.firstRow) + (y - base.cellsY()) / rowHeight; };
+        const auto trackAt = [&] (float y) { return static_cast<float> (base.firstTrack) + (y - base.cellsY()) / trackHeight; };
         const int baseEndStep = base.firstStep + juce::roundToInt (base.gridWidth() / stepWidth);
-        const int baseEndRow = base.firstRow + base.visibleRows();
+        const int baseEndTrack = base.firstTrack + base.visibleTracks();
 
         // Extend the existing page only as far as the camera can see, until the user pans.
         const int firstStep = wholePattern ? 0 : juce::jlimit (0, base.firstStep, static_cast<int> (std::floor (stepAt (view.getX()))));
-        const int firstRow = wholePattern ? 0 : juce::jlimit (0, base.firstRow, static_cast<int> (std::floor (rowAt (view.getY()))));
+        const int firstTrack = wholePattern ? 0 : juce::jlimit (0, base.firstTrack, static_cast<int> (std::floor (trackAt (view.getY()))));
         const int endStep = juce::jmax (baseEndStep, wholePattern ? base.steps
             : juce::jmin (base.steps, static_cast<int> (std::ceil (stepAt (view.getRight())))));
-        const int endRow = juce::jmax (baseEndRow, wholePattern ? base.channels
-            : juce::jmin (base.channels, static_cast<int> (std::ceil (rowAt (view.getBottom())))));
+        const int endTrack = juce::jmax (baseEndTrack, wholePattern ? base.channels
+            : juce::jmin (base.channels, static_cast<int> (std::ceil (trackAt (view.getBottom())))));
 
-        if (firstStep != base.firstStep || endStep != baseEndStep || firstRow != base.firstRow || endRow != baseEndRow)
+        if (firstStep != base.firstStep || endStep != baseEndStep || firstTrack != base.firstTrack || endTrack != baseEndTrack)
         {
             grid.layout.firstStep = firstStep;
-            grid.layout.firstRow = firstRow;
-            grid.layout.gridExtent = Layout::GridExtent { endStep - firstStep, endRow - firstRow, stepWidth, rowHeight, base.gridLeft() };
+            grid.layout.firstTrack = firstTrack;
+            grid.layout.gridExtent = Layout::GridExtent { endStep - firstStep, endTrack - firstTrack, stepWidth, trackHeight, base.gridLeft() };
             normalCamera.offset = { static_cast<float> (firstStep - base.firstStep) * stepWidth,
-                                    static_cast<float> (firstRow - base.firstRow) * rowHeight };
+                                    static_cast<float> (firstTrack - base.firstTrack) * trackHeight };
         }
         const int extraWidth = juce::roundToInt (grid.layout.gridWidth() - base.gridWidth());
-        const int extraHeight = juce::roundToInt (static_cast<float> (grid.layout.visibleRows() - base.visibleRows()) * rowHeight);
+        const int extraHeight = juce::roundToInt (static_cast<float> (grid.layout.visibleTracks() - base.visibleTracks()) * trackHeight);
         grid.setBounds (0, 0, getWidth() + extraWidth, getHeight() + extraHeight);
         zoomCamera = { scale, available.getCentre() - (selection.getCentre() - normalCamera.offset) * scale };
     }
@@ -3877,8 +4201,8 @@ namespace ksh::ui
 
         const auto area = getLocalBounds().toFloat().reduced (12.0f);
         const auto& canvas = grid.layout;
-        const auto first = canvas.cell ({ canvas.channelForRow (0), 0 });
-        const auto last = canvas.cell ({ canvas.channelForRow (canvas.channels - 1), canvas.steps - 1 });
+        const auto first = canvas.cell ({ canvas.channelForTrack (0), 0 });
+        const auto last = canvas.cell ({ canvas.channelForTrack (canvas.channels - 1), canvas.steps - 1 });
         const auto content = first.getUnion (last) * camera.scale;
         const auto constrain = [] (float next, float minimum, float maximum, float focus)
         {

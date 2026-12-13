@@ -9,7 +9,7 @@
 using namespace ksh;
 using ksh::test::EngineFixture;
 
-TEST_CASE ("Original eight-row projects gain eight empty rows on load", "[engine][persistence]")
+TEST_CASE ("Original eight-track projects gain eight empty tracks on load", "[engine][persistence]")
 {
     EngineFixture original, restored;
     original.clearAll();
@@ -33,7 +33,7 @@ TEST_CASE ("Original eight-row projects gain eight empty rows on load", "[engine
     CHECK (restored.engine.makePlaybackSnapshot().sourceSettings[0].loopRanges[15].loopLength == 32);
 }
 
-TEST_CASE ("CC row settings and zero values round trip without replacing note data", "[engine][persistence][cc]")
+TEST_CASE ("CC track settings and zero values round trip without replacing note data", "[engine][persistence][cc]")
 {
     EngineFixture fixture;
     fixture.clearAll();
@@ -55,20 +55,20 @@ TEST_CASE ("CC row settings and zero values round trip without replacing note da
     REQUIRE (fixture.engine.deserializeForPersistence (legacy));
     CHECK_FALSE (fixture.engine.channelAt (0).controller);
     REQUIRE (fixture.engine.deserializeForPersistence (mixed));
-    const auto& row = fixture.engine.channelAt (0);
-    CHECK (row.note == 51);
-    CHECK (row.controller);
-    CHECK (row.ccNumber == 74);
-    CHECK (row.ccChannel == 8);
+    const auto& track = fixture.engine.channelAt (0);
+    CHECK (track.note == 51);
+    CHECK (track.controller);
+    CHECK (track.ccNumber == 74);
+    CHECK (track.ccChannel == 8);
     CHECK (fixture.engine.sourceCellAt (0, 0, 0) == original);
     fixture.engine.setChannelController (0, false, 74, 8);
     REQUIRE (fixture.engine.deserializeForPersistence (fixture.engine.serializeForPersistence()));
     CHECK_FALSE (fixture.engine.channelAt (0).controller);
     CHECK (fixture.engine.sourceCellAt (0, 0, 0) == original);
-    auto oldRowGlide = mixed;
-    oldRowGlide.erase ("ccGlides");
-    oldRowGlide["ccRows"][0][4] = 1;
-    REQUIRE (fixture.engine.deserializeForPersistence (oldRowGlide));
+    auto oldTrackGlide = mixed;
+    oldTrackGlide.erase ("ccGlides");
+    oldTrackGlide["ccRows"][0][4] = 1;
+    REQUIRE (fixture.engine.deserializeForPersistence (oldTrackGlide));
     CHECK (fixture.engine.sourceCellAt (0, 0, 0).ccGlide == 0);
 }
 
@@ -154,7 +154,7 @@ TEST_CASE ("Generated pattern length persists separately from the active grid", 
     CHECK (restored.engine.getRefreshSteps() == 8);
 }
 
-TEST_CASE ("cell nudges round trip in v1 without confusing legacy cycle rows", "[engine][persistence][nudge]")
+TEST_CASE ("cell nudges round trip in v1 without confusing legacy cycle tracks", "[engine][persistence][nudge]")
 {
     EngineFixture original, restored;
     original.clearAll();

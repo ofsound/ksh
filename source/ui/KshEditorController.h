@@ -72,6 +72,25 @@ namespace ksh::ui
             cell.setSplitVelocity (part, value == cell.velocity ? 0 : value);
     }
 
+    inline Cell withInspectorOffset (const Cell& cell, Layer layer, int offset, bool cc)
+    {
+        auto next = withValue (cell, layer, cellValue (cell, layer, cc) + offset, cc);
+        if (cell.roll < 2 || offset == 0)
+            return next;
+
+        for (int part = 0; part < cell.roll; ++part)
+        {
+            const auto index = static_cast<size_t> (part);
+            if (layer == Layer::chance)
+                next.splitGates[index].setProbability (cell.splitGates[index].probability() + offset);
+            else if (layer == Layer::velocity && cc && cell.splitCcValues[index] != 0)
+                next.setSplitControllerValue (part, juce::jlimit (0, 127, cell.splitControllerValue (part) + offset));
+            else if (layer == Layer::velocity && !cc && cell.splitVelocities[index] != 0)
+                next.setSplitVelocity (part, juce::jlimit (1, 127, cell.splitVelocity (part) + offset));
+        }
+        return next;
+    }
+
     class EditorController
     {
         const std::unique_ptr<PluginProcessor::UiState> uiState = std::make_unique<PluginProcessor::UiState>();
@@ -133,10 +152,10 @@ namespace ksh::ui
         int playingGlobalStep = 0;
 
         int source() const { return state.playback.staticSource; }
-        bool isControllerRow (int row) const
+        bool isControllerTrack (int track) const
         {
-            return juce::isPositiveAndBelow (row, state.playback.channelCount)
-                && state.playback.channels[static_cast<size_t> (row)].controller;
+            return juce::isPositiveAndBelow (track, state.playback.channelCount)
+                && state.playback.channels[static_cast<size_t> (track)].controller;
         }
         int splitCount (Location p) const { return cell (p).roll; }
         const Cell& cell (Location p) const;
@@ -151,6 +170,8 @@ namespace ksh::ui
         void selectSource (int sourceIndex, bool copy = false);
         void command (std::string_view, const nlohmann::json&, const juce::String& label = {});
         void begin (const juce::String& label, const juce::String& parameter = {});
+        void wheelEdit (juce::Component&, int target, const juce::String& label, const std::function<void()>&);
+        void finishWheelEdit();
         void recordUiEdit (const juce::String& label, std::function<void (bool redoing)>);
         void commit();
         void cancel();
@@ -167,7 +188,7 @@ namespace ksh::ui
         void deleteSelection();
         void moveSelection (Location anchor, Location target, bool copy);
         void shift (int channel, int delta);
-        void clearRow (int channel);
+        void clearTrack (int channel);
         void clearPattern();
         bool applyJamTake (const JamTake&, int source, uint64_t documentEpoch);
         void toggleMute (int channel);
@@ -222,6 +243,10 @@ namespace ksh::ui
         const std::unique_ptr<GestureDocuments> documents = std::make_unique<GestureDocuments>();
         juce::String gestureLabel, gestureParameter;
         bool transaction = false;
+        juce::Component::SafePointer<juce::Component> wheelOwner;
+        int wheelTarget = 0, wheelSource = -1;
+        bool applyingWheel = false;
+        juce::TimedCallback wheelTimer { [this] { finishWheelEdit(); } };
         std::array<bool, Constants::maxChannels> soloRestore {};
         SoloChannels soloChannels;
         int soloSource = -1;

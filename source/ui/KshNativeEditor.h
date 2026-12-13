@@ -7,6 +7,7 @@
 #include "KshProjectBrowser.h"
 #include "KshCompactPatternPicker.h"
 #include "KshScaleInspector.h"
+#include "KshModuleView.h"
 namespace ksh::ui
 {
     class NativeEditor : public juce::Component, private juce::Timer, private juce::ChangeListener,
@@ -41,7 +42,7 @@ namespace ksh::ui
         bool isProjectBrowserOpen() const { return projectBrowser.isVisible(); }
         bool isProjectDialogOpen() const { return isProjectBrowserOpen() || discardChanges.isVisible(); }
         void setCompactViewport (bool, int width, int height, bool phone = true, float viewportWidth = 0.0f, float viewportScale = 1.0f);
-        void setCompactVisibleRows (int);
+        void setCompactVisibleTracks (int);
         void paint (juce::Graphics&) override;
         void paintOverChildren (juce::Graphics&) override;
         void resized() override;
@@ -63,7 +64,7 @@ namespace ksh::ui
                 && (layout.standalone || wrapper == juce::AudioProcessor::wrapperType_AudioUnit
                     || wrapper == juce::AudioProcessor::wrapperType_VST3);
         }
-        bool tallModeAvailable() const { return windowModesAvailable() && layout.rowLimit == Constants::maxChannels; }
+        bool tallModeAvailable() const { return windowModesAvailable() && layout.trackLimit == Constants::maxChannels; }
        #endif
         struct Theme
         {
@@ -85,10 +86,12 @@ namespace ksh::ui
         void showColorPresets();
         uint64_t colorPresetRequest = 0;
         FooterHelp footerHelp { *this };
-        juce::TextButton rowOrder { "Reverse rows" }, cellDisplay { "Show values" };
+        juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
         juce::TextButton transparentInspector { "Transparent inspector" };
-        juce::TextButton show16Rows { "Show 16 Rows" };
+        juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
+        ModuleView moduleView { controller };
+        juce::TextButton moduleButton { "Module view" };
         juce::TextButton useTestKit { "Use test kit" };
         juce::TextButton modifierToggle { "Shift/Option shortcuts" };
         juce::TextButton midiOutput { "MIDI Output" };
@@ -113,29 +116,29 @@ namespace ksh::ui
         GridViewport gridViewport { grid };
         bool toggleGridZoom();
         void syncGridZoomButton();
-        juce::Slider compactRows { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
-        juce::Slider rowZoom { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
-        struct RowScrollLookAndFeel final : juce::LookAndFeel_V4
+        juce::Slider compactTracks { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+        juce::Slider trackZoom { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+        struct TrackScrollLookAndFeel final : juce::LookAndFeel_V4
         {
-            int artworkInset = 0, artworkWidth = Layout::rowScrollWidth;
+            int artworkInset = 0, artworkWidth = Layout::trackScrollWidth;
             void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
             int getMinimumScrollbarThumbSize (juce::ScrollBar&) override;
-        } rowScrollLook;
-        struct RowScrollBar final : juce::ScrollBar, juce::SettableTooltipClient
+        } trackScrollLook;
+        struct TrackScrollBar final : juce::ScrollBar, juce::SettableTooltipClient
         {
-            explicit RowScrollBar (NativeEditor& owner) : juce::ScrollBar (true), editor (owner) {}
+            explicit TrackScrollBar (NativeEditor& owner) : juce::ScrollBar (true), editor (owner) {}
             void mouseDown (const juce::MouseEvent&) override;
             NativeEditor& editor;
             bool justExitedZen = false;
-        } rowScroll { *this };
-        int preferredCompactRows = 8, preferredCompactZoom = 8;
+        } trackScroll { *this };
+        int preferredCompactTracks = 8, preferredCompactZoom = 8;
        #if JUCE_MAC
-        int firstRowBeforeTallMode = 0;
+        int firstTrackBeforeTallMode = 0;
         std::pair<int, int> stepRangeBeforeWideMode {};
        #endif
         void scrollBarMoved (juce::ScrollBar*, double) override;
-        void scrollGridRows (int);
-        void layoutRowScroll();
+        void scrollGridTracks (int);
+        void layoutTrackScroll();
         void setCompactGridZen (bool);
         juce::Label layerHint;
         PreviewPanel preview;
@@ -147,7 +150,7 @@ namespace ksh::ui
         std::array<juce::TextButton, 6> projectButtons;
         juce::TimedCallback projectSavedTimer { [this] { projectSavedTimer.stopTimer(); repaint(); } };
         juce::Component recordingStrip;
-        std::array<RowTriggerButton, Constants::maxChannels> recordingPads;
+        std::array<TrackTriggerButton, Constants::maxChannels> recordingPads;
         PadVelocitySwitch padVelocityMode;
         void syncRecordingPads();
         void layoutRecordingPads();
@@ -161,7 +164,7 @@ namespace ksh::ui
         int noteChooserChannel = -1;
         Channel noteChooserOriginal;
         void showNoteChooser (int, juce::Component&);
-        bool showingPhoneNoteChooser() const { return layout.phoneRowControls && noteChooser.isVisible(); }
+        bool showingPhoneNoteChooser() const { return layout.phoneTrackControls && noteChooser.isVisible(); }
         void syncNoteChooserGrid();
         void syncNoteChooserControls();
         ScaleInspector scaleInspector { controller };
@@ -170,7 +173,7 @@ namespace ksh::ui
         GestureButton selectMode { "Select" }, chanceLayer { "Chance" };
         juce::TextButton stop { "Stop" };
         juce::TextButton generate, jamButton, showPads, showSwing;
-        RowTriggerButton finishJamButton, footerJamPad;
+        TrackTriggerButton finishJamButton, footerJamPad;
         class JamInputRoll : public juce::Component
         {
         public:
@@ -183,18 +186,18 @@ namespace ksh::ui
             const NativeEditor& editor;
             struct Flash
             {
-                int row, velocity;
+                int track, velocity;
                 double startedMs;
                 juce::Rectangle<float> artwork;
                 float strength = 0.0f;
             };
             std::vector<Flash> flashes;
             size_t consumedHits = 0;
-            std::array<int, 128> pitchPreviewRows;
-            int nextPitchRow = 0;
+            std::array<int, 128> pitchPreviewTracks;
+            int nextPitchTrack = 0;
             void resetFlashes();
-            int previewRowForPitch (int pitch);
-            juce::Rectangle<float> artworkForHit (int row, float progress) const;
+            int previewTrackForPitch (int pitch);
+            juce::Rectangle<float> artworkForHit (int track, float progress) const;
         } jamInputRoll { *this };
         struct JamTarget { int source; uint64_t epoch; bool padsOpen; double armedAtMs; };
         std::optional<JamTarget> jamTarget;
@@ -223,7 +226,7 @@ namespace ksh::ui
         Panel panel = Panel::none;
         juce::Component midiMenuContents;
         juce::Viewport midiMenuViewport;
-        juce::OwnedArray<juce::Component> midiMenuRows;
+        juce::OwnedArray<juce::Component> midiMenuItems;
         std::vector<std::tuple<juce::String, bool, bool, bool>> midiMenuState;
         std::vector<std::function<void()>> midiMenuActions;
         uint32_t lastMidiPageUpdate = 0;
@@ -300,15 +303,15 @@ namespace ksh::ui
         public:
             std::function<void()> dismiss;
             juce::Rectangle<int> card;
-            juce::RectangleList<int> rowOpeners;
+            juce::RectangleList<int> trackOpeners;
             juce::Rectangle<int> playModeLabel;
-            bool hitTest (int x, int y) override { return !rowOpeners.containsPoint ({ x, y }); }
+            bool hitTest (int x, int y) override { return !trackOpeners.containsPoint ({ x, y }); }
             void mouseDown (const juce::MouseEvent& event) override;
             void paint (juce::Graphics&) override;
         } channelOverlay;
         bool showingPhoneChannelSettings() const
         {
-            return layout.phoneRowControls && panel == Panel::channel && !isProjectDialogOpen();
+            return layout.phoneTrackControls && panel == Panel::channel && !isProjectDialogOpen();
         }
         bool showingCompactPadPreview() const;
         bool showingRecordingPads() const;

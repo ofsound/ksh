@@ -4,10 +4,18 @@ KSH by ofsound is a MIDI step sequencer for macOS, iPad, and landscape iPhone. I
 
 ## Sequencing
 
-- Build up to 16 patterns with up to 64 steps each. Edit velocity, probability, cycle, and Split/Span per step, or use a row to send MIDI CC.
-- The grid, Generate, and Pads start with eight rows. Turn on **16 Tracks** in Settings to access all 16. Turning it off preserves the extra rows and their playback.
+- Build up to 16 patterns with up to 64 steps each. Edit velocity, probability, cycle, and Split/Span per step, or use a track to send MIDI CC.
+- The grid, Generate, and Pads start with eight tracks. Turn on **Show 16 Tracks** in Settings to access all 16. Turning it off preserves the extra tracks and their playback.
 - Use **Generate** to build a drum pattern or **Jam** in standalone to capture one from pads, the computer keyboard, or incoming MIDI.
 - Click the project name or **Load** to browse projects and favorites or edit the current project’s details.
+
+## Live controls
+
+- Open **Module view** in Settings for vertical instrument controls, pan, volume, output meters and note activity.
+- Double-click or double-tap a velocity edge or split divider to open manual drawing. The track expands vertically while step timing stays aligned. Drag across hits to set velocity or CC values, then tap outside the enlarged track to restore the previous view. The drawing session is one undo step.
+- Scroll over an active step or split hit to adjust velocity, CC value or probability. In Chance, scroll over the cycle strip to adjust length. Hold Command for larger increments. Smooth scrolling navigates when the grid is zoomed or has more tracks offscreen.
+- In the full editor, choose **Mute Mode** in Settings. Tap a step or drag a rectangle to mute or restore hits. On/Off temporarily changes track power. **M** toggles a mute and **S** solos one track. Shift-click **S** to add or remove a track. Solo overrides M until released. Power and individual step mutes still apply.
+- Drag vertically in any of the three columns to extend the range. Drag back to shrink it or press Escape to cancel. Shift-drag **M** to invert each mute. Command-click a column button to reset that column. Each pattern keeps its own temporary changes until you leave Mute Mode.
 
 ## Formats and routing
 

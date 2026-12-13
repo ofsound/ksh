@@ -1,6 +1,7 @@
 #pragma once
 #include "KshLayout.h"
 #include "KshStyle.h"
+#include "KshSoundControls.h"
 
 namespace ksh::ui
 {
@@ -9,6 +10,11 @@ namespace ksh::ui
     {
     public:
         std::function<void()> onChoose;
+        void setSoundName (juce::String name)
+        {
+            if (std::exchange (soundName, name) != name)
+                repaint();
+        }
         void setStackedCcLabel (bool enabled)
         {
             if (std::exchange (stackedCcLabel, enabled) != enabled)
@@ -16,6 +22,13 @@ namespace ksh::ui
         }
         void paint (juce::Graphics& g) override
         {
+            if (soundName.isNotEmpty())
+            {
+                const auto face = valueFaceBounds().reduced (0.5f);
+                controlSurface (g, face, false, isEnabled() && isMouseOver());
+                text (g, soundName, face, 14, Palette::text, true);
+                return;
+            }
             if (!stackedCcLabel)
             {
                 ValueControl::paint (g);
@@ -55,6 +68,7 @@ namespace ksh::ui
             return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::button, std::move (actions));
         }
     private:
+        juce::String soundName;
         bool armed = false, stackedCcLabel = false;
         void choose() { if (isEnabled() && onChoose) onChoose(); }
     };
@@ -76,15 +90,18 @@ namespace ksh::ui
             next.getProperties().set ("icon", "keyboardNext");
             previous.onClick = [this] { scroll (-notesPerOctave); };
             next.onClick = [this] { scroll (notesPerOctave); };
-            for (auto* button : { &noteMode, &ccMode })
+            for (auto* button : { &noteMode, &ccMode, &soundMode })
             {
                 addAndMakeVisible (*button);
                 button->setToggleable (true);
             }
+            addChildComponent (soundPanel);
+            soundMode.setTitle ("Sound mode");
+            soundMode.onClick = [this] { soundPanel.change (TrackSound::module, sound.selected); };
             noteMode.setTitle ("Note mode");
             ccMode.setTitle ("CC mode");
             noteMode.setToggleState (true, juce::dontSendNotification);
-            noteMode.onClick = [this] { if (controllerMode) updateController (false, ccNumber.value, ccChannel.value); };
+            noteMode.onClick = [this] { if (controllerMode || sound.enabled) updateController (false, ccNumber.value, ccChannel.value); };
             ccMode.onClick = [this] { if (!controllerMode) updateController (true, ccNumber.value, ccChannel.value); };
             for (auto* control : { &ccNumber, &ccChannel })
             {
@@ -136,27 +153,38 @@ namespace ksh::ui
         std::function<void (int)> onChoose, onNavigate;
         std::function<void (bool, int, int)> onControllerChange;
         std::function<void()> onDismiss;
+        SoundPanel soundPanel;
+        bool audioAvailable = false;
         void setAccent (juce::Colour colour)
         {
             if (isColourSpecified (juce::TextButton::buttonOnColourId) && findColour (juce::TextButton::buttonOnColourId) == colour)
                 return;
+            soundPanel.sync (sound, colour);
             setColour (juce::TextButton::buttonOnColourId, colour);
             repaint();
         }
 
-        void setRowOutput (const Channel& row)
+        void setTrackOutput (const Channel& track)
         {
-            controllerMode = row.controller;
-            noteMode.setToggleState (!row.controller, juce::dontSendNotification);
-            ccMode.setToggleState (row.controller, juce::dontSendNotification);
-            (row.controller ? ccMode : noteMode).toFront (false);
-            ccNumber.setValue (row.ccNumber);
-            ccChannel.setValue (row.ccChannel);
+            sound = track.sound;
+            soundMode.setVisible (audioAvailable || sound.enabled);
+            soundMode.setEnabled (audioAvailable);
+            soundMode.setToggleState (sound.enabled, juce::dontSendNotification);
+            soundPanel.setVisible (sound.enabled);
+            soundPanel.setEnabled (audioAvailable);
+            soundPanel.sync (sound, findColour (juce::TextButton::buttonOnColourId));
+            controllerMode = track.controller;
+            noteMode.setToggleState (!track.controller && !sound.enabled, juce::dontSendNotification);
+            ccMode.setToggleState (track.controller, juce::dontSendNotification);
+            (track.controller ? ccMode : sound.enabled ? soundMode : noteMode).toFront (false);
+            ccNumber.setValue (track.ccNumber);
+            ccChannel.setValue (track.ccChannel);
             for (auto* component : { static_cast<juce::Component*> (&keyboard), static_cast<juce::Component*> (&previous),
                                      static_cast<juce::Component*> (&next) })
-                component->setVisible (!row.controller);
-            ccNumber.setVisible (row.controller);
-            ccChannel.setVisible (row.controller);
+                component->setVisible (!track.controller && !sound.enabled);
+            ccNumber.setVisible (track.controller);
+            ccChannel.setVisible (track.controller);
+            resized();
             repaint();
         }
         void setAssignedNote (int note)
@@ -186,13 +214,13 @@ namespace ksh::ui
 
         void setMenuArea (juce::Rectangle<int> area) { setBounds (area); }
 
-        void open (const juce::String& rowName, const Channel& row, juce::Component* input)
+        void open (const juce::String& trackName, const Channel& track, juce::Component* input)
         {
             cancelControllerGestures();
             returnFocus = input;
-            setDescription ("Editing track " + rowName + ". Up and Down switch tracks.");
-            setRowOutput (row);
-            setCandidate (assignedNote = juce::jlimit (0, 127, row.note));
+            setDescription ("Editing track " + trackName + ". Up and Down switch tracks.");
+            setTrackOutput (track);
+            setCandidate (assignedNote = juce::jlimit (0, 127, track.note));
             resetKeyboard();
             setVisible (true);
             toFront (false);
@@ -215,7 +243,7 @@ namespace ksh::ui
         {
             if (key == juce::KeyPress::escapeKey)
                 dismiss();
-            else if (controllerMode)
+            else if (controllerMode || sound.enabled)
             {
                 if ((key == juce::KeyPress::upKey || key == juce::KeyPress::downKey) && onNavigate)
                     onNavigate (key == juce::KeyPress::upKey ? -1 : 1);
@@ -290,9 +318,13 @@ namespace ksh::ui
             const auto content = panel.reduced (menuPage ? menuInset : contentInset, 0);
             if (menuPage)
                 modeBounds = content.withWidth (126).withHeight (42);
-            const int segmentWidth = modeBounds.getWidth() / 2;
+            if (soundMode.isVisible())
+                modeBounds.setWidth (std::min (content.getWidth(), menuPage ? 214 : 238));
+            const int segmentWidth = modeBounds.getWidth() / (soundMode.isVisible() ? 3 : 2);
             noteMode.setBounds (modeBounds.withWidth (std::min (modeBounds.getWidth(), segmentWidth + 1)));
-            ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth));
+            ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth).withWidth (segmentWidth));
+            soundMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth * 2 + 4));
+            soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.reduced (0, 12));
             const int controlsWidth = std::min (304, content.getWidth());
             auto controls = menuPage ? content.withY (modeBounds.getBottom() + 26).withSize (controlsWidth, 77)
                                      : content.withSizeKeepingCentre (controlsWidth, 77);
@@ -337,7 +369,7 @@ namespace ksh::ui
             const auto r = panel.toFloat();
             if (!menuPage)
                 paintPopupPanel (g, panelOutline, accent, panelGlow);
-            if (controllerMode)
+            if (controllerMode || sound.enabled)
                 return;
             const auto noteName = juce::MidiMessage::getMidiNoteName (candidate, true, true, 4);
             const auto midiNumber = juce::String (candidate);
@@ -448,7 +480,8 @@ namespace ksh::ui
         juce::Component keyboard, keyStrip;
         std::array<PianoKey, keyCount> keys;
         juce::TextButton previous { "<" }, next { ">" };
-        ModeButton noteMode { "NOTE", true }, ccMode { "CC", false };
+        ModeButton noteMode { "NOTE", true }, ccMode { "CC", false }, soundMode { "SOUND", false };
+        TrackSound sound;
         ValueControl ccNumber, ccChannel;
         bool controllerMode = false;
         bool menuPage = false;

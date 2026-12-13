@@ -47,10 +47,24 @@ struct GeneratedSourcesFrame
     unsigned long basisVersion = 0; ///< Engine generation the audio thread had adopted.
 };
 
+struct PerformanceTrackMix
+{
+    using Mask = std::bitset<Constants::maxChannels>;
+    Mask powerFlips, muted, solo;
+
+    bool suppressed (size_t track) const noexcept
+    {
+        return solo.any() ? !solo[track] : muted[track];
+    }
+
+    bool operator== (const PerformanceTrackMix&) const = default;
+};
+
 struct PerformanceStepMutes
 {
     std::array<std::bitset<Constants::cellsPerPattern>, Constants::sourceCount> patterns {};
     uint64_t documentEpoch = 0;
+    std::array<PerformanceTrackMix, Constants::sourceCount> mix {};
 };
 
 /** Live controls sampled at the start of a playback callback. */
@@ -62,14 +76,20 @@ struct PlaybackMacros
     int timingHumanize = 0;
     bool deviceActive = true;
     std::optional<int> patternSource; ///< Empty follows the manual selection and generation mode.
-    uint32_t mutedRows = 0; ///< Host mutes layer over the saved pattern mutes.
+    uint32_t mutedTracks = 0; ///< Host mutes layer over the saved pattern mutes.
     const PerformanceStepMutes* stepMutes = nullptr; ///< Owned by the audio thread's mailbox for this callback.
 
-    [[nodiscard]] bool isStepMuted (int source, int row, int step) const noexcept
+    [[nodiscard]] bool trackOff (size_t source, size_t track, bool saved) const noexcept
+    {
+        return saved != (stepMutes != nullptr && stepMutes->mix[source].powerFlips[track]);
+    }
+
+    [[nodiscard]] bool isStepMuted (int source, int track, int step) const noexcept
     {
         return stepMutes != nullptr && source >= 0 && source < Constants::sourceCount
-            && row >= 0 && row < Constants::maxChannels && step >= 0 && step < Constants::maxSteps
-            && stepMutes->patterns[static_cast<size_t> (source)][static_cast<size_t> (row * Constants::maxSteps + step)];
+            && track >= 0 && track < Constants::maxChannels && step >= 0 && step < Constants::maxSteps
+            && (stepMutes->mix[static_cast<size_t> (source)].suppressed (static_cast<size_t> (track))
+                || stepMutes->patterns[static_cast<size_t> (source)][static_cast<size_t> (track * Constants::maxSteps + step)]);
     }
 };
 

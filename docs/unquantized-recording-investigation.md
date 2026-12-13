@@ -17,7 +17,7 @@ The current integer nudge cannot store sample-accurate timing. `Cell::nudge`, it
 ## Current paths
 
 - `PluginProcessor::consumeMidiInput` converts block PPQ plus the MIDI event's sample offset into event PPQ, immediately rounds to a step, and queues only source/channel/step/velocity/session. The fractional timing is discarded before the message thread sees it.
-- `quantizedStepForUiTrigger` extrapolates from the latest block's PPQ and wall-clock publication time, then also rounds to a step. Native ASDFGHJK handlers call `triggerRowFromUi` directly.
+- `quantizedStepForUiTrigger` extrapolates from the latest block's PPQ and wall-clock publication time, then also rounds to a step. Native ASDFGHJK handlers call `triggerTrackFromUi` directly.
 - `recordPatternCellLocked` writes a cell with zero nudge. Recording's conditional undo journal already includes nudge.
 - `MidiPlaybackRunner::evaluateGlobalStep` adds swing and humanization, then cell nudge; `scheduleHit` converts the result to a sample offset. Positive delays and anticipated early hits already use absolute sample deadlines across callbacks.
 - Playback currently rounds the nominal step offset and the hit delay separately. A sample-accuracy implementation should calculate the complete deadline before rounding; preserving a precise offset alone does not prove exact round-trip playback.

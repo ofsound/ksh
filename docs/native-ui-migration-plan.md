@@ -23,7 +23,7 @@ Decisions:
 | --- | --- |
 | `ui/src/components/EditorView.svelte` contains roughly 2,540 lines, including selection and editing gestures | The task includes porting interaction logic, not only drawing a grid. |
 | `ui/src/lib/kshSession.svelte.js` coordinates commands, local drafts, history, project operations, and playback feedback | Introduce a native editor controller with explicit ownership and transaction rules. |
-| `PluginProcessor` already exposes snapshots, engine commands, APVTS, and a direct row-trigger API | Reuse existing behavior through an in-process boundary. |
+| `PluginProcessor` already exposes snapshots, engine commands, APVTS, and a direct track-trigger API | Reuse existing behavior through an in-process boundary. |
 | Engine callbacks can execute while `engineStateMutex` is held | Native callbacks must not synchronously re-enter the processor to fetch state or mutate components. |
 | `EngineStateSnapshot` includes native playback vectors and debug counters | Do not copy that entire structure on every UI frame; add a lean editor read model. |
 | `PluginEditor` already implements project file validation, asynchronous choosers, and temporary-file saves | Reuse those mechanics, removing WebBrowser completion types and preprocessor guards. |
@@ -92,7 +92,7 @@ These are responsibilities, not a requirement to create a file for every small h
 2. Expose a lean, revisioned `UiReadModel`: cells, channels, source settings/mutes, generated cells, macros, project metadata, and standalone/record state. Build it on the message thread under the existing engine lock, then release that lock before notifying the editor. Snapshot access is outside `paint()`.
 3. Replace browser event delivery with native state invalidation and typed note-hit notifications. Keep one consumer of the existing hit FIFO in the processor and forward results to the attached editor. Opening, closing, and hiding an editor must not affect MIDI processing or leave callbacks pointing at deleted components.
 4. Route native control edits through typed controller methods. For the first delivery, those methods can adapt to `dispatchUiEngineCommand(selector, args)` using in-memory arguments, preserving its validation and parameter synchronization. There is no JSON-string encoding/decoding, JavaScript promise chain, or `juce::var` browser round trip. JSON remains valid for persistence and existing internal engine interfaces.
-5. Add a bounded bulk-cell edit method for multi-cell operations: validate first, hold the engine mutex once, apply the edit, and publish playback state once per batch. Coalesce continuous gesture writes to a UI tick, flushing the final value immediately on release. Preserve direct `triggerRowFromUi()` calls for audition and recording pads.
+5. Add a bounded bulk-cell edit method for multi-cell operations: validate first, hold the engine mutex once, apply the edit, and publish playback state once per batch. Coalesce continuous gesture writes to a UI tick, flushing the final value immediately on release. Preserve direct `triggerTrackFromUi()` calls for audition and recording pads.
 6. Mark changes from all producers: edits, MIDI recording, host state restore, automation, generation, project loading, and reset. An unchanged revision must not cause a full-model copy or full-window repaint.
 7. Keep APVTS the host-automation authority. Wrap existing macro command writes in matching parameter `beginChangeGesture`/`endChangeGesture` calls, with the dispatcher providing the value update. Do not add a second parameter-writing path that duplicates notifications. Host parameter callbacks request message-thread refresh; they never touch components directly. Include rate and pattern-selection synchronization in the tests.
 8. Preserve the audio-thread mailbox/FIFO/atomic model. No component calls, locks, allocations, persistence work, or UI-triggered async notifications are added to `processBlock`. Retain the current generation scheduling initially; remove only browser-specific presentation work after regression tests establish equivalence.
@@ -105,11 +105,11 @@ During an edit, keep the working draft for affected fields and accept unrelated 
 
 ### Layout and rendering
 
-Use one `LayoutMetrics` result for painting, child bounds, hit testing, popover anchors, and minimum editor size. Preserve the existing column structure and formulas: 320-pixel sidebar, 34-pixel pre-grid gap, 54.375 logical-pixel base cell width, 16-step grid footprint, 4-pixel row gap, 200-pixel preview area, 40-pixel footer, and 44-pixel standalone transport row. Reconcile these with measured reference bounds before fixing the final base dimensions.
+Use one `LayoutMetrics` result for painting, child bounds, hit testing, popover anchors, and minimum editor size. Preserve the existing column structure and formulas: 320-pixel sidebar, 34-pixel pre-grid gap, 54.375 logical-pixel base cell width, 16-step grid footprint, 4-pixel track gap, 200-pixel preview area, 40-pixel footer, and 44-pixel standalone transport track. Reconcile these with measured reference bounds before fixing the final base dimensions.
 
 Keep fewer-than-16-step grids anchored left; compress 17–32 steps into the same footprint. Preserve supported pattern-view scaling independently of overall UI scale. Persist overall scale at 50–120% through native preferences/project metadata, using a single root transform and corresponding coordinate conversion. Fit the host window to content, rather than stretching the grid to match the old conflicting aspect constraint. Let JUCE handle display DPI separately from user scale.
 
-Custom-paint the dense grid and generated preview, with row/cell dirty regions. Use native components for controls, editable text, menus, and focus. Compute geometric paths and expensive static decorations when size/state changes. Animate note flashes and play position with lightweight message-thread invalidation, targeting 60 Hz while visible and active; do not repaint the whole editor continuously. No engine calls or JSON work in painting. Provide control labels, keyboard focus, and accessible grid-cell information despite custom painting.
+Custom-paint the dense grid and generated preview, with track/cell dirty regions. Use native components for controls, editable text, menus, and focus. Compute geometric paths and expensive static decorations when size/state changes. Animate note flashes and play position with lightweight message-thread invalidation, targeting 60 Hz while visible and active; do not repaint the whole editor continuously. No engine calls or JSON work in painting. Provide control labels, keyboard focus, and accessible grid-cell information despite custom painting.
 
 ## Required workflow coverage
 
@@ -118,7 +118,7 @@ Custom-paint the dense grid and generated preview, with row/cell dirty regions. 
 | Projects | New, Load, Save, previous/next project, name/description/date, cancellation and error handling, atomic save, `.kshproject` compatibility, DAW state restore. |
 | Patterns | P1–P16, silent/M pattern, select/copy workflow, per-pattern step count and rate, triplet options, recording toggle, clear, nudge, undo/redo. |
 | Macros | Swing, swing subdivision, velocity/timing humanize; preserve device-active and rate host parameters, including controls only where currently exposed. |
-| Channels | Labels/rename, note number/name display and editing, audition, playback direction modes, mute/solo, mute painting, row reset/clear, loop start/end handles, row shifts. |
+| Channels | Labels/rename, note number/name display and editing, audition, playback direction modes, mute/solo, mute painting, track reset/clear, loop start/end handles, track shifts. |
 | Grid | Toggle cells, horizontal painting, vertical value editing, velocity/probability/roll/cycle displays, cycle masks/offset behavior, velocity lines, loop/inactive visual states, selection and marquee. |
 | Bulk editing | Shift-add/remove selection, move, Option-copy, relative value edits, wrapped destinations and collision rules, selection inspector, mixed-value indicators. |
 | Cycle editor | Anchored popup and inspector editing, length/mask manipulation, previews, commit/cancel, bounded placement and dismissal. Preserve imported values up to engine limits; do not truncate them to the shorter visible editor. |
@@ -165,7 +165,7 @@ Checkpoint: all visible controls perform their actions. A static or partially wi
 - Complete transaction history and cancellation, including external changes during gestures.
 - Verify project operations and state restore with the full editor, including reopening while playback continues.
 
-Checkpoint: execute every row of the workflow matrix end-to-end; fix functional regressions before polishing small visual differences.
+Checkpoint: execute every entry in the workflow matrix end-to-end; fix functional regressions before polishing small visual differences.
 
 ### 5. Remove the web frontend completely
 

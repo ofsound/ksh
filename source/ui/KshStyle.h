@@ -445,7 +445,7 @@ namespace ksh::ui
     {
         return bounds.reduced (static_cast<float> (footerArtworkInset));
     }
-    inline juce::Rectangle<float> rowControlFace (juce::Rectangle<float> bounds)
+    inline juce::Rectangle<float> trackControlFace (juce::Rectangle<float> bounds)
     {
         const float room = juce::jmin (bounds.getWidth(), bounds.getHeight());
         const float side = juce::jlimit (0.0f, 42.0f, room - 2.0f);
@@ -498,7 +498,7 @@ namespace ksh::ui
     namespace phoneMenu
     {
         enum Icon { none, folder, grid, timing, dice, gear, info, add, save, saveAs, previous, next,
-                    trash, clock, lock, eye, palette, values, rows, keyboard, metronome, midi, xy, twoNotes };
+                    trash, clock, lock, eye, palette, values, tracks, keyboard, metronome, midi, xy, twoNotes };
 
         inline void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> bounds, juce::Colour ink)
         {
@@ -568,7 +568,7 @@ namespace ksh::ui
                 case values:
                     line ({ { 5, 19 }, { 5, 14 } }); line ({ { 10, 19 }, { 10, 10 } });
                     line ({ { 15, 19 }, { 15, 12 } }); line ({ { 20, 19 }, { 20, 5 } }); break;
-                case rows:
+                case tracks:
                     line ({ { 3, 6 }, { 11, 6 } }); line ({ { 3, 12 }, { 11, 12 } }); line ({ { 3, 18 }, { 11, 18 } });
                     line ({ { 14, 15 }, { 17, 18 }, { 20, 15 } }); line ({ { 17, 6 }, { 17, 18 } }); break;
                 case keyboard:
@@ -635,7 +635,7 @@ namespace ksh::ui
     class LookAndFeel final : public juce::LookAndFeel_V4
     {
         static constexpr int popupBorderSize = 14;
-        static constexpr int popupContentInset = popupBorderSize + popupMenuRowPadding;
+        static constexpr int popupContentInset = popupBorderSize + popupMenuItemPadding;
         static constexpr float popupHeaderFontSize = 13.0f;
         melatonin::DropShadow popupGlow { juce::Colours::transparentBlack, 10, {}, 1 };
         melatonin::DropShadow popupButtonGlow { juce::Colours::transparentBlack, 5, {}, 1 };
@@ -732,9 +732,9 @@ namespace ksh::ui
         juce::Label* createSliderTextBox (juce::Slider& slider) override
         {
             auto* label = juce::LookAndFeel_V4::createSliderTextBox (slider);
-            if (slider.getProperties().contains ("rowCountStepper"))
+            if (slider.getProperties().contains ("trackCountStepper"))
             {
-                label->getProperties().set ("rowCountStepper", true);
+                label->getProperties().set ("trackCountStepper", true);
                 label->setInterceptsMouseClicks (false, false);
             }
             if (static_cast<bool> (slider.getProperties()["wideTempoFader"]))
@@ -758,11 +758,11 @@ namespace ksh::ui
         }
         void drawLabel (juce::Graphics& g, juce::Label& label) override
         {
-            if (label.getProperties().contains ("rowCountStepper"))
+            if (label.getProperties().contains ("trackCountStepper"))
             {
                 const auto bounds = label.getLocalBounds().toFloat().reduced (0.5f);
                 const auto* slider = label.getParentComponent();
-                const bool plain = slider != nullptr && static_cast<bool> (slider->getProperties()["phoneRowStepper"]);
+                const bool plain = slider != nullptr && static_cast<bool> (slider->getProperties()["phoneTrackStepper"]);
                 if (!plain)
                     controlSurface (g, bounds);
                 text (g, label.getText(), bounds, 13.0f, label.isEnabled() ? Palette::text : Palette::faint, true,
@@ -842,8 +842,8 @@ namespace ksh::ui
                 juce::LookAndFeel_V4::drawPopupMenuSectionHeaderWithOptions (g, area, label, options);
                 return;
             }
-            // JUCE already applies the outer menu border to headers and custom rows.
-            text (g, label, area.toFloat().reduced (popupMenuRowPadding, 0.0f), popupHeaderFontSize, Palette::muted, true, juce::Justification::centredLeft);
+            // JUCE already applies the outer menu border to headers and custom items.
+            text (g, label, area.toFloat().reduced (popupMenuItemPadding, 0.0f), popupHeaderFontSize, Palette::muted, true, juce::Justification::centredLeft);
         }
         void getIdealPopupMenuItemSizeWithOptions (const juce::String& label, bool separator, int standardHeight, int& width, int& height, const juce::PopupMenu::Options& options) override
         {
@@ -941,7 +941,7 @@ namespace ksh::ui
             down = down && b.isEnabled();
             auto r = patternButtonFace (b);
             const bool patternCell = static_cast<bool> (b.getProperties()["patternCellBackground"]);
-            if (static_cast<bool> (b.getProperties()["squareRowClear"]))
+            if (static_cast<bool> (b.getProperties()["squareTrackClear"]))
                 r = r.withSizeKeepingCentre (r.getWidth(), r.getWidth());
             if (openAnchoredPopup (b) != nullptr || static_cast<bool> (b.getProperties()["tempoPopupOpen"])
                 || static_cast<bool> (b.getProperties()["stepPopupOpen"]))
@@ -980,7 +980,7 @@ namespace ksh::ui
             }
             if (b.getProperties()["icon"].toString() == "eye")
                 return;
-            if (static_cast<bool> (b.getProperties()["rowNumber"]))
+            if (static_cast<bool> (b.getProperties()["trackNumber"]))
             {
                 if (b.isEnabled() && (hover || down || b.hasKeyboardFocus (false)))
                 {
@@ -1120,7 +1120,7 @@ namespace ksh::ui
                 text (g, label, bounds.withTrimmedLeft (8), 14, ink, true, juce::Justification::centredLeft);
                 return;
             }
-            if (static_cast<bool> (b.getProperties()["rowNumber"]))
+            if (static_cast<bool> (b.getProperties()["trackNumber"]))
             {
                 text (g, b.getButtonText(), b.getLocalBounds().toFloat(), b.getWidth() >= 40 ? 22.0f : 14.0f,
                       b.findColour (juce::TextButton::textColourOffId).withAlpha (b.isEnabled() ? 1.0f : 0.4f), true);
@@ -1250,10 +1250,10 @@ namespace ksh::ui
                 const bool historyIcon = icon == "undo" || icon == "redo";
                 const bool outlinedIcon = static_cast<bool> (b.getProperties()["outlinedIcon"]);
                 const bool patternEditIcon = outlinedIcon && (icon == "clear" || icon == "previous" || icon == "next");
-                const bool rowClear = static_cast<bool> (b.getProperties()["rowClear"]);
+                const bool trackClear = static_cast<bool> (b.getProperties()["trackClear"]);
                 const bool keyboardArrow = icon == "keyboardPrevious" || icon == "keyboardNext";
                 const float iconSize = insetFooterArtwork ? 30.0f
-                                  : rowClear ? juce::jmin (20.0f, r.getHeight() * 0.65f)
+                                  : trackClear ? juce::jmin (20.0f, r.getHeight() * 0.65f)
                                   : keyboardArrow ? 28.0f
                                   : icon == "eye" ? 20.0f
                                   : icon == "gear" || icon == "zoomSelection" ? 24.0f
@@ -1507,7 +1507,7 @@ namespace ksh::ui
             const auto ink = !b.isEnabled() ? Palette::faint
                 : active ? (customAccent ? accent.contrasting() : Palette::controls.app)
                          : (customAccent ? Palette::text.interpolatedWith (accent, 0.45f) : Palette::text);
-            if (static_cast<bool> (b.getProperties()["rowCcNumber"]))
+            if (static_cast<bool> (b.getProperties()["trackCcNumber"]))
             {
                 drawCcNumber (g, b.getButtonText().fromFirstOccurrenceOf (" ", false, false), bounds,
                               b.isEnabled() && !active ? Palette::muted : ink, ink);
@@ -1720,12 +1720,52 @@ namespace ksh::ui
     };
 
     /** Buttons with continuous gestures still use the native button accessibility handler. */
+    // Discrete wheels report a platform-dependent distance per notch. Smooth
+    // devices send many small deltas, so accumulate them and ignore momentum.
+    struct WheelSteps
+    {
+        static bool vertical (const juce::MouseWheelDetails& wheel)
+        {
+            return std::abs (wheel.deltaY) > std::max (0.00001f, std::abs (wheel.deltaX));
+        }
+
+        int read (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel, int coarse = 5, int target = 0)
+        {
+            if (wheel.isInertial || !vertical (wheel) || event.mods.isAnyMouseButtonDown())
+                return 0;
+            const int increment = event.mods.isCommandDown() ? coarse : 1;
+            if (!wheel.isSmooth)
+                return wheel.deltaY > 0 ? increment : -increment;
+            const auto now = juce::Time::getMillisecondCounterHiRes();
+            if (target != lastTarget || now - lastTime > 250.0 || remainder * wheel.deltaY < 0)
+                remainder = 0;
+            lastTarget = target;
+            lastTime = now;
+            remainder += wheel.deltaY * 10.0f;
+            const auto steps = static_cast<int> (remainder);
+            remainder -= static_cast<float> (steps);
+            return juce::jlimit (-5, 5, steps) * increment;
+        }
+    private:
+        double lastTime = 0;
+        float remainder = 0;
+        int lastTarget = 0;
+    };
+
     class GestureButton : public juce::TextButton
     {
     public:
         using juce::TextButton::TextButton;
         std::function<void (const juce::MouseEvent&)> pressed, dragged, released;
         std::function<bool (const juce::MouseEvent&)> interceptPress;
+        std::function<void (int)> onWheel;
+        void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+        {
+            if (!onWheel || !WheelSteps::vertical (wheel))
+                return juce::TextButton::mouseWheelMove (event, wheel);
+            if (const int delta = wheelSteps.read (event, wheel); delta != 0 && isEnabled())
+                onWheel (delta);
+        }
         void mouseDown (const juce::MouseEvent& e) override
         {
             useButtonGesture = interceptPress && !interceptPress (e);
@@ -1749,6 +1789,7 @@ namespace ksh::ui
                 juce::TextButton::mouseUp (e);
         }
     private:
+        WheelSteps wheelSteps;
         bool useButtonGesture = false;
     };
     inline const char* playbackDirectionLabel (PlaybackMode mode)
@@ -1763,10 +1804,10 @@ namespace ksh::ui
         return "Forward";
     }
 
-    class RowPlaybackButton : public GestureButton
+    class TrackPlaybackButton : public GestureButton
     {
     public:
-        explicit RowPlaybackButton (const juce::String& label) : GestureButton (label)
+        explicit TrackPlaybackButton (const juce::String& label) : GestureButton (label)
         {
             setMouseClickGrabsKeyboardFocus (false);
         }
@@ -1779,7 +1820,7 @@ namespace ksh::ui
             {
                 const juce::String label = playbackDirectionLabel (mode);
                 setDescription (label);
-                setTooltip (label + ". Click to advance to the next direction. Drag across rows to apply it.");
+                setTooltip (label + ". Click to advance to the next direction. Drag across tracks to apply it.");
                 repaint();
             }
             setToggleState (mode != PlaybackMode::normal, juce::dontSendNotification);
@@ -1787,7 +1828,7 @@ namespace ksh::ui
 
         void paintButton (juce::Graphics& g, bool hover, bool down) override
         {
-            const auto face = rowControlFace (getLocalBounds().toFloat());
+            const auto face = trackControlFace (getLocalBounds().toFloat());
             if (face.isEmpty())
                 return;
             const bool enabled = isEnabled();
@@ -1798,6 +1839,17 @@ namespace ksh::ui
             {
                 g.setColour (Palette::muted.withAlpha (0.75f));
                 g.drawRoundedRectangle (face.reduced (1.0f), 5, 1);
+            }
+            if (getButtonText() == "M" || getButtonText() == "S")
+            {
+                if (lit)
+                {
+                    g.setColour (getButtonText() == "M" ? juce::Colour (0xffff826e) : juce::Colour (0xffffce58));
+                    g.fillRoundedRectangle (face.reduced (2.0f), 4.0f);
+                }
+                ksh::ui::text (g, getButtonText(), face, juce::jmin (20.0f, face.getHeight() * 0.6f),
+                      lit ? juce::Colours::black : enabled ? Palette::text : Palette::faint, true);
+                return;
             }
             juce::Path lineArt;
             if (solo)
@@ -1935,10 +1987,10 @@ namespace ksh::ui
         melatonin::DropShadow lampGlow { juce::Colours::transparentBlack, 7 };
     };
     /** A one-shot performance pad, also used for track number buttons. */
-    class RowTriggerButton : public juce::TextButton
+    class TrackTriggerButton : public juce::TextButton
     {
     public:
-        RowTriggerButton()
+        TrackTriggerButton()
         {
             setTriggeredOnMouseDown (true);
             setMouseClickGrabsKeyboardFocus (false);
@@ -2034,7 +2086,7 @@ namespace ksh::ui
         }
         void paintButton (juce::Graphics& g, bool hover, bool down) override
         {
-            if (static_cast<bool> (getProperties()["rowNumber"]))
+            if (static_cast<bool> (getProperties()["trackNumber"]))
             {
                 juce::TextButton::paintButton (g, hover, down);
                 return;
@@ -2150,7 +2202,7 @@ namespace ksh::ui
         juce::String suffix, caption;
         bool reserveDigitSlots = true;
         bool mixed = false, showAdjustmentArrows = false, horizontalAdjustment = false, gestureOnly = false;
-        bool horizontalDragOnTouch = false, insetRowArtwork = false;
+        bool horizontalDragOnTouch = false, insetTrackArtwork = false;
         std::function<juce::String (int)> format;
         double displayScale = 1.0, displayOffset = 0.0;
         int displayDecimalPlaces = 0;
@@ -2219,7 +2271,7 @@ namespace ksh::ui
                 r.setWidth (static_cast<float> (juce::jmin (valueWidth, getWidth())));
             if (static_cast<bool> (getProperties()["insetFooterArtwork"]))
                 return footerArtworkBounds (r);
-            return insetRowArtwork ? rowControlFace (r) : r;
+            return insetTrackArtwork ? trackControlFace (r) : r;
         }
         void paint (juce::Graphics& g) override
         {
@@ -2442,9 +2494,10 @@ namespace ksh::ui
                 input.grabKeyboardFocus();
             input.selectAll();
         }
-        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+        void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& w) override
         {
-            if (!isEnabled() || dragging || std::abs (w.deltaY) < 0.00001f)
+            const int delta = wheelSteps.read (event, w, maximum - minimum > 16 ? 5 : 1);
+            if (!isEnabled() || dragging || isTextEditing() || delta == 0)
                 return;
             // A trackpad scroll arrives as many ticks: keep them in one undo step and host gesture.
             if (!wheeling)
@@ -2454,7 +2507,7 @@ namespace ksh::ui
                 wheeling = true;
                 pendingWheel = this;
             }
-            update (value + (w.deltaY > 0 ? 1 : -1));
+            update (value + delta);
             startTimer (wheelGestureIdleMs);
         }
         /** Closes a pending scroll-wheel gesture now instead of after the idle timeout. */
@@ -2529,6 +2582,7 @@ namespace ksh::ui
         }
 
     private:
+        WheelSteps wheelSteps;
         static constexpr int wheelGestureIdleMs = 350;
         juce::TextEditor input;
         static inline juce::Component::SafePointer<ValueControl> pendingWheel;

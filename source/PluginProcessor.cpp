@@ -59,11 +59,11 @@ constexpr uint64_t macroGenerationIncrement = macroValueMask + 1;
 
 constexpr auto hostPatternParameterID = "pattern";
 constexpr int mutedPatternChoice = ksh::Constants::sourceCount + 1;
-constexpr uint32_t allRowMuteBits = (1u << ksh::Constants::maxChannels) - 1;
+constexpr uint32_t allTrackMuteBits = (1u << ksh::Constants::maxChannels) - 1;
 
-juce::String rowMuteParameterID (int row)
+juce::String trackMuteParameterID (int track)
 {
-    return "row_" + juce::String (row + 1) + "_mute";
+    return "row_" + juce::String (track + 1) + "_mute";
 }
 
 constexpr double kHostStateChangeIntervalMs = 250.0;
@@ -202,10 +202,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
 
     // Keep the original mute automation ahead of the new tracks in Audio Unit parameter order.
     constexpr int originalMuteParameters = 8;
-    for (int row = 0; row < ksh::Constants::maxChannels; ++row)
+    for (int track = 0; track < ksh::Constants::maxChannels; ++track)
         params.push_back (std::make_unique<juce::AudioParameterBool> (
-            ParameterID { rowMuteParameterID (row), row < originalMuteParameters ? 2 : 3 },
-            "Row " + juce::String (row + 1) + " Mute", false));
+            ParameterID { trackMuteParameterID (track), track < originalMuteParameters ? 2 : 3 },
+            "Track " + juce::String (track + 1) + " Mute", false));
 
     return { params.begin(), params.end() };
 }
@@ -227,8 +227,8 @@ PluginProcessor::PluginProcessor()
        engine (makeEngineCallbacks())
 {
     hostPatternParameter = static_cast<juce::AudioParameterChoice*> (parameters.getParameter (hostPatternParameterID));
-    for (size_t row = 0; row < hostRowMuteParameters.size(); ++row)
-        hostRowMuteParameters[row] = static_cast<juce::AudioParameterBool*> (parameters.getParameter (rowMuteParameterID (static_cast<int> (row))));
+    for (size_t track = 0; track < hostTrackMuteParameters.size(); ++track)
+        hostTrackMuteParameters[track] = static_cast<juce::AudioParameterBool*> (parameters.getParameter (trackMuteParameterID (static_cast<int> (track))));
     initializeDefaultPattern();
     syncMacroParametersFromEngineLocked();
     addMacroParameterListeners();
@@ -325,13 +325,13 @@ void PluginProcessor::acknowledgeHostMacrosLocked()
     restoredHostRate.reset();
 }
 
-uint32_t PluginProcessor::hostMutedRows() const
+uint32_t PluginProcessor::hostMutedTracks() const
 {
-    uint32_t mutedRows = 0;
-    for (size_t row = 0; row < hostRowMuteParameters.size(); ++row)
-        if (hostRowMuteParameters[row]->get())
-            mutedRows |= 1u << row;
-    return mutedRows;
+    uint32_t mutedTracks = 0;
+    for (size_t track = 0; track < hostTrackMuteParameters.size(); ++track)
+        if (hostTrackMuteParameters[track]->get())
+            mutedTracks |= 1u << track;
+    return mutedTracks;
 }
 
 std::optional<int> PluginProcessor::hostRateOverride (uint64_t baseline, std::optional<int> restoredRate) const
@@ -364,7 +364,7 @@ ksh::PlaybackMacros PluginProcessor::playbackMacrosForBlock (const ProcessorPlay
     }
     if (!hasStandaloneTransport())
     {
-        macros.mutedRows = hostMutedRows();
+        macros.mutedTracks = hostMutedTracks();
         const auto pattern = hostPatternParameter->getIndex();
         if (pattern == mutedPatternChoice)
             macros.patternSource = ksh::Constants::mutedStaticSource;
@@ -1058,8 +1058,8 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
     applyRecordingMonitors (ppqPosition, bpm, hostLoop);
     std::optional<ksh::TestKit::Block> kitBlock;
-    if (isTestKitEnabled() && buffer.getNumChannels() > 0)
-        kitBlock.emplace (testKit, buffer);
+    if (buffer.getNumChannels() > 0)
+        kitBlock.emplace (testKit, buffer, *snapshot, bpm, isTestKitEnabled());
     else
         testKit.reset();
     const auto playback = midiPlayback.processBlock (*snapshot,
@@ -1172,12 +1172,12 @@ bool PluginProcessor::consumeMidiInput (const juce::MidiBuffer& midiMessages,
     const double sampleRate = recordingSampleRate;
     const double quartersPerSample = bpm > 0.0 ? (bpm / 60.0) / sampleRate : 0.0;
 
-    auto rowForNote = [&snapshot] (int noteNumber) -> int
+    auto trackForNote = [&snapshot] (int noteNumber) -> int
     {
         for (int channel = 0; channel < snapshot.channelCount; ++channel)
         {
-            const auto& row = snapshot.channels[static_cast<size_t> (channel)];
-            if (!row.controller && row.note == noteNumber)
+            const auto& track = snapshot.channels[static_cast<size_t> (channel)];
+            if (!track.controller && track.note == noteNumber)
                 return channel;
         }
 
@@ -1203,13 +1203,13 @@ bool PluginProcessor::consumeMidiInput (const juce::MidiBuffer& midiMessages,
         if (recordEnabled && noteOn && isPlaying && quartersPerSample > 0.0
             && !timestamped)
         {
-            if (const int row = rowForNote (noteNumber); row >= 0)
+            if (const int track = trackForNote (noteNumber); track >= 0)
             {
                 const double eventPpq = ppqPosition + static_cast<double> (metadata.samplePosition) * quartersPerSample;
-                const auto position = ksh::patternRecordingPosition (recordGrid, row, recordingBeat (eventPpq, recordOffsetBeats, loop), strength);
-                recordQueued = enqueuePatternRecordEvent (pendingMidiPatternRecordEvents, recordSource, row, position.step, metadata.data[2], recordSession, position.nudge)
+                const auto position = ksh::patternRecordingPosition (recordGrid, track, recordingBeat (eventPpq, recordOffsetBeats, loop), strength);
+                recordQueued = enqueuePatternRecordEvent (pendingMidiPatternRecordEvents, recordSource, track, position.step, metadata.data[2], recordSession, position.nudge)
                             || recordQueued;
-                [[maybe_unused]] const bool monitored = midiRecordingMonitors.try_enqueue ({ recordSession, recordSource, row, position.step, position.onsetPpq, recordingTransportGeneration });
+                [[maybe_unused]] const bool monitored = midiRecordingMonitors.try_enqueue ({ recordSession, recordSource, track, position.step, position.onsetPpq, recordingTransportGeneration });
             }
         }
 
@@ -1356,7 +1356,7 @@ std::optional<ksh::JamTake> PluginProcessor::finishJamCapture (double endMs)
     const auto tempo = getStandaloneTempoBpm();
     int swing = 0;
     int subdivision = 0;
-    ksh::JamRows layout;
+    ksh::JamTracks layout;
     {
         std::scoped_lock lock { engineStateMutex };
         applyPendingMacroParametersLocked();
@@ -1365,16 +1365,16 @@ std::optional<ksh::JamTake> PluginProcessor::finishJamCapture (double endMs)
         if (std::ranges::any_of (hits, [](const auto& hit) { return hit.pitch >= 0; }))
         {
             const int target = engine.getStaticSource();
-            for (int row = 0; row < ksh::Constants::maxChannels; ++row)
+            for (int track = 0; track < ksh::Constants::maxChannels; ++track)
             {
-                auto& profile = layout[static_cast<size_t> (row)];
-                const auto& channel = engine.channelAt (row);
+                auto& profile = layout[static_cast<size_t> (track)];
+                const auto& channel = engine.channelAt (track);
                 profile.pitch = channel.note;
                 profile.controller = channel.controller;
                 for (int source = 0; source < ksh::Constants::sourceCount; ++source)
                     if (source != target)
                         for (int step = 0; step < ksh::Constants::maxSteps; ++step)
-                            profile.hitsInOtherPatterns += engine.sourceCellAt (source, row, step).enabled;
+                            profile.hitsInOtherPatterns += engine.sourceCellAt (source, track, step).enabled;
             }
         }
     }
@@ -1392,15 +1392,15 @@ bool PluginProcessor::applyJamTake (const ksh::JamTake& take, int source, uint64
             return false;
         applyPendingMacroParametersLocked();
         auto mapping = engine.getScaleMapping();
-        for (size_t row = 0; row < take.pitches.size(); ++row)
-            if (const int pitch = take.pitches[row]; pitch >= 0)
+        for (size_t track = 0; track < take.pitches.size(); ++track)
+            if (const int pitch = take.pitches[track]; pitch >= 0)
             {
-                mapping[row].note = pitch;
-                mapping[row].controller = false;
+                mapping[track].note = pitch;
+                mapping[track].controller = false;
             }
         engine.setScaleMapping (mapping);
-        if (const int rows = take.requiredRows(); rows > engine.getChannelCount())
-            engine.setChannelCount (rows);
+        if (const int tracks = take.requiredTracks(); tracks > engine.getChannelCount())
+            engine.setChannelCount (tracks);
         engine.replaceActivePattern (take.pattern, take.steps, take.bpm);
         if (take.swing)
         {
@@ -1442,8 +1442,8 @@ void PluginProcessor::consumeStandaloneRecording (const ksh::PlaybackSnapshot& s
                                            input.offsetMs * anchor->bpm / 60000.0, anchor->loop);
         for (int channel = 0; channel < snapshot.channelCount; ++channel)
         {
-            const auto& row = snapshot.channels[static_cast<size_t> (channel)];
-            if (row.controller || row.note != input.note)
+            const auto& track = snapshot.channels[static_cast<size_t> (channel)];
+            if (track.controller || track.note != input.note)
                 continue;
             const auto position = ksh::patternRecordingPosition (ksh::patternRecordingGrid (snapshot, input.source), channel, beat, input.strength);
             if (enqueuePatternRecordEvent (pendingMidiPatternRecordEvents, input.source, channel, position.step, input.velocity, input.session, position.nudge))
@@ -1696,7 +1696,7 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
     const bool recovering = load == ProjectLoad::recovery;
     const bool restoreHostPlayback = (isHostState || recovering) && !hasStandaloneTransport();
     int hostPattern = 0;
-    uint32_t rowMutes = 0;
+    uint32_t trackMutes = 0;
     std::optional<int> hostRate;
     if (restoreHostPlayback)
     {
@@ -1710,7 +1710,7 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
                     ? value->get<int>() : fallback;
             };
             hostPattern = read ("pattern", mutedPatternChoice, 0);
-            rowMutes = static_cast<uint32_t> (read ("mutedRows", static_cast<int> (allRowMuteBits), 0));
+            trackMutes = static_cast<uint32_t> (read ("mutedRows", static_cast<int> (allTrackMuteBits), 0));
             const int rate = read ("rate", static_cast<int> (ksh::Constants::rates.size()) - 1, -1);
             if (rate >= 0)
                 hostRate = rate;
@@ -1776,8 +1776,8 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         {
             static_cast<juce::RangedAudioParameter&> (*hostPatternParameter)
                 .setValue (hostPatternParameter->convertTo0to1 (static_cast<float> (hostPattern)));
-            for (size_t row = 0; row < hostRowMuteParameters.size(); ++row)
-                static_cast<juce::RangedAudioParameter&> (*hostRowMuteParameters[row]).setValue ((rowMutes & (1u << row)) != 0 ? 1.0f : 0.0f);
+            for (size_t track = 0; track < hostTrackMuteParameters.size(); ++track)
+                static_cast<juce::RangedAudioParameter&> (*hostTrackMuteParameters[track]).setValue ((trackMutes & (1u << track)) != 0 ? 1.0f : 0.0f);
             restoredHostRate = hostRate;
             const auto zoom = payload->find ("editorZoomPercent");
             const int percent = zoom != payload->end() && zoom->is_number_integer()
@@ -1851,12 +1851,12 @@ nlohmann::json PluginProcessor::persistenceStateLocked (bool includeHostPlayback
         if (const int percent = getUserUiScalePercent(); percent != 0)
             state["editorZoomPercent"] = percent;
         const auto pattern = hostPatternParameter->getIndex();
-        const auto mutedRows = hostMutedRows();
+        const auto mutedTracks = hostMutedTracks();
         const auto rate = hostRateOverride (hostRateBaseline, restoredHostRate);
-        if (pattern != 0 || mutedRows != 0 || rate)
+        if (pattern != 0 || mutedTracks != 0 || rate)
         {
             auto& playback = state["hostPlayback"];
-            playback = { { "pattern", pattern }, { "mutedRows", mutedRows } };
+            playback = { { "pattern", pattern }, { "mutedRows", mutedTracks } };
             if (rate)
                 playback["rate"] = *rate;
         }
@@ -1955,11 +1955,11 @@ bool PluginProcessor::dispatchUiEngineCommand (std::string_view selector, const 
         return true;
     }
 
-    if (selector == "pattern_record_row")
+    if (selector == "pattern_record_track")
     {
-        const int row = args.is_array() && ! args.empty() ? args[0].get<int>() - 1 : 0;
+        const int track = args.is_array() && ! args.empty() ? args[0].get<int>() - 1 : 0;
         const int velocity = args.is_array() && args.size() > 1 ? args[1].get<int>() : 100;
-        const bool ok = recordPatternRowAtCurrentStep (row, velocity);
+        const bool ok = recordPatternTrackAtCurrentStep (track, velocity);
         if (ok)
             uiBridge.invalidate();
         return ok;
@@ -1967,8 +1967,8 @@ bool PluginProcessor::dispatchUiEngineCommand (std::string_view selector, const 
 
     if (selector == "channel_audition")
     {
-        const int row = args.is_array() && ! args.empty() ? args[0].get<int>() - 1 : 0;
-        return queueRowAudition (row, ksh::CellDefaults::velocity);
+        const int track = args.is_array() && ! args.empty() ? args[0].get<int>() - 1 : 0;
+        return queueTrackAudition (track, ksh::CellDefaults::velocity);
     }
 
     if (selector == "standalone_transport_playing")
@@ -2146,7 +2146,7 @@ bool PluginProcessor::isPatternRecordingEnabled() const
     return patternRecordingEnabled.load (std::memory_order_acquire) != 0;
 }
 
-bool PluginProcessor::queueRowAudition (int channelZeroBased, int velocity, double timestampMs)
+bool PluginProcessor::queueTrackAudition (int channelZeroBased, int velocity, double timestampMs)
 {
     if (auditionDeviceActive.load (std::memory_order_acquire) == 0)
         return false;
@@ -2240,12 +2240,12 @@ std::optional<ksh::PatternRecordingPosition> PluginProcessor::positionForUiTrigg
     return ksh::patternRecordingPosition ((*grids)[static_cast<size_t> (source)], channel, beat, getPatternRecordingQuantizeStrength());
 }
 
-bool PluginProcessor::triggerRowFromUi (int channelZeroBased, int velocity, double timestampMs)
+bool PluginProcessor::triggerTrackFromUi (int channelZeroBased, int velocity, double timestampMs)
 {
     const int vel = ksh::clampInt (velocity, 1, 127);
     if (timestampMs <= 0.0)
         timestampMs = juce::Time::getMillisecondCounterHiRes();
-    const bool auditioned = queueRowAudition (channelZeroBased, vel, timestampMs);
+    const bool auditioned = queueTrackAudition (channelZeroBased, vel, timestampMs);
     const int channelCount = auditionChannelCount.load (std::memory_order_acquire);
     if (channelZeroBased < 0 || channelZeroBased >= channelCount
         || auditionChannelNotes[static_cast<size_t> (channelZeroBased)].load (std::memory_order_acquire) < 0)
@@ -2278,7 +2278,7 @@ bool PluginProcessor::triggerRowFromUi (int channelZeroBased, int velocity, doub
     return auditioned || queued;
 }
 
-bool PluginProcessor::recordPatternRowAtCurrentStep (int channel, int velocity)
+bool PluginProcessor::recordPatternTrackAtCurrentStep (int channel, int velocity)
 {
     if (! isPatternRecordingEnabled())
         return false;
@@ -2292,12 +2292,12 @@ bool PluginProcessor::recordPatternRowAtCurrentStep (int channel, int velocity)
         return false;
 
     std::scoped_lock lock { engineStateMutex };
-    const int row = ksh::clampInt (channel, 0, engine.getChannelCount() - 1);
-    if (engine.channelAt (row).controller || !patternRecordingEdits.armed || patternRecordingEdits.documentEpoch != uiBridge.getDocumentEpoch())
+    const int track = ksh::clampInt (channel, 0, engine.getChannelCount() - 1);
+    if (engine.channelAt (track).controller || !patternRecordingEdits.armed || patternRecordingEdits.documentEpoch != uiBridge.getDocumentEpoch())
         return false;
-    recordPatternCellLocked (source, row, position->step, vel, position->nudge);
-    [[maybe_unused]] const bool monitored = uiRecordingMonitors.try_enqueue ({ patternRecordingSession.load (std::memory_order_acquire), source, row, position->step, position->onsetPpq, generation });
-    [[maybe_unused]] const bool auditioned = queueRowAudition (row, vel);
+    recordPatternCellLocked (source, track, position->step, vel, position->nudge);
+    [[maybe_unused]] const bool monitored = uiRecordingMonitors.try_enqueue ({ patternRecordingSession.load (std::memory_order_acquire), source, track, position->step, position->onsetPpq, generation });
+    [[maybe_unused]] const bool auditioned = queueTrackAudition (track, vel);
     publishPlaybackSnapshotIfChangedLocked();
     engine.flushPreview();
     markDocumentModified();

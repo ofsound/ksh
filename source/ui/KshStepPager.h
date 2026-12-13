@@ -69,16 +69,16 @@ namespace ksh::ui
         const EditorController& controller;
         std::array<Target, Layout::maxStepPages> pages;
         FollowButton follow;
-        struct Row
+        struct Track
         {
             std::bitset<Constants::maxSteps> hits;
             juce::Colour colour;
-            bool operator== (const Row&) const = default;
+            bool operator== (const Track&) const = default;
         };
-        std::array<Row, Constants::maxChannels> rows;
+        std::array<Track, Constants::maxChannels> tracks;
         std::optional<Press> press;
         std::optional<int> pendingClick;
-        int stepCount = 0, rowCount = 0, source = -1, firstPage = 0, visiblePages = 1, pagesPerClick = 1;
+        int stepCount = 0, trackCount = 0, source = -1, firstPage = 0, visiblePages = 1, pagesPerClick = 1;
         uint64_t epoch = 0;
         int playingStep = -1, hovered = -1;
         float loopPulse = 0.0f;

@@ -528,9 +528,9 @@ namespace ksh::ui
         }
     }
 
-    void ProjectBrowser::setRowArea (juce::Rectangle<int> area)
+    void ProjectBrowser::setTrackArea (juce::Rectangle<int> area)
     {
-        if (std::exchange (rowArea, area) != area)
+        if (std::exchange (trackArea, area) != area)
         {
             resized();
             repaint();

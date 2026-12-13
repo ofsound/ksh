@@ -68,7 +68,17 @@ namespace ksh::ui
         tempoButton.setTitle ("Set tempo");
         tempoButton.getProperties().set ("transport", true);
         tempoButton.getProperties().set ("tempoReadout", true);
-        tempoButton.setTooltip ("Click for tempo controls. Double-click to type a BPM. Drag up or down to change it.");
+        tempoButton.setTooltip ("Click for tempo controls. Double-click to type a BPM. Drag or scroll to change it.");
+        tempoButton.onWheel = [this] (int delta)
+        {
+            if (layout.standalone && !tempoScrub && !tempoInput.isVisible())
+                controller.wheelEdit (tempoButton, 0, "Change tempo", [this, delta]
+                {
+                    tempoTaps = {};
+                    const int bpm = juce::roundToInt (controller.processor.getStandaloneTempoBpm());
+                    controller.command ("standalone_tempo", { juce::jlimit (minimumTempoBpm, maximumTempoBpm, bpm + delta) });
+                });
+        };
         tempoButton.onClick = [this] { setTempoOpen (!tempoOpen); };
         tempoButton.pressed = [this] (const juce::MouseEvent& e)
         {
@@ -202,39 +212,39 @@ namespace ksh::ui
         gridLengthDown.onClick = [this] { gridLengthSlider.setValue (gridLengthSlider.getValue() - 1, juce::sendNotificationSync); };
         gridLengthUp.onClick = [this] { gridLengthSlider.setValue (gridLengthSlider.getValue() + 1, juce::sendNotificationSync); };
         metronomeOptions.onClick = [this] { metronomeMenu (metronomeOptions); };
-        for (auto [stepper, label] : { std::pair { &compactRows, "Rows" }, { &rowZoom, "Row zoom" } })
+        for (auto [stepper, label] : { std::pair { &compactTracks, "Tracks" }, { &trackZoom, "Track zoom" } })
         {
             addChildComponent (*stepper);
-            stepper->getProperties().set ("rowCountStepper", true);
+            stepper->getProperties().set ("trackCountStepper", true);
             stepper->setTitle (label);
             stepper->setTextBoxStyle (juce::Slider::TextBoxLeft, true, 92, 40);
-            stepper->textFromValueFunction = [shortLabel = stepper == &rowZoom ? "Zoom" : label] (double value)
+            stepper->textFromValueFunction = [shortLabel = stepper == &trackZoom ? "Zoom" : label] (double value)
             {
                 return juce::String (shortLabel) + " " + juce::String (juce::roundToInt (value));
             };
             stepper->setRange (4, Constants::maxChannels, 1);
         }
-        compactRows.setTooltip ("Set the number of rows available in the grid, pads and generator.");
-        rowZoom.setTooltip ("Set how many rows fit on screen. Scroll to reach the other rows.");
-        compactRows.onValueChange = [this]
+        compactTracks.setTooltip ("Set the number of tracks available in the grid, pads and generator.");
+        trackZoom.setTooltip ("Set how many tracks fit on screen. Scroll to reach the other tracks.");
+        compactTracks.onValueChange = [this]
         {
-            preferredCompactRows = juce::roundToInt (compactRows.getValue());
-            uiPreferences->setValue ("compactRows", preferredCompactRows);
+            preferredCompactTracks = juce::roundToInt (compactTracks.getValue());
+            uiPreferences->setValue ("compactTracks", preferredCompactTracks);
             uiPreferences->saveIfNeeded();
             sync();
         };
-        rowZoom.onValueChange = [this] { setCompactVisibleRows (juce::roundToInt (rowZoom.getValue())); };
-        addChildComponent (rowScroll);
-        rowScroll.setLookAndFeel (&rowScrollLook);
-        rowScroll.setTitle ("Scroll rows");
-        rowScroll.setSingleStepSize (1);
-        rowScroll.addListener (this);
-        grid.scrollRows = [this] (int delta) { scrollGridRows (delta); };
+        trackZoom.onValueChange = [this] { setCompactVisibleTracks (juce::roundToInt (trackZoom.getValue())); };
+        addChildComponent (trackScroll);
+        trackScroll.setLookAndFeel (&trackScrollLook);
+        trackScroll.setTitle ("Scroll tracks");
+        trackScroll.setSingleStepSize (1);
+        trackScroll.addListener (this);
+        grid.scrollTracks = [this] (int delta) { scrollGridTracks (delta); };
         grid.revealKeyboardCell = [this] (Location location)
         {
             if (gridViewport.hasZoomCanvas())
                 gridViewport.resetZoom();
-            layout.firstRow = layout.firstRowToReveal (location.channel);
+            layout.firstTrack = layout.firstTrackToReveal (location.channel);
             if (!layout.stepVisible (location.step))
             {
                 const int target = location.step / Layout::compactStepsPerPage;
@@ -245,9 +255,9 @@ namespace ksh::ui
             else
                 sync();
         };
-        preferredCompactRows = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("compactRows",
-            uiPreferences->getBoolValue ("show16Rows", false) ? Constants::maxChannels : Layout::defaultVisibleRows));
-        preferredCompactZoom = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("iphoneVisibleRows", 8));
+        preferredCompactTracks = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("compactTracks",
+            uiPreferences->getBoolValue ("show16Tracks", false) ? Constants::maxChannels : Layout::defaultVisibleTracks));
+        preferredCompactZoom = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("iphoneVisibleTracks", 8));
         addChildComponent (patternPicker);
         patternPicker.onDismiss = [this]
         {
@@ -267,7 +277,7 @@ namespace ksh::ui
             {
                 controller.clearPattern();
                 confirmPatternClear = false;
-                if (layout.phoneRowControls)
+                if (layout.phoneTrackControls)
                 {
                     returnToPhoneGrid();
                     return;
@@ -304,13 +314,13 @@ namespace ksh::ui
             {
                 noteChooser.dismiss();
                 cancelCompactGestures();
-                patternPicker.open (layout.phoneRowControls);
+                patternPicker.open (layout.phoneTrackControls);
                 sync();
             }
         };
         controls.onClick = [this]
         {
-            const auto firstPage = layout.phoneRowControls ? Panel::view : lastSettingsPanel;
+            const auto firstPage = layout.phoneTrackControls ? Panel::view : lastSettingsPanel;
             showPanel (panel == Panel::none || panel == Panel::generate ? firstPage : Panel::none);
         };
         closePanel.onClick = [this] { showPanel (Panel::none); };
@@ -326,7 +336,7 @@ namespace ksh::ui
         preview.onCopySelection = duplicate.onClick;
         page.onClick = [this]
         {
-            if (layout.phoneRowControls)
+            if (layout.phoneTrackControls)
             {
                 setStepPagerOpen (!stepPagerOverlay.isVisible());
                 return;
@@ -343,7 +353,7 @@ namespace ksh::ui
             tab.onClick = [this, i]
             {
                 const auto destination = static_cast<Panel> (i + static_cast<int> (Panel::project));
-                showPanel (layout.phoneRowControls && destination == Panel::pattern && panel == destination ? Panel::none : destination);
+                showPanel (layout.phoneTrackControls && destination == Panel::pattern && panel == destination ? Panel::none : destination);
             };
         }
         grid.channelSettings = [this] (int channel)
@@ -378,7 +388,7 @@ namespace ksh::ui
         channelNote.maximum = 127;
         channelNote.format = [this] (int note)
         {
-            return controller.isControllerRow (selectedChannel) ? "CC " + juce::String (note)
+            return controller.isControllerTrack (selectedChannel) ? "CC " + juce::String (note)
                 : juce::MidiMessage::getMidiNoteName (note, true, true, 4) + " / " + juce::String (note);
         };
         channelNote.onChoose = [this]
@@ -400,8 +410,8 @@ namespace ksh::ui
         channelDirection.setTitle ("Playback direction");
         channelDirection.setTooltip ("Tap to advance to the next playback direction.");
         channelDirection.onClick = [this] { grid.advanceDirection (selectedChannel); };
-        channelSolo.setTitle ("Row solo");
-        channelSolo.setTooltip ("Hold Select while tapping to add or remove this row from the solo group.");
+        channelSolo.setTitle ("Track solo");
+        channelSolo.setTooltip ("Hold Select while tapping to add or remove this track from the solo group.");
         channelSolo.onClick = [this] { controller.toggleSolo (selectedChannel, controller.useHeldSelect()); };
         addChildComponent (channelClear);
         for (auto* button : { &channelDirection, &channelSolo, &channelClear })
@@ -412,7 +422,7 @@ namespace ksh::ui
         {
             if (!channelClearFlash.confirm())
                 return;
-            controller.clearRow (selectedChannel);
+            controller.clearTrack (selectedChannel);
             if (layout.compactOnPhone)
                 showPanel (Panel::none);
         };
@@ -422,7 +432,7 @@ namespace ksh::ui
     {
         const bool onPhone = compact && phone;
         const bool auv3 = controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
-        const bool tabletPlugin = !phone && layout.touchRows && auv3;
+        const bool tabletPlugin = !phone && layout.touchTracks && auv3;
         const bool usePhoneLayout = onPhone || (compact && tabletPlugin);
         const bool fullTablet = !compact && tabletPlugin;
         constexpr float wideVelocityViewport = 820.0f;
@@ -430,7 +440,7 @@ namespace ksh::ui
             && (viewportWidth > 0.0f ? viewportWidth : static_cast<float> (width)) >= wideVelocityViewport;
         const bool hadCycleStrip = layout.showsGridCycleStrip();
         layout.compactViewportScale = viewportScale;
-        if (layout.compact == compact && layout.phoneRowControls == usePhoneLayout && layout.compactOnPhone == onPhone
+        if (layout.compact == compact && layout.phoneTrackControls == usePhoneLayout && layout.compactOnPhone == onPhone
             && fullTabletPlugin == fullTablet)
         {
             if (compact && (juce::roundToInt (layout.compactWidth) != width || juce::roundToInt (layout.compactHeight) != height
@@ -453,14 +463,14 @@ namespace ksh::ui
             patternPicker.dismiss();
         trackColourPopup.reset();
         trackColourContent.reset();
-        if (layout.phoneRowControls && !usePhoneLayout)
+        if (layout.phoneTrackControls && !usePhoneLayout)
             for (auto* control : getChildren())
                 setPhoneHeaderFaded (*control, false);
         layout.compact = compact;
         if (!compact)
             setGridLengthOpen (false);
         layout.wideCompactVelocity = wideVelocity;
-        layout.phoneRowControls = usePhoneLayout;
+        layout.phoneTrackControls = usePhoneLayout;
         page.getProperties().set ("stepPagerTrigger", usePhoneLayout);
         page.openSettingsOnHold = !usePhoneLayout;
         page.showSettings = usePhoneLayout ? std::function<void()>() : [this] { toggleStepFollow(); };
@@ -469,7 +479,7 @@ namespace ksh::ui
         if (usePhoneLayout)
             stepPager.setVisible (false);
         setCompactGridZen (usePhoneLayout && layout.compactGridZen);
-        rowScroll.setAutoHide (!usePhoneLayout);
+        trackScroll.setAutoHide (!usePhoneLayout);
         if (showingPhoneNoteChooser())
             selectedChannel = noteChooserChannel;
         noteChooser.setMenuPage (usePhoneLayout);
@@ -518,17 +528,18 @@ namespace ksh::ui
         styleMenuButton (colorPresets, phoneMenu::palette);
         styleMenuButton (cellDisplay, phoneMenu::values, "Show values");
         styleMenuButton (transparentInspector, phoneMenu::eye);
-        styleMenuButton (rowOrder, phoneMenu::rows);
-        styleMenuButton (show16Rows, phoneMenu::grid);
+        styleMenuButton (trackOrder, phoneMenu::tracks);
+        styleMenuButton (show16Tracks, phoneMenu::grid);
         styleMenuButton (lockScale, phoneMenu::lock);
         styleMenuButton (useTestKit, phoneMenu::twoNotes);
+        styleMenuButton (moduleButton, phoneMenu::values);
         styleMenuButton (compactAccent, phoneMenu::palette);
         styleMenuButton (metronomeOptions, phoneMenu::metronome, "Metronome sound");
         styleMenuButton (midiOutput, phoneMenu::midi, "MIDI");
         midiOutput.getProperties().set ("phoneMenuTab", usePhoneLayout);
-        for (auto* stepper : { &compactRows, &rowZoom })
+        for (auto* stepper : { &compactTracks, &trackZoom })
         {
-            stepper->getProperties().set ("phoneRowStepper", usePhoneLayout);
+            stepper->getProperties().set ("phoneTrackStepper", usePhoneLayout);
             stepper->setTextBoxStyle (juce::Slider::TextBoxLeft, true, usePhoneLayout ? 64 : 92, 40);
         }
         for (auto* button : { &compactPattern, &panelTabs[1] })
@@ -544,8 +555,8 @@ namespace ksh::ui
         metronome.showSettings = usePhoneLayout ? std::function<void()>() : [this] { metronomeMenu (metronome); };
         metronome.setTooltip (usePhoneLayout ? "Toggle metronome" : "Right-click or hold for metronome settings");
         chanceLayer.setButtonText (usePhoneLayout ? "Prob" : "Chance");
-        layout.compactVisibleRows = preferredCompactZoom;
-        layout.firstRow = layout.reverseRows ? layout.maxFirstRow() : 0;
+        layout.compactVisibleTracks = preferredCompactZoom;
+        layout.firstTrack = layout.reverseTracks ? layout.maxFirstTrack() : 0;
         layout.compactWidth = static_cast<float> (width);
         layout.compactHeight = static_cast<float> (height);
         layout.firstStep = 0;
@@ -580,7 +591,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &show16Rows, &lockScale, &useTestKit, &transparentInspector, &compactRows, &rowZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &show16Tracks, &lockScale, &useTestKit, &moduleButton, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -592,45 +603,45 @@ namespace ksh::ui
         sync();
     }
 
-    void NativeEditor::setCompactVisibleRows (int count)
+    void NativeEditor::setCompactVisibleTracks (int count)
     {
         if (!layout.compact)
             return;
         cancelCompactGestures();
         noteChooser.dismiss();
-        const int previousVisibleRows = layout.visibleRows();
+        const int previousVisibleTracks = layout.visibleTracks();
         preferredCompactZoom = juce::jlimit (4, Constants::maxChannels, count);
-        layout.compactVisibleRows = juce::jmin (preferredCompactZoom, juce::jmax (4, layout.channels));
-        if (layout.reverseRows)
-            layout.firstRow += previousVisibleRows - layout.visibleRows();
-        uiPreferences->setValue ("iphoneVisibleRows", preferredCompactZoom);
+        layout.compactVisibleTracks = juce::jmin (preferredCompactZoom, juce::jmax (4, layout.channels));
+        if (layout.reverseTracks)
+            layout.firstTrack += previousVisibleTracks - layout.visibleTracks();
+        uiPreferences->setValue ("iphoneVisibleTracks", preferredCompactZoom);
         uiPreferences->saveIfNeeded();
         sync();
     }
 
-    void NativeEditor::scrollGridRows (int delta)
+    void NativeEditor::scrollGridTracks (int delta)
     {
         if (gridViewport.hasZoomCanvas())
             return;
-        const int next = juce::jlimit (0, layout.maxFirstRow(), layout.firstRow + delta);
-        if (next == layout.firstRow)
+        const int next = juce::jlimit (0, layout.maxFirstTrack(), layout.firstTrack + delta);
+        if (next == layout.firstTrack)
             return;
         cancelCompactGestures();
         noteChooser.dismiss();
-        layout.firstRow = next;
+        layout.firstTrack = next;
         sync();
     }
 
     void NativeEditor::scrollBarMoved (juce::ScrollBar* bar, double start)
     {
-        if (bar == &rowScroll)
-            scrollGridRows (juce::roundToInt (start) - layout.firstRow);
+        if (bar == &trackScroll)
+            scrollGridTracks (juce::roundToInt (start) - layout.firstTrack);
     }
 
-    void NativeEditor::RowScrollBar::mouseDown (const juce::MouseEvent& event)
+    void NativeEditor::TrackScrollBar::mouseDown (const juce::MouseEvent& event)
     {
         auto& gridLayout = editor.layout;
-        if (gridLayout.phoneRowControls && event.mods.isLeftButtonDown() && !event.mods.isPopupMenu())
+        if (gridLayout.phoneTrackControls && event.mods.isLeftButtonDown() && !event.mods.isPopupMenu())
         {
             const bool twice = event.getNumberOfClicks() > 1;
             if (!twice)
@@ -650,34 +661,34 @@ namespace ksh::ui
     void NativeEditor::setCompactGridZen (bool enabled)
     {
         layout.compactGridZen = enabled;
-        rowScroll.setTooltip (!layout.phoneRowControls ? juce::String()
+        trackScroll.setTooltip (!layout.phoneTrackControls ? juce::String()
                               : enabled ? "Tap to show the header and inspector" : "Double-tap to expand the grid");
     }
 
-    void NativeEditor::RowScrollLookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int width, int height,
+    void NativeEditor::TrackScrollLookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int width, int height,
                                                           bool vertical, int thumbStart, int thumbSize, bool hovered, bool pressed)
     {
         juce::LookAndFeel_V4::drawScrollbar (g, bar, x + artworkInset, y, juce::jmin (artworkWidth, width), height,
                                             vertical, thumbStart, thumbSize, hovered, pressed);
     }
 
-    int NativeEditor::RowScrollLookAndFeel::getMinimumScrollbarThumbSize (juce::ScrollBar& bar)
+    int NativeEditor::TrackScrollLookAndFeel::getMinimumScrollbarThumbSize (juce::ScrollBar& bar)
     {
         return 2 * juce::jmin (artworkWidth, bar.getHeight());
     }
 
-    void NativeEditor::layoutRowScroll()
+    void NativeEditor::layoutTrackScroll()
     {
-        const int padding = layout.rowEndPadding();
-        const int width = padding + (layout.compact ? Layout::compactRowClearTrailingGap : 0);
-        rowScrollLook.artworkWidth = juce::jmin (Layout::rowScrollWidth, padding);
-        const int clearInkInset = (Layout::rowClearWidth - 20) / 2;
-        rowScrollLook.artworkInset = layout.compact ? (width - rowScrollLook.artworkWidth) / 2
-                                                   : (width - rowScrollLook.artworkWidth - clearInkInset) / 2;
+        const int padding = layout.trackEndPadding();
+        const int width = padding + (layout.compact ? Layout::compactTrackClearTrailingGap : 0);
+        trackScrollLook.artworkWidth = juce::jmin (Layout::trackScrollWidth, padding);
+        const int clearInkInset = (Layout::trackClearWidth - 20) / 2;
+        trackScrollLook.artworkInset = layout.compact ? (width - trackScrollLook.artworkWidth) / 2
+                                                   : (width - trackScrollLook.artworkWidth - clearInkInset) / 2;
         const int top = juce::roundToInt (layout.gridY() + layout.cellsY());
         const int bottom = juce::roundToInt (layout.gridY() + layout.cellsY()
-                                           + (layout.visibleRows() - 1) * layout.rowHeight() + layout.cellHeight());
-        rowScroll.setBounds (gridViewport.getRight() - width, top, width, bottom - top);
+                                           + (layout.visibleTracks() - 1) * layout.trackHeight() + layout.cellHeight());
+        trackScroll.setBounds (gridViewport.getRight() - width, top, width, bottom - top);
     }
 
     void NativeEditor::cancelCompactGestures()
@@ -737,21 +748,21 @@ namespace ksh::ui
         if (state == midiMenuState)
             return;
         midiMenuState = std::move (state);
-        midiMenuRows.clear();
+        midiMenuItems.clear();
         for (size_t i = 0; i < midiMenuState.size(); ++i)
         {
             const auto& [label, heading, enabled, checked] = midiMenuState[i];
             if (heading)
             {
                 auto* title = new juce::Label ({}, label);
-                midiMenuRows.add (title);
+                midiMenuItems.add (title);
                 title->setFont (font (15, true));
                 title->setColour (juce::Label::textColourId, Palette::muted);
                 midiMenuContents.addAndMakeVisible (title);
                 continue;
             }
             auto* button = new juce::TextButton (checked ? juce::String::fromUTF8 ("✓  ") + label : label);
-            midiMenuRows.add (button);
+            midiMenuItems.add (button);
             button->setTitle (label);
             button->getProperties().set ("controlButtonFontSize", 16.0f);
             button->setToggleState (checked, juce::dontSendNotification);
@@ -787,7 +798,7 @@ namespace ksh::ui
                 column = 1;
             auto& top = y[static_cast<size_t> (column)];
             const int height = heading ? 28 : 42;
-            midiMenuRows[static_cast<int> (i)]->setBounds (padding + column * (columnWidth + columnGap), top, columnWidth, height);
+            midiMenuItems[static_cast<int> (i)]->setBounds (padding + column * (columnWidth + columnGap), top, columnWidth, height);
             top += height + 6;
         }
         midiMenuContents.setSize (width, juce::jmax (midiMenuViewport.getHeight(), juce::jmax (y[0], y[1]) + padding));
@@ -795,7 +806,7 @@ namespace ksh::ui
 
     bool NativeEditor::phonePatternPanel() const
     {
-        return layout.phoneRowControls && panel == Panel::pattern;
+        return layout.phoneTrackControls && panel == Panel::pattern;
     }
 
     void NativeEditor::ChannelOverlay::mouseDown (const juce::MouseEvent& event)
@@ -808,7 +819,7 @@ namespace ksh::ui
     {
         {
             const juce::Graphics::ScopedSaveState clip (g);
-            for (const auto& opener : rowOpeners)
+            for (const auto& opener : trackOpeners)
                 g.excludeClipRegion (opener);
             g.fillAll (juce::Colours::black.withAlpha (0.65f));
         }
@@ -818,7 +829,7 @@ namespace ksh::ui
 
     void NativeEditor::returnToPhoneGrid()
     {
-        if (layout.phoneRowControls)
+        if (layout.phoneTrackControls)
         {
             showPads.setToggleState (false, juce::dontSendNotification);
             showPanel (Panel::none);
@@ -844,7 +855,7 @@ namespace ksh::ui
     void NativeEditor::setStepPagerOpen (bool open)
     {
         if (open == stepPagerOverlay.isVisible()
-            || (open && (!layout.phoneRowControls || layout.stepPageCount() <= 1 || !page.isVisible())))
+            || (open && (!layout.phoneTrackControls || layout.stepPageCount() <= 1 || !page.isVisible())))
             return;
         if (open)
         {
@@ -921,16 +932,16 @@ namespace ksh::ui
                                 .constrainedWithin (getLocalBounds().reduced (8));
         tempoOverlay.outline = popupPanelOutline (tempoOverlay.card.toFloat().reduced (0.5f), wide ? 10.0f : 8.0f,
                                                   tempoOverlay.triggerBounds.toFloat());
-        auto controlsRow = tempoOverlay.card.reduced (inset);
-        const auto tapRow = controlsRow.removeFromBottom (target);
+        auto controlsLine = tempoOverlay.card.reduced (inset);
+        const auto tapLine = controlsLine.removeFromBottom (target);
         tapTempo.getProperties().set ("controlButtonFontSize", target >= 60 ? 19.0f : 16.0f);
-        tapTempo.setBounds (tapRow.withSizeKeepingCentre (2 * target, target));
-        controlsRow.removeFromBottom (gap);
-        tempoDown.setBounds (controlsRow.removeFromLeft (target));
-        tempoUp.setBounds (controlsRow.removeFromRight (target));
+        tapTempo.setBounds (tapLine.withSizeKeepingCentre (2 * target, target));
+        controlsLine.removeFromBottom (gap);
+        tempoDown.setBounds (controlsLine.removeFromLeft (target));
+        tempoUp.setBounds (controlsLine.removeFromRight (target));
         tempoFader.getProperties().set ("wideTempoFader", wide);
-        tempoFader.setBounds (controlsRow.reduced (10, 0));
-        tempoInput.setBounds (controlsRow.withSizeKeepingCentre (96, target));
+        tempoFader.setBounds (controlsLine.reduced (10, 0));
+        tempoInput.setBounds (controlsLine.withSizeKeepingCentre (96, target));
         tempoOverlay.repaint();
     }
 
@@ -968,10 +979,10 @@ namespace ksh::ui
         gridLengthOverlay.card = juce::Rectangle<int> (anchor.getCentreX() - width / 2, anchor.getBottom() + 10, width, height)
                                      .constrainedWithin (menuBounds.reduced (8));
         gridLengthOverlay.outline = popupPanelOutline (gridLengthOverlay.card.toFloat().reduced (0.5f), 8.0f, anchor.toFloat());
-        auto row = gridLengthOverlay.card.reduced (14);
-        gridLengthDown.setBounds (row.removeFromLeft (target).withTrimmedTop (36).withHeight (target));
-        gridLengthUp.setBounds (row.removeFromRight (target).withTrimmedTop (36).withHeight (target));
-        gridLengthSlider.setBounds (row.reduced (10, 0));
+        auto controlsArea = gridLengthOverlay.card.reduced (14);
+        gridLengthDown.setBounds (controlsArea.removeFromLeft (target).withTrimmedTop (36).withHeight (target));
+        gridLengthUp.setBounds (controlsArea.removeFromRight (target).withTrimmedTop (36).withHeight (target));
+        gridLengthSlider.setBounds (controlsArea.reduced (10, 0));
         gridLengthOverlay.repaint();
     }
 
@@ -1026,7 +1037,8 @@ namespace ksh::ui
     {
         selectedChannel = juce::jlimit (0, layout.channels - 1, selectedChannel);
         const auto& channel = controller.state.playback.channels[static_cast<size_t> (selectedChannel)];
-        const juce::String caption = channel.controller ? "MIDI CC" : "MIDI note";
+        channelNote.setSoundName (channel.sound.enabled ? channel.sound.name() : "");
+        const juce::String caption = channel.sound.enabled ? "Sound" : channel.controller ? "MIDI CC" : "MIDI note";
         if (channelNote.caption != caption)
         {
             channelNote.caption = caption;
@@ -1056,7 +1068,7 @@ namespace ksh::ui
 
     bool NativeEditor::showingCompactPadPreview() const
     {
-        return layout.phoneRowControls && !layout.compactGridZen && panel == Panel::none && showingRecordingPads()
+        return layout.phoneTrackControls && !layout.compactGridZen && panel == Panel::none && showingRecordingPads()
             && !patternPicker.isVisible() && !showingPhoneNoteChooser();
     }
 
@@ -1097,14 +1109,14 @@ namespace ksh::ui
         const auto& playback = controller.state.playback;
         const int beatStride = Layout::beatAccentStride (playback.beatsPerStep);
         const int source = controller.source();
-        for (int row = 0; row < layout.channels; ++row)
+        for (int track = 0; track < layout.channels; ++track)
         {
-            const int channel = layout.channelForRow (row);
+            const int channel = layout.channelForTrack (track);
             const auto index = static_cast<size_t> (channel);
             const auto loop = controller.loop (channel);
             const bool muted = source >= 0 && playback.sourceChannelMutes[static_cast<size_t> (source)][index];
             const auto colour = Palette::channel (channel, controller.drumColors);
-            const float y = tracks.getY() + static_cast<float> (row) * trackHeight;
+            const float y = tracks.getY() + static_cast<float> (track) * trackHeight;
             g.setColour (colour.withAlpha (muted ? 0.28f : 0.75f));
             g.fillRoundedRectangle (14.0f, y + 1.0f, 12.0f, trackHeight - 2.0f, 1.0f);
             if (jamTarget)
@@ -1166,6 +1178,8 @@ namespace ksh::ui
                 else
                     setGridLengthOpen (false);
             }
+            if (moduleView.isVisible())
+                visible.push_back (&moduleView);
             if (projectBrowser.isVisible())
                 visible.push_back (&projectBrowser);
             if (noteChooser.isVisible())
@@ -1201,7 +1215,7 @@ namespace ksh::ui
             component.setBounds (x, y, width, height);
             visible.push_back (&component);
         };
-        const bool phone = layout.phoneRowControls;
+        const bool phone = layout.phoneTrackControls;
         const bool projectDialog = isProjectDialogOpen();
         if (projectDialog && phone)
         {
@@ -1211,23 +1225,23 @@ namespace ksh::ui
         if (railWidth != 0)
         {
             constexpr int gap = 4, columns = 2;
-            const int patternRows = static_cast<int> (patterns.size()) / columns;
-            const int rowCount = patternRows + 1;
-            const int availableHeight = getHeight() - patternRows * gap;
+            const int patternLines = static_cast<int> (patterns.size()) / columns;
+            const int lineCount = patternLines + 1;
+            const int availableHeight = getHeight() - patternLines * gap;
             const int buttonWidth = (railWidth - 2 * gap) / columns;
-            const auto rowTop = [=] (int row) { return row * availableHeight / rowCount + row * gap; };
+            const auto lineTop = [=] (int line) { return line * availableHeight / lineCount + line * gap; };
             for (int i = 0; i < static_cast<int> (patterns.size()); ++i)
             {
-                const int row = i % patternRows;
-                const int x = gridAreaWidth + gap + (i / patternRows) * (buttonWidth + gap);
-                place (patterns[static_cast<size_t> (i)], x, rowTop (row), buttonWidth, rowTop (row + 1) - rowTop (row) - gap);
+                const int line = i % patternLines;
+                const int x = gridAreaWidth + gap + (i / patternLines) * (buttonWidth + gap);
+                place (patterns[static_cast<size_t> (i)], x, lineTop (line), buttonWidth, lineTop (line + 1) - lineTop (line) - gap);
             }
-            const int muteTop = rowTop (patternRows);
+            const int muteTop = lineTop (patternLines);
             place (mutePattern, gridAreaWidth + gap, muteTop, railWidth - gap, getHeight() - muteTop);
         }
         const bool phoneChooser = !projectDialog && showingPhoneNoteChooser();
-        const bool rowSettings = showingPhoneChannelSettings();
-        const bool gridHeader = projectDialog || phoneChooser || rowSettings || panel == Panel::none || panel == Panel::generate;
+        const bool trackSettings = showingPhoneChannelSettings();
+        const bool gridHeader = projectDialog || phoneChooser || trackSettings || panel == Panel::none || panel == Panel::generate;
         const bool patternOpen = !projectDialog && phonePatternPanel();
         const bool menuOpen = !projectDialog && phone && !patternOpen && panel >= Panel::project && panel <= Panel::midi;
         auto& patternButton = panelTabs[1];
@@ -1236,7 +1250,7 @@ namespace ksh::ui
         const int toolbarHeight = Layout::compactHeaderHeight - 2 * toolbarInset;
         const int headerBottom = layout.compactHeaderBottom();
         for (int channel = 0; channel < Constants::maxChannels; ++channel)
-            grid.rowSettingsButton (channel).setToggleState (rowSettings && selectedChannel == channel, juce::dontSendNotification);
+            grid.trackSettingsButton (channel).setToggleState (trackSettings && selectedChannel == channel, juce::dontSendNotification);
         controls.setToggleState (menuOpen, juce::dontSendNotification);
         generate.setToggleState (panel == Panel::generate, juce::dontSendNotification);
         if (phone)
@@ -1399,7 +1413,7 @@ namespace ksh::ui
             {
                 if (!projectDialog && panel == Panel::generate)
                     place (randomPanel, 0, inspectorY, gridAreaWidth, Layout::compactInspectorHeight);
-                else if (!projectDialog && !rowSettings && showingRecordingPads())
+                else if (!projectDialog && !trackSettings && showingRecordingPads())
                 {
                     place (recordingStrip, 0, inspectorY, gridAreaWidth, Layout::compactInspectorHeight);
                     layoutRecordingPads();
@@ -1417,20 +1431,20 @@ namespace ksh::ui
                 place (zoomSelection, 4, 2, 42, 36);
             if (showJamRoll)
                 place (jamInputRoll, gridBounds.getX(), gridBounds.getY(), gridBounds.getWidth(), gridBounds.getHeight());
-            if (layout.phoneRowControls || layout.maxFirstRow() > 0)
+            if (layout.phoneTrackControls || layout.maxFirstTrack() > 0)
             {
-                layoutRowScroll();
-                visible.push_back (&rowScroll);
+                layoutTrackScroll();
+                visible.push_back (&trackScroll);
             }
-            if (rowSettings)
+            if (trackSettings)
             {
                 const auto area = gridViewport.getBounds();
-                const auto& opener = grid.rowSettingsButton (selectedChannel);
-                channelOverlay.rowOpeners.clear();
-                for (int row = layout.firstRow; row <= layout.lastVisibleRow(); ++row)
+                const auto& opener = grid.trackSettingsButton (selectedChannel);
+                channelOverlay.trackOpeners.clear();
+                for (int track = layout.firstTrack; track <= layout.lastVisibleTrack(); ++track)
                 {
-                    const auto& button = grid.rowSettingsButton (layout.channelForRow (row));
-                    channelOverlay.rowOpeners.add (gridViewport.getLocalArea (&button, button.getLocalBounds()));
+                    const auto& button = grid.trackSettingsButton (layout.channelForTrack (track));
+                    channelOverlay.trackOpeners.add (gridViewport.getLocalArea (&button, button.getLocalBounds()));
                 }
                 channelOverlay.card = area.withZeroOrigin().reduced (8, 4).withLeft (opener.getRight() + 12);
                 channelOverlay.setBounds (area);
@@ -1460,7 +1474,7 @@ namespace ksh::ui
                 settingsArea.removeFromTop (8);
                 placeControl (channelSolo, settingsArea.removeFromTop (44));
                 settingsArea.removeFromTop (8);
-                if (layout.clearInRowSettings())
+                if (layout.clearInTrackSettings())
                 {
                     channelClear.setEnabled (controller.source() >= 0);
                     placeControl (channelClear, settingsArea.removeFromTop (44));
@@ -1525,18 +1539,21 @@ namespace ksh::ui
             case Panel::view:
                 place (dc, 28, 130, 168, 48);
                 place (cellDisplay, 212, 130, 168, 48);
-                place (rowOrder, 396, 130, 168, 48);
+                place (trackOrder, 396, 130, 168, 48);
                 place (compactAccent, 580, 130, 206, 48);
                 if (!layout.usesTouchInspector())
                     place (modifierToggle, 28, 224, 208, 44);
-                place (compactRows, 255, 224, 150, 44);
-                place (rowZoom, 418, 224, 150, 44);
+                place (compactTracks, 255, 224, 150, 44);
+                place (trackZoom, 418, 224, 150, 44);
                 place (lockScale, 580, 224, 180, 44);
                 place (transparentInspector, 28, 292, 208, 44);
                 place (recordOptions, 580, 292, 206, 44);
                 place (colorPresets, 28, 342, 208, 44);
                 if (controller.processor.hasTestKitAudio())
+                {
                     place (useTestKit, 255, 342, 208, 44);
+                    place (moduleButton, 480, 342, 306, 44);
+                }
                 if (layout.standalone && (controller.processor.showStandaloneMidiOutputMenu || controller.processor.standaloneMidiMenuItems))
                     place (midiOutput, 255, 292, 300, 44);
                 break;
@@ -1572,7 +1589,7 @@ namespace ksh::ui
             component.setBounds (bounds);
             visible.push_back (&component);
         };
-        auto row = [&place] (juce::Rectangle<int> bounds, std::initializer_list<juce::Component*> components)
+        auto placeLine = [&place] (juce::Rectangle<int> bounds, std::initializer_list<juce::Component*> components)
         {
             const int count = static_cast<int> (components.size());
             const int available = bounds.getWidth() - 8 * (count - 1);
@@ -1588,9 +1605,9 @@ namespace ksh::ui
         if (!phonePatternPanel())
         {
             if (layout.standalone && (controller.processor.showStandaloneMidiOutputMenu || controller.processor.standaloneMidiMenuItems))
-                row (menu.tabs, { &panelTabs[0], &panelTabs[2], &panelTabs[3], &midiOutput, &panelTabs[4] });
+                placeLine (menu.tabs, { &panelTabs[0], &panelTabs[2], &panelTabs[3], &midiOutput, &panelTabs[4] });
             else
-                row (menu.tabs, { &panelTabs[0], &panelTabs[2], &panelTabs[3], &panelTabs[4] });
+                placeLine (menu.tabs, { &panelTabs[0], &panelTabs[2], &panelTabs[3], &panelTabs[4] });
         }
         for (size_t i = 0; i < panelTabs.size(); ++i)
             panelTabs[i].setToggleState (panel == static_cast<Panel> (static_cast<int> (Panel::project) + static_cast<int> (i)), juce::dontSendNotification);
@@ -1600,15 +1617,15 @@ namespace ksh::ui
         auto leftControls = PhoneMenuLayout::controls (menu.left, topInset);
         auto rightControls = PhoneMenuLayout::controls (menu.right, topInset);
         constexpr int buttonHeight = 48;
-        constexpr int rowStride = 58;
+        constexpr int lineStride = 58;
         switch (panel)
         {
             case Panel::project:
                 place (projectHeader, leftControls.withHeight (68));
-                row (leftControls.withTrimmedTop (82).withHeight (buttonHeight),
+                placeLine (leftControls.withTrimmedTop (82).withHeight (buttonHeight),
                      { &projectButtons[3], &projectButtons[4] });
-                row (rightControls.withHeight (buttonHeight), { &projectButtons[0], &projectButtons[1] });
-                row (rightControls.withTrimmedTop (rowStride).withHeight (buttonHeight), { &projectButtons[2], &projectButtons[5] });
+                placeLine (rightControls.withHeight (buttonHeight), { &projectButtons[0], &projectButtons[1] });
+                placeLine (rightControls.withTrimmedTop (lineStride).withHeight (buttonHeight), { &projectButtons[2], &projectButtons[5] });
                 break;
             case Panel::pattern:
             {
@@ -1622,28 +1639,32 @@ namespace ksh::ui
                 break;
             }
             case Panel::feel:
-                row (leftControls.withHeight (80), { &swing, &subdivision });
-                row (rightControls.withHeight (80), { &velocityHumanize, &timingHumanize });
+                placeLine (leftControls.withHeight (80), { &swing, &subdivision });
+                placeLine (rightControls.withHeight (80), { &velocityHumanize, &timingHumanize });
                 place (showSwing, leftControls.withTrimmedTop (100).withHeight (buttonHeight));
                 break;
             case Panel::view:
             {
-                place (lockScale, leftControls.removeFromTop (rowStride).withHeight (buttonHeight));
+                const auto firstLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
+                if (controller.processor.hasTestKitAudio())
+                    placeLine (firstLine, { &lockScale, &useTestKit });
+                else
+                    place (lockScale, firstLine);
                 if (layout.standalone)
                 {
-                    auto metronomeRow = leftControls.removeFromTop (rowStride).withHeight (buttonHeight);
-                    place (metronome, metronomeRow.removeFromLeft (buttonHeight));
-                    place (metronomeOptions, metronomeRow.withTrimmedLeft (8));
+                    auto metronomeLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
+                    place (metronome, metronomeLine.removeFromLeft (buttonHeight));
+                    place (metronomeOptions, metronomeLine.withTrimmedLeft (8));
                 }
                 if (controller.processor.hasTestKitAudio())
-                    place (useTestKit, leftControls.withHeight (buttonHeight));
+                    place (moduleButton, leftControls.withHeight (buttonHeight));
                 place (recordOptions, menu.left.reduced (14).removeFromBottom (buttonHeight));
 
-                row (rightControls.removeFromTop (rowStride).withHeight (buttonHeight), { &compactRows, &rowZoom });
-                row (rightControls.removeFromTop (rowStride).withHeight (buttonHeight), { &dc, &cellDisplay });
-                auto appearance = rightControls.removeFromTop (rowStride).withHeight (buttonHeight);
+                placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &compactTracks, &trackZoom });
+                placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &dc, &cellDisplay });
+                auto appearance = rightControls.removeFromTop (lineStride).withHeight (buttonHeight);
                 place (colorPresets, appearance.removeFromRight (112));
-                place (rowOrder, appearance.withTrimmedRight (8));
+                place (trackOrder, appearance.withTrimmedRight (8));
                 place (transparentInspector, rightControls.withHeight (buttonHeight));
                 break;
             }
@@ -1706,18 +1727,18 @@ namespace ksh::ui
             {
                 const auto brand = menu.aboutBrandColumn();
                 surface (g, body);
-                text (g, "MIDI step sequencer  /  v" + juce::String (VERSION),
+                text (g, "MIDI step sequencer",
                       brand.withY (brand.getCentreY() + 52).withHeight (26), 14, Palette::muted);
 
                 const auto motif = body.withTrimmedLeft (brand.getWidth()).reduced (28, 42);
                 const float width = motif.getWidth() / 16.0f;
                 const float height = motif.getHeight() / 8.0f;
-                for (int row = 0; row < 8; ++row)
+                for (int track = 0; track < 8; ++track)
                     for (int step = 0; step < 16; ++step)
                     {
-                        const bool hit = (step + row * 3) % (row % 3 + 4) == 0;
-                        g.setColour (hit ? Palette::channel (row).withAlpha (0.72f) : Palette::app.withAlpha (0.58f));
-                        g.fillRoundedRectangle (motif.getX() + step * width + 2, motif.getY() + row * height + 2, width - 4, height - 4, 2);
+                        const bool hit = (step + track * 3) % (track % 3 + 4) == 0;
+                        g.setColour (hit ? Palette::channel (track).withAlpha (0.72f) : Palette::app.withAlpha (0.58f));
+                        g.fillRoundedRectangle (motif.getX() + step * width + 2, motif.getY() + track * height + 2, width - 4, height - 4, 2);
                     }
                 break;
             }

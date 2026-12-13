@@ -9,19 +9,19 @@ namespace ksh
 struct JamHit
 {
     double timestampMs = 0.0;
-    int row = 0;
+    int track = 0;
     int velocity = 100;
-    int pitch = -1; // MIDI input supplies a pitch. Pads and drum keys supply a row.
+    int pitch = -1; // MIDI input supplies a pitch. Pads and drum keys supply a track.
 };
 
-struct JamRow
+struct JamTrack
 {
     int pitch = -1;
     int hitsInOtherPatterns = 0;
     bool controller = false;
 };
 
-using JamRows = std::array<JamRow, Constants::maxChannels>;
+using JamTracks = std::array<JamTrack, Constants::maxChannels>;
 
 struct JamTake
 {
@@ -45,10 +45,10 @@ struct JamTake
     int droppedHits = 0;
     int droppedPitches = 0;
     std::optional<Swing> swing;
-    [[nodiscard]] int requiredRows() const;
+    [[nodiscard]] int requiredTracks() const;
 };
 
 /** Hits use one monotonic clock. The finish press marks the next downbeat. */
 [[nodiscard]] std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, double previousTempo,
-                                                    int swing, int swingSubdivision, int quantizeStrength = 0, const JamRows& = {});
+                                                    int swing, int swingSubdivision, int quantizeStrength = 0, const JamTracks& = {});
 }

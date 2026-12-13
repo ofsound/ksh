@@ -74,7 +74,7 @@ TEST_CASE ("Jam infers one to four bars of a free performance", "[plugin][jam]")
     CHECK (take->pattern[2][2].nudge == 7);
 }
 
-TEST_CASE ("Jam reads steady single-row taps as quarter notes", "[plugin][jam]")
+TEST_CASE ("Jam reads steady single-track taps as quarter notes", "[plugin][jam]")
 {
     const int bars = GENERATE (1, 2, 3, 4);
     constexpr double start = 1000.0, quarter = 750.0;
@@ -170,12 +170,12 @@ TEST_CASE ("Jam captures pad and MIDI hits while stopped and replaces one patter
     CHECK_FALSE (processor.pollJamCapture());
     processor.setStandaloneTransportPlaying (true);
     CHECK_FALSE (processor.isStandaloneTransportPlaying());
-    REQUIRE (processor.triggerRowFromUi (0, 113));
+    REQUIRE (processor.triggerTrackFromUi (0, 113));
     const double t = PluginProcessorTestPeer::jamFirstHitTime (processor);
     const auto channels = processor.engineStateSnapshot().channels;
-    const auto hit = [&] (int row, double time, int velocity)
+    const auto hit = [&] (int track, double time, int velocity)
     {
-        auto midi = juce::MidiMessage::noteOn (1, channels[static_cast<size_t> (row)].note, static_cast<juce::uint8> (velocity));
+        auto midi = juce::MidiMessage::noteOn (1, channels[static_cast<size_t> (track)].note, static_cast<juce::uint8> (velocity));
         midi.setTimeStamp ((t + time) / 1000.0);
         processor.captureStandaloneMidiInput (midi);
     };
@@ -218,7 +218,7 @@ TEST_CASE ("Jam captures pad and MIDI hits while stopped and replaces one patter
     CHECK (processor.getStandaloneTempoBpm() == Catch::Approx (120.0).margin (1.0));
 }
 
-TEST_CASE ("Jam captures and plays back a polyphonic phrase across all sixteen pitch rows", "[plugin][jam]")
+TEST_CASE ("Jam captures and plays back a polyphonic phrase across all sixteen pitch tracks", "[plugin][jam]")
 {
     const bool timestamped = GENERATE (false, true);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -264,7 +264,7 @@ TEST_CASE ("Jam captures and plays back a polyphonic phrase across all sixteen p
     REQUIRE (take->steps == 16);
     CHECK (take->droppedHits == 0);
     CHECK (take->droppedPitches == 0);
-    CHECK (take->requiredRows() == 16);
+    CHECK (take->requiredTracks() == 16);
     CHECK (take->pitches[1] == 69);
 
     auto controller = std::make_unique<ksh::ui::EditorController> (processor);
@@ -276,8 +276,8 @@ TEST_CASE ("Jam captures and plays back a polyphonic phrase across all sixteen p
     {
         const auto channel = std::ranges::find (playback.channels, pitches[index], &ksh::Channel::note);
         REQUIRE (channel != playback.channels.end());
-        const int row = static_cast<int> (channel - playback.channels.begin());
-        const auto cell = controller->cell ({ row, static_cast<int> (index / 4) * 4 });
+        const int track = static_cast<int> (channel - playback.channels.begin());
+        const auto cell = controller->cell ({ track, static_cast<int> (index / 4) * 4 });
         CHECK (cell.enabled);
         CHECK (cell.velocity == static_cast<int> (72 + index));
     }
@@ -311,15 +311,15 @@ TEST_CASE ("Jam keeps recurring pitches and then the stronger beat attack at cap
     REQUIRE (take);
     CHECK (take->droppedPitches == 2);
     CHECK (take->droppedHits == 2);
-    CHECK (take->requiredRows() == 16);
+    CHECK (take->requiredTracks() == 16);
     for (int pitch = 60; pitch < 75; ++pitch)
         CHECK (std::ranges::find (take->pitches, pitch) != take->pitches.end());
     CHECK (std::ranges::find (take->pitches, 42) != take->pitches.end());
 }
 
-TEST_CASE ("Jam assigns unfamiliar pitches to spare note rows before repitching other parts", "[plugin][jam]")
+TEST_CASE ("Jam assigns unfamiliar pitches to spare note tracks before repitching other parts", "[plugin][jam]")
 {
-    ksh::JamRows layout;
+    ksh::JamTracks layout;
     layout[0] = { 40, 2, false };
     layout[1] = { 42, 0, true };
     layout[2] = { 44, 1, false };
@@ -725,7 +725,7 @@ TEST_CASE ("Pattern automation plays a last-beat fill and follows host position 
     plugin.setPlayHead (nullptr);
 }
 
-TEST_CASE ("Host row mutes gate notes and CC without changing saved row mutes", "[plugin][bridge][offline-automation]")
+TEST_CASE ("Host track mutes gate notes and CC without changing saved track mutes", "[plugin][bridge][offline-automation]")
 {
     PluginProcessor plugin;
     FixedPlayHead playHead;
@@ -774,7 +774,7 @@ TEST_CASE ("Host row mutes gate notes and CC without changing saved row mutes", 
 
 TEST_CASE ("Dense CC glides at a fast tempo fit the preallocated MIDI output buffer", "[plugin][bridge][cc][realtime]")
 {
-    constexpr int rows = ksh::Constants::maxChannels;
+    constexpr int tracks = ksh::Constants::maxChannels;
     constexpr int blockSize = 8192;
     constexpr double sampleRate = 48000.0, bpm = 300.0;
     PluginProcessor plugin;
@@ -784,11 +784,11 @@ TEST_CASE ("Dense CC glides at a fast tempo fit the preallocated MIDI output buf
     plugin.prepareToPlay (sampleRate, blockSize);
     REQUIRE (plugin.dispatchUiEngineCommand ("rate", { "16n" }));
     std::vector<PluginProcessor::CellEdit> edits;
-    for (int row = 0; row < rows; ++row)
+    for (int track = 0; track < tracks; ++track)
     {
-        REQUIRE (plugin.dispatchUiEngineCommand ("channel_cc", { row + 1, 1, 74, row + 1 }));
+        REQUIRE (plugin.dispatchUiEngineCommand ("channel_cc", { track + 1, 1, 74, track + 1 }));
         for (int step = 0; step < 16; ++step)
-            edits.push_back ({ 0, row, step, {}, { .enabled = true, .ccValue = step % 2 == 0 ? 0 : 127, .ccGlide = 1 } });
+            edits.push_back ({ 0, track, step, {}, { .enabled = true, .ccValue = step % 2 == 0 ? 0 : 127, .ccGlide = 1 } });
     }
     REQUIRE (plugin.applyNativeCellEdits (edits, plugin.getUiBridge().getDocumentEpoch()));
 
@@ -800,8 +800,8 @@ TEST_CASE ("Dense CC glides at a fast tempo fit the preallocated MIDI output buf
         midi.clear();
         plugin.processBlock (audio, midi);
         CHECK (PluginProcessorTestPeer::usesReservedMidiStorage (plugin, midi));
-        CHECK (midi.getNumEvents() >= 163 * rows);
-        CHECK (midi.getNumEvents() <= 164 * rows);
+        CHECK (midi.getNumEvents() >= 163 * tracks);
+        CHECK (midi.getNumEvents() <= 164 * tracks);
     }
     plugin.setPlayHead (nullptr);
 }
@@ -1121,15 +1121,15 @@ TEST_CASE ("ui channel audition emits midi note", "[plugin][bridge]")
     REQUIRE (containsNoteOn (midi, 42));
 }
 
-TEST_CASE ("triggerRowFromUi queues audition without engine lock", "[plugin][bridge][latency]")
+TEST_CASE ("triggerTrackFromUi queues audition without engine lock", "[plugin][bridge][latency]")
 {
     PluginProcessor plugin;
     plugin.prepareToPlay (44100.0, 512);
     REQUIRE (plugin.dispatchUiEngineCommand ("channel_note", { 1, 55 }));
     REQUIRE (plugin.dispatchUiEngineCommand ("channel_note", { 3, 60 }));
 
-    REQUIRE (plugin.triggerRowFromUi (0, 100));
-    REQUIRE (plugin.triggerRowFromUi (2, 110));
+    REQUIRE (plugin.triggerTrackFromUi (0, 100));
+    REQUIRE (plugin.triggerTrackFromUi (2, 110));
 
     juce::AudioBuffer<float> buffer (2, 512);
     juce::MidiBuffer midi;
@@ -1164,7 +1164,7 @@ TEST_CASE ("Recording passes undo MIDI and keyboard overdubs across loop iterati
     midiHit (0.0, 36, 100);
     (void) controller.poll();
     REQUIRE (controller.canUndo());
-    REQUIRE (plugin.triggerRowFromUi (2, 91));
+    REQUIRE (plugin.triggerTrackFromUi (2, 91));
     (void) controller.poll();
     midiHit (loopBeats - 0.25, 36, 92);
     (void) controller.poll();
@@ -1221,13 +1221,13 @@ TEST_CASE ("Recording undo separates passes and supports undo while still armed"
     controller.command ("pattern_record_enabled", { 0, 1 });
     CHECK_FALSE (controller.canUndo());
     controller.command ("pattern_record_enabled", { 1, 1 });
-    REQUIRE (plugin.triggerRowFromUi (0, 90));
+    REQUIRE (plugin.triggerTrackFromUi (0, 90));
     controller.command ("pattern_record_enabled", { 0, 1 });
     const auto firstPass = snapshotEditorDocument (plugin);
     REQUIRE (*firstPass != *original);
 
     controller.command ("pattern_record_enabled", { 1, 1 });
-    REQUIRE (plugin.triggerRowFromUi (1, 80));
+    REQUIRE (plugin.triggerTrackFromUi (1, 80));
     const bool stopBeforeUndo = GENERATE (false, true);
     if (stopBeforeUndo)
         controller.command ("pattern_record_enabled", { 0, 1 });
@@ -1236,7 +1236,7 @@ TEST_CASE ("Recording undo separates passes and supports undo while still armed"
     CHECK (plugin.isPatternRecordingEnabled() == !stopBeforeUndo);
     if (!stopBeforeUndo)
     {
-        REQUIRE (plugin.triggerRowFromUi (2, 70));
+        REQUIRE (plugin.triggerTrackFromUi (2, 70));
         controller.command ("pattern_record_enabled", { 0, 1 });
         controller.undo();
         CHECK (*snapshotEditorDocument (plugin) == *firstPass);
@@ -1258,7 +1258,7 @@ TEST_CASE ("Recording undo preserves intervening and later edits to the same cel
     juce::MidiBuffer midi;
     plugin.processBlock (buffer, midi);
     controller.command ("pattern_record_enabled", { 1, 1 });
-    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_row", { 1, 90 }));
+    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_track", { 1, 90 }));
     if (GENERATE (false, true))
         (void) controller.poll();
     const auto previous = snapshotEditorDocument (plugin)->sources[0][0][0];
@@ -1266,7 +1266,7 @@ TEST_CASE ("Recording undo preserves intervening and later edits to the same cel
     external.velocity = 55;
     external.probability = 33;
     REQUIRE (plugin.applyNativeCellEdits ({ { 0, 0, 0, previous, external } }, controller.state.documentEpoch));
-    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_row", { 1, 110 }));
+    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_track", { 1, 110 }));
     controller.command ("pattern_record_enabled", { 0, 1 });
     const auto recorded = snapshotEditorDocument (plugin);
     expected->sources[0][0][0].velocity = 55;
@@ -1299,7 +1299,7 @@ TEST_CASE ("Replacing the project discards recording history and in-flight hits"
     plugin.processBlock (buffer, midi);
     controller.command ("pattern_record_enabled", { 1, 1 });
     const auto session = PluginProcessorTestPeer::recordingSession (plugin);
-    REQUIRE (plugin.triggerRowFromUi (0, 90));
+    REQUIRE (plugin.triggerTrackFromUi (0, 90));
     (void) controller.poll();
     REQUIRE (controller.canUndo());
     if (GENERATE (false, true))
@@ -1314,7 +1314,7 @@ TEST_CASE ("Replacing the project discards recording history and in-flight hits"
     CHECK (plugin.editorDocument() == original);
 }
 
-TEST_CASE ("triggerRowFromUi records while auditioning when armed", "[plugin][bridge][latency][record]")
+TEST_CASE ("triggerTrackFromUi records while auditioning when armed", "[plugin][bridge][latency][record]")
 {
     PluginProcessor plugin;
     FixedPlayHead playHead;
@@ -1328,7 +1328,7 @@ TEST_CASE ("triggerRowFromUi records while auditioning when armed", "[plugin][br
     juce::MidiBuffer midi;
     plugin.processBlock (buffer, midi);
 
-    REQUIRE (plugin.triggerRowFromUi (2, 91));
+    REQUIRE (plugin.triggerTrackFromUi (2, 91));
     REQUIRE (PluginProcessorTestPeer::pendingRecordCounts (plugin) == std::array<size_t, 2> { 0, 1 });
 
     midi.clear();
@@ -1354,7 +1354,7 @@ TEST_CASE ("MIDI and UI recording have independent producer queues", "[plugin][b
     juce::MidiBuffer midi;
     midi.addEvent (juce::MidiMessage::noteOn (1, 36, static_cast<juce::uint8> (81)), 0);
     plugin.processBlock (buffer, midi);
-    REQUIRE (plugin.triggerRowFromUi (1, 93));
+    REQUIRE (plugin.triggerTrackFromUi (1, 93));
 
     REQUIRE (PluginProcessorTestPeer::pendingRecordCounts (plugin) == std::array<size_t, 2> { 1, 1 });
     PluginProcessorTestPeer::tick (plugin);
@@ -1412,7 +1412,7 @@ TEST_CASE ("MIDI and UI recording preserve both streams under concurrent input",
         CAPTURE (round);
         requested.store (round, std::memory_order_release);
         const int uiVelocity = (round + 31) % 127 + 1;
-        REQUIRE (plugin.triggerRowFromUi (1, uiVelocity));
+        REQUIRE (plugin.triggerTrackFromUi (1, uiVelocity));
         while (completed.load (std::memory_order_acquire) < round)
             std::this_thread::yield();
         PluginProcessorTestPeer::tick (plugin);
@@ -1640,7 +1640,7 @@ TEST_CASE ("host tempo ramps are applied at a bounded rate and settle on the lat
     plugin.setPlayHead (nullptr);
 }
 
-TEST_CASE ("incoming row MIDI notes monitor when pattern recording is off", "[plugin][bridge][midi-input]")
+TEST_CASE ("incoming track MIDI notes monitor when pattern recording is off", "[plugin][bridge][midi-input]")
 {
     PluginProcessor plugin;
     plugin.prepareToPlay (44100.0, 512);
@@ -1691,7 +1691,7 @@ TEST_CASE ("Recording indicator pulses on transport beats only while armed", "[p
     CHECK (plugin.getRecordingPulseForUi() == 1.0f);
 }
 
-TEST_CASE ("armed pattern recording captures incoming row MIDI notes", "[plugin][bridge][midi-input][record]")
+TEST_CASE ("armed pattern recording captures incoming track MIDI notes", "[plugin][bridge][midi-input][record]")
 {
     PluginProcessor plugin;
     FixedPlayHead playHead;
@@ -1715,7 +1715,7 @@ TEST_CASE ("armed pattern recording captures incoming row MIDI notes", "[plugin]
     REQUIRE (engine.sources[1][2][0].velocity == 91);
 }
 
-TEST_CASE ("armed pattern recording captures qwerty row command at current step", "[plugin][bridge][record]")
+TEST_CASE ("armed pattern recording captures qwerty track command at current step", "[plugin][bridge][record]")
 {
     PluginProcessor plugin;
     FixedPlayHead playHead;
@@ -1728,7 +1728,7 @@ TEST_CASE ("armed pattern recording captures qwerty row command at current step"
     juce::MidiBuffer midi;
     plugin.processBlock (buffer, midi);
 
-    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_row", { 4, 77 }));
+    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_track", { 4, 77 }));
 
     midi.clear();
     plugin.processBlock (buffer, midi);
@@ -1755,7 +1755,7 @@ TEST_CASE ("armed qwerty recording quantizes late first step to next step", "[pl
     juce::MidiBuffer midi;
     plugin.processBlock (buffer, midi);
 
-    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_row", { 4, 73 }));
+    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_track", { 4, 73 }));
 
     const auto engine = plugin.engineStateSnapshot();
     REQUIRE_FALSE (engine.sources[3][3][0].enabled);
@@ -1779,7 +1779,7 @@ TEST_CASE ("armed qwerty recording quantizes late last step back to first step",
     juce::MidiBuffer midi;
     plugin.processBlock (buffer, midi);
 
-    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_row", { 4, 74 }));
+    REQUIRE (plugin.dispatchUiEngineCommand ("pattern_record_track", { 4, 74 }));
 
     const auto engine = plugin.engineStateSnapshot();
     REQUIRE (engine.sources[4][3][0].enabled);
@@ -2025,7 +2025,7 @@ TEST_CASE ("Standalone metronome clicks at quarter notes across audio callbacks"
     }
     CHECK (clicks == std::vector<int> { 1, 24001, 48001, 72001, 96001 });
     CHECK (processor.getStandaloneMidiActivity() == 0);
-    REQUIRE (processor.auditionRowFromUi (0));
+    REQUIRE (processor.auditionTrackFromUi (0));
     processor.setStandaloneMetronomeEnabled (false);
     processor.processBlock (audio, midi);
     CHECK (audio.hasBeenCleared());
@@ -2033,7 +2033,7 @@ TEST_CASE ("Standalone metronome clicks at quarter notes across audio callbacks"
     CHECK (processor.getStandaloneMidiActivity() == 1);
 }
 
-TEST_CASE ("Standalone test kit plays fixed row samples from generated note attacks", "[plugin][test-kit]")
+TEST_CASE ("Standalone test kit plays fixed track samples from generated note attacks", "[plugin][test-kit]")
 {
     const double sampleRate = GENERATE (44100.0, 48000.0);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -2048,14 +2048,14 @@ TEST_CASE ("Standalone test kit plays fixed row samples from generated note atta
     juce::AudioBuffer<float> audio (2, blockSize);
     juce::MidiBuffer midi;
 
-    const auto sequence = [&] (int row, int velocity)
+    const auto sequence = [&] (int track, int velocity)
     {
         processor.setStandaloneTransportPlaying (false);
-        if (row == 1)
+        if (track == 1)
             REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 1, 0, 0 }));
         else
             REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 0, 0 }));
-        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, row, 1, 1, velocity }));
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, track, 1, 1, velocity }));
         processor.setStandaloneTransportPlaying (true);
         midi.clear();
         processor.processBlock (audio, midi);
@@ -2070,7 +2070,11 @@ TEST_CASE ("Standalone test kit plays fixed row samples from generated note atta
     const auto kick = sequence (1, 30);
     CHECK (audio.getMagnitude (0, blockSize) > 0.01f);
     CHECK (std::equal (kick.begin(), kick.end(), audio.getReadPointer (1)));
-    CHECK (sequence (1, 120) == kick);
+    const auto accent = sequence (1, 120);
+    CHECK (std::equal (kick.begin(), kick.end(), accent.begin(), [] (float quiet, float loud)
+    {
+        return juce::approximatelyEqual (quiet * 4.0f, loud);
+    }));
     CHECK (sequence (2, 30) != kick);
 
     midi.clear();
@@ -2248,4 +2252,142 @@ TEST_CASE ("Network MIDI destination listed by JUCE is not duplicated beside the
     const auto missing = ksh::withoutStandaloneNetworkDestination ({ usb }, {});
     REQUIRE (missing.size() == 1);
     CHECK (missing[0] == usb);
+}
+
+TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[plugin][sound]")
+{
+    using S = ksh::TrackSound;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    processor.setStandaloneMetronomeEnabled (false);
+    constexpr int frames = 8192;
+    processor.prepareToPlay (48000, frames);
+    juce::AudioBuffer<float> audio (2, frames);
+    juce::MidiBuffer midi;
+    const auto set = [&] (int track, int id, int value)
+    {
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_sound", { track, id, value }));
+    };
+    set (1, S::module, 0);
+    set (1, S::pan, -100);
+    set (2, S::module, 0);
+    set (2, S::pan, 100);
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 100 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 1, 1, 50 }));
+    processor.setStandaloneTransportPlaying (true);
+    processor.processBlock (audio, midi);
+    REQUIRE (countNoteOns (midi) == 0);
+    REQUIRE (audio.getMagnitude (0, 0, frames) > 0.01f);
+    CHECK (audio.getMagnitude (0, 0, frames) == Catch::Approx (2 * audio.getMagnitude (1, 0, frames)));
+    processor.setStandaloneTransportPlaying (false);
+    processor.processBlock (audio, midi);
+    for (int module = 0; module < 4; ++module)
+    {
+        set (1, S::module, module);
+        set (2, S::module, module);
+        for (int track : { 1, 2 })
+            set (track, S::drive, 100);
+        processor.prepareToPlay (48000, frames);
+        processor.setStandaloneTransportPlaying (true);
+        midi.clear();
+        processor.processBlock (audio, midi);
+        REQUIRE (audio.getMagnitude (0, 0, frames) > 0.001f);
+        CHECK (audio.getMagnitude (0, 0, frames) == Catch::Approx (2 * audio.getMagnitude (1, 0, frames)));
+        processor.setStandaloneTransportPlaying (false);
+        processor.processBlock (audio, midi);
+        for (int track : { 1, 2 })
+            set (track, S::drive, 0);
+        for (int sample = 0; sample < 10; ++sample)
+        {
+            CAPTURE (module, sample);
+            processor.prepareToPlay (48000, frames);
+            set (1, S::sample, sample);
+            REQUIRE (processor.auditionTrackFromUi (0));
+            midi.clear();
+            processor.processBlock (audio, midi);
+            CHECK (countNoteOns (midi) == 0);
+            // A live audition can start on the final frame of the first callback.
+            auto peak = audio.getMagnitude (0, 0, frames);
+            CHECK (audio.getMagnitude (1, 0, frames) == 0.0f);
+            midi.clear();
+            processor.processBlock (audio, midi);
+            CHECK (countNoteOns (midi) == 0);
+            CHECK (std::max (peak, audio.getMagnitude (0, 0, frames)) > 0.001f);
+            CHECK (audio.getMagnitude (1, 0, frames) == 0.0f);
+        }
+    }
+    set (1, S::filter, -40);
+    set (1, S::drive, 15);
+    set (1, S::reverb, 33);
+    set (1, S::delay, 40);
+    set (1, S::division, 4);
+    set (1, S::volume, 55);
+    set (1, S::module, 1);
+    set (1, S::sample, 2);
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 1, 1, 42, 2 }));
+    juce::MemoryBlock saved;
+    processor.getStateInformation (saved);
+    set (1, S::module, 0);
+    processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    const auto restored = processor.editorDocument().settings.channels[0];
+    CHECK (restored.controller);
+    CHECK_FALSE (restored.sound.enabled);
+    CHECK (restored.sound.selected == 1);
+    CHECK (restored.sound.current().sampleIndex == 2);
+    CHECK (restored.sound.patches[3] == S::Patch { 9, -40, 15 });
+    CHECK (restored.sound.room == 33);
+    CHECK (restored.sound.echo == 40);
+    CHECK (restored.sound.sync == 4);
+    CHECK (restored.sound.level == 55);
+    CHECK (restored.sound.balance == -100);
+}
+
+TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "[plugin][sound]")
+{
+    using S = ksh::TrackSound;
+    ksh::TestKit kit;
+    kit.prepare (48000);
+    auto state = std::make_unique<ksh::PlaybackSnapshot>();
+    auto& sound = state->channels[0].sound;
+    sound.set (S::module, 0);
+    sound.set (S::pan, -100);
+    const auto render = [&] (double bpm)
+    {
+        kit.reset();
+        juce::AudioBuffer<float> audio (2, 32000);
+        audio.clear();
+        ksh::TestKit::Block block (kit, audio, *state, bpm, false);
+        block.triggerSound (0, 37, 127);
+        block.finish();
+        const auto activity = kit.takeActivity (0);
+        CHECK (activity.noteOn);
+        CHECK (activity.peaks[0] == Catch::Approx (audio.getMagnitude (0, 0, 32000)));
+        CHECK (activity.peaks[1] == 0.0f);
+        CHECK_FALSE (kit.takeActivity (1).noteOn);
+        CHECK_FALSE (kit.takeActivity (0).noteOn);
+        CHECK (kit.takeActivity (0).peaks[0] == 0.0f);
+        CHECK (audio.getMagnitude (1, 0, 32000) == 0.0f);
+        CHECK (audio.getMagnitude (0, 0, 37) == 0.0f);
+        return audio;
+    };
+    const auto dry = render (120);
+    sound.set (S::delay, 100);
+    for (const int bpm : { 60, 120 })
+    {
+        auto wet = render (bpm);
+        wet.addFrom (0, 0, dry, 0, 0, 32000, -1.0f);
+        const int lag = 48000 * 30 / bpm;
+        CHECK (wet.getMagnitude (0, 0, lag) == 0.0f);
+        CHECK (wet.getMagnitude (0, lag, 6000) == Catch::Approx (dry.getMagnitude (0, 0, 6000)));
+    }
+    sound.set (S::delay, 0);
+    for (const auto id : { S::reverb, S::filter, S::drive })
+    {
+        sound.set (id, 80);
+        auto wet = render (120);
+        wet.addFrom (0, 0, dry, 0, 0, 32000, -1.0f);
+        CHECK (wet.getMagnitude (0, 0, 32000) > 0.001f);
+        sound.set (id, 0);
+    }
 }

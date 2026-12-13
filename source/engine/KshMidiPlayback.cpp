@@ -57,14 +57,14 @@ size_t cycleCounterIndex (int source, int channel, int sourceStep)
          + static_cast<size_t> (sourceStep);
 }
 
-struct RowPlaybackStep
+struct TrackPlaybackStep
 {
     int step;
     bool reversed;
     LoopRange loop;
 };
 
-RowPlaybackStep playbackStepForChannel (const PlaybackSnapshot& snapshot, int channel, int playbackIndex, int staticSource,
+TrackPlaybackStep playbackStepForChannel (const PlaybackSnapshot& snapshot, int channel, int playbackIndex, int staticSource,
                                        PlaybackPageLoop pageLoop)
 {
     const auto index = static_cast<size_t> (channel);
@@ -89,7 +89,7 @@ RowPlaybackStep playbackStepForChannel (const PlaybackSnapshot& snapshot, int ch
             return { -1, false, {} };
 
         range = { start, end - start };
-        // Ping-pong alternates direction on each pass of the page. Short row loops
+        // Ping-pong alternates direction on each pass of the page. Short track loops
         // only sound in the slots where their configured range intersects the page.
         const int pass = (playbackIndex - pageIndex) / pageLoop.stepCount;
         playbackIndex = pageStep - start + mod (pass, 2) * range.loopLength;
@@ -132,7 +132,7 @@ int rollNoteDurationMs (double intervalMs, int roll)
                                static_cast<int> (std::floor (subdivisionMs * kRollNoteDurationScale))));
 }
 
-Cell staticSourceCellForStep (const PlaybackSnapshot& snapshot, int source, int channel, int playbackStep)
+Cell staticSourceCellForStep (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros, int source, int channel, int playbackStep)
 {
     source = clampInt (source, 0, Constants::sourceCount - 1);
     channel = clampInt (channel, 0, Constants::maxChannels - 1);
@@ -146,11 +146,13 @@ Cell staticSourceCellForStep (const PlaybackSnapshot& snapshot, int source, int 
     const int loopLength = range.loopLength;
     const int sourceStep = loopStart + mod (playbackStep - loopStart, loopLength);
 
-    const auto& row = snapshot.sources[static_cast<size_t> (source)][static_cast<size_t> (channel)];
-    Cell cell = snapshot.sourceChannelMutes[static_cast<size_t> (source)][static_cast<size_t> (channel)]
+    const auto& track = snapshot.sources[static_cast<size_t> (source)][static_cast<size_t> (channel)];
+    const auto patternIndex = static_cast<size_t> (source);
+    const auto trackIndex = static_cast<size_t> (channel);
+    Cell cell = macros.trackOff (patternIndex, trackIndex, snapshot.sourceChannelMutes[patternIndex][trackIndex])
                     ? defaultCell()
-                    : cloneCell (row[static_cast<size_t> (sourceStep)]);
-    if (cell.span > 1 && !rollSpanFits (row, range, sourceStep, cell.span))
+                    : cloneCell (track[static_cast<size_t> (sourceStep)]);
+    if (cell.span > 1 && !rollSpanFits (track, range, sourceStep, cell.span))
         cell.span = 1;
     cell.source = source;
     cell.sourceStep = sourceStep;
@@ -382,25 +384,25 @@ bool MidiPlaybackRunner::regenerateWindowIfDue (const PlaybackSnapshot& snapshot
     return true;
 }
 
-Cell MidiPlaybackRunner::generatedCellForStep (const PlaybackSnapshot& snapshot, int channel, int playbackStep) const
+Cell MidiPlaybackRunner::generatedCellForStep (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros, int channel, int playbackStep) const
 {
     const int source = generatedSources[static_cast<size_t> (channel)][static_cast<size_t> (playbackStep)];
 
     if (source < 0 || source >= Constants::sourceCount)
         return defaultCell();
 
-    return staticSourceCellForStep (snapshot, source, channel, playbackStep);
+    return staticSourceCellForStep (snapshot, macros, source, channel, playbackStep);
 }
 
-std::pair<int, Cell> MidiPlaybackRunner::playbackCell (const PlaybackSnapshot& snapshot, int channel, int source, int globalStep) const
+std::pair<int, Cell> MidiPlaybackRunner::playbackCell (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros, int channel, int source, int globalStep) const
 {
     const auto position = playbackStepForChannel (snapshot, channel, globalStep, source, pageLoop);
     if (position.step < 0)
         return { position.step, {} };
     const auto cellAtStep = [&] (int step)
     {
-        auto cell = source >= 0 ? staticSourceCellForStep (snapshot, source, channel, step)
-                                : generatedCellForStep (snapshot, channel, step);
+        auto cell = source >= 0 ? staticSourceCellForStep (snapshot, macros, source, channel, step)
+                                : generatedCellForStep (snapshot, macros, channel, step);
         if (step + cell.span > position.loop.loopStart + position.loop.loopLength)
             cell.span = 1;
         return cell;
@@ -462,7 +464,7 @@ int MidiPlaybackRunner::sampleOffsetForBeat (double beat) const
                                         static_cast<double> (std::numeric_limits<int>::max())));
 }
 
-bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int row)
+bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track)
 {
     if (blockAttackCount >= maxBlockAttacks)
         return false;
@@ -471,7 +473,7 @@ bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch
                    + static_cast<size_t> (clampInt (pitch, 0, 127));
     const int durationSamples = std::max (1, static_cast<int> (std::llround (durationMs * sampleRate / 1000.0)));
     blockAttacks[blockAttackCount] = { onSample, durationSamples, blockAttackCount, key,
-                                      static_cast<juce::uint8> (clampInt (velocity, 1, 127)), row };
+                                      static_cast<juce::uint8> (clampInt (velocity, 1, 127)), track };
     ++blockAttackCount;
     return true;
 }
@@ -483,7 +485,7 @@ void MidiPlaybackRunner::scheduleHit (double beat,
                                       int earliestHitSample,
                                       int span,
                                       int roll,
-                                      bool rowMuted)
+                                      bool trackMuted)
 {
     const int offset = sampleOffsetForBeat (beat);
     const int onSample = std::max ({ 0, earliestHitSample, offset });
@@ -495,7 +497,7 @@ void MidiPlaybackRunner::scheduleHit (double beat,
         return;
     }
 
-    if (!rowMuted && !wasRecordedHit (hit, blockStartSample + offset)
+    if (!trackMuted && !wasRecordedHit (hit, blockStartSample + offset)
         && collectAttack (onSample, hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1))
         result.addNoteHit (hit);
 }
@@ -523,8 +525,8 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
     earliestHitSample = std::max (earliestHitSample, selection.samplePosition);
     for (int channel = 0; channel < snapshot.channelCount; ++channel)
     {
-        const auto& row = snapshot.channels[static_cast<size_t> (channel)];
-        const auto [playbackStep, cell] = playbackCell (snapshot, channel, source, globalStep);
+        const auto& track = snapshot.channels[static_cast<size_t> (channel)];
+        const auto [playbackStep, cell] = playbackCell (snapshot, macros, channel, source, globalStep);
 
         if (! cell.enabled)
             continue;
@@ -585,19 +587,19 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
         if (probability <= 0)
             continue;
 
-        auto& rowRng = row.controller ? controllerRngState : rngState;
-        if (probability < 100 && ! (randomUnit (rowRng) * 100.0 < static_cast<double> (probability)))
+        auto& trackRng = track.controller ? controllerRngState : rngState;
+        if (probability < 100 && ! (randomUnit (trackRng) * 100.0 < static_cast<double> (probability)))
             continue;
 
-        const double velocityVariation = !row.controller && macros.velocityHumanize > 0 ? nextRandomUnit() * 2.0 - 1.0 : 0.0;
+        const double velocityVariation = !track.controller && macros.velocityHumanize > 0 ? nextRandomUnit() * 2.0 - 1.0 : 0.0;
 
         const bool spanned = cell.span > 1;
         const double intervalSteps = spanned ? cell.span : 1;
         const double intervalMs = stepDurationMs * intervalSteps;
         const int noteDurationMs = rollNoteDurationMs (intervalMs, roll);
-        const double timingRange = row.controller ? 0.0 : timingHumanizeInSteps (macros);
+        const double timingRange = track.controller ? 0.0 : timingHumanizeInSteps (macros);
         const double groupTiming = spanned && timingRange > 0.0 ? nextTimingOffset (timingRange) : 0.0;
-        const int pitch = row.note;
+        const int pitch = track.note;
         const bool stepMuted = macros.isStepMuted (cell.source, channel, cell.sourceStep);
 
         for (int rollIndex = 0; rollIndex < roll; ++rollIndex)
@@ -606,7 +608,7 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
             {
                 const auto index = static_cast<size_t> (rollIndex);
                 const int chance = cell.splitGates[index].probability();
-                if (!splitCycleAllows[index] || chance == 0 || (chance < 100 && randomUnit (rowRng) * 100.0 >= chance))
+                if (!splitCycleAllows[index] || chance == 0 || (chance < 100 && randomUnit (trackRng) * 100.0 >= chance))
                     continue;
             }
             const double timingSteps = !spanned && timingRange > 0.0 ? nextTimingOffset (timingRange) : groupTiming;
@@ -625,7 +627,7 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
             if (stepMuted)
                 continue;
 
-            if (row.controller)
+            if (track.controller)
             {
                 scheduleController (snapshot, macros, cell, rollIndex, channel, source, globalStep, stepBeat,
                                     beatsPerStep, beat, earliestHitSample, spanEndSample);
@@ -652,22 +654,22 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
                          result,
                          earliestHitSample,
                          cell.span,
-                         roll, (macros.mutedRows & (1u << channel)) != 0);
+                         roll, (macros.mutedTracks & (1u << channel)) != 0);
         }
     }
 }
 
 void MidiPlaybackRunner::scheduleController (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros,
-                                             const Cell& cell, int part, int rowIndex, int source, int globalStep,
+                                             const Cell& cell, int part, int trackIndex, int source, int globalStep,
                                              double stepBeat, double beatsPerStep, double beat, int earliestSample, int endSample)
 {
-    const auto& row = snapshot.channels[static_cast<size_t> (rowIndex)];
+    const auto& track = snapshot.channels[static_cast<size_t> (trackIndex)];
     beat = std::max (beat, blockStartBeat + earliestSample * beatsPerSample);
     if (controllerPointCount == controllerPoints->size() || beat >= blockStartBeat + endSample * beatsPerSample)
         return;
 
     auto& point = (*controllerPoints)[controllerPointCount++];
-    point = { beat, beat, rowIndex, cell.source, cell.sourceStep, row.ccNumber, row.ccChannel,
+    point = { beat, beat, trackIndex, cell.source, cell.sourceStep, track.ccNumber, track.ccChannel,
               cell.roll == 1 ? cell.controllerValue() : cell.splitControllerValue (part), part, cell.roll, cell.span };
     point.order = controllerPointOrder++;
     if (cell.ccGlide == 0 || !cell.controllerPointUnconditional (part))
@@ -697,14 +699,14 @@ void MidiPlaybackRunner::scheduleController (const PlaybackSnapshot& snapshot, c
     else
     {
         const int loopLength = pageLoop.appliesTo (source) ? pageLoop.stepCount
-            : playbackStepForChannel (snapshot, rowIndex, globalStep, source, {}).loop.loopLength;
+            : playbackStepForChannel (snapshot, trackIndex, globalStep, source, {}).loop.loopLength;
         for (int distance = 1; distance < 2 * loopLength; ++distance)
         {
             const int nextStep = globalStep + distance;
             if (source < 0 && mod (nextStep, snapshot.generatedStepCount) % std::max (1, snapshot.refreshSteps) == 0)
                 break;
-            const auto next = playbackCell (snapshot, rowIndex, source, nextStep).second;
-            if (!next.enabled || macros.isStepMuted (next.source, rowIndex, next.sourceStep))
+            const auto next = playbackCell (snapshot, macros, trackIndex, source, nextStep).second;
+            if (!next.enabled || macros.isStepMuted (next.source, trackIndex, next.sourceStep))
                 continue;
             connect (next, 0, distance);
             break;
@@ -718,18 +720,18 @@ void MidiPlaybackRunner::renderControllers (const PlaybackSnapshot& snapshot, co
 {
     const auto matches = [&] (const ControllerPoint& point, int source)
     {
-        if (point.row >= snapshot.channelCount || point.source < 0 || (macros.mutedRows & (1u << point.row)) != 0
-            || macros.isStepMuted (point.source, point.row, point.step)
+        if (point.track >= snapshot.channelCount || point.source < 0 || (macros.mutedTracks & (1u << point.track)) != 0
+            || macros.isStepMuted (point.source, point.track, point.step)
             || ((macros.patternSource || snapshot.generationMode == GenerationMode::staticSource) && point.source != source))
             return false;
-        const auto rowIndex = static_cast<size_t> (point.row);
+        const auto trackIndex = static_cast<size_t> (point.track);
         const auto sourceIndex = static_cast<size_t> (point.source);
-        const auto& row = snapshot.channels[rowIndex];
-        const auto& cells = snapshot.sources[sourceIndex][rowIndex];
+        const auto& track = snapshot.channels[trackIndex];
+        const auto& cells = snapshot.sources[sourceIndex][trackIndex];
         const auto& cell = cells[static_cast<size_t> (point.step)];
-        const auto loop = snapshot.sourceSettings[sourceIndex].loopRanges[rowIndex];
-        return row.controller && row.ccNumber == point.number && row.ccChannel == point.channel
-            && !snapshot.sourceChannelMutes[sourceIndex][rowIndex] && cell.enabled && cell.roll == point.roll
+        const auto loop = snapshot.sourceSettings[sourceIndex].loopRanges[trackIndex];
+        return track.controller && track.ccNumber == point.number && track.ccChannel == point.channel
+            && !macros.trackOff (sourceIndex, trackIndex, snapshot.sourceChannelMutes[sourceIndex][trackIndex]) && cell.enabled && cell.roll == point.roll
             && (point.span == 1 || (cell.span == point.span && rollSpanFits (cells, loop, point.step, point.span)))
             && (cell.roll == 1 ? cell.controllerValue() : cell.splitControllerValue (point.part)) == point.value;
     };
@@ -739,11 +741,11 @@ void MidiPlaybackRunner::renderControllers (const PlaybackSnapshot& snapshot, co
     };
     const auto canGlide = [&] (const ControllerPoint& point)
     {
-        const auto rowIndex = static_cast<size_t> (point.row);
-        const auto& row = snapshot.sources[static_cast<size_t> (point.source)][rowIndex];
-        const auto& start = row[static_cast<size_t> (point.step)];
-        const auto& end = row[static_cast<size_t> (point.endStep)];
-        return !macros.isStepMuted (point.source, point.row, point.endStep)
+        const auto trackIndex = static_cast<size_t> (point.track);
+        const auto& track = snapshot.sources[static_cast<size_t> (point.source)][trackIndex];
+        const auto& start = track[static_cast<size_t> (point.step)];
+        const auto& end = track[static_cast<size_t> (point.endStep)];
+        return !macros.isStepMuted (point.source, point.track, point.endStep)
             && start.ccGlide != 0 && end.enabled && end.roll == point.endRoll
             && start.controllerPointUnconditional (point.part) && end.controllerPointUnconditional (point.endPart)
             && (end.roll == 1 ? end.controllerValue() : end.splitControllerValue (point.endPart)) == point.endValue;
@@ -797,7 +799,7 @@ void MidiPlaybackRunner::renderControllers (const PlaybackSnapshot& snapshot, co
     for (size_t i = 0; i < controllerPointCount; ++i)
     {
         const auto point = points[i];
-        if (macros.isStepMuted (point.source, point.row, point.step))
+        if (macros.isStepMuted (point.source, point.track, point.step))
             continue;
         const int sample = std::max (0, sampleOffsetForBeat (point.beat));
         if (sample >= renderEnd)
@@ -808,7 +810,7 @@ void MidiPlaybackRunner::renderControllers (const PlaybackSnapshot& snapshot, co
         applySelections (sample);
         if (!matches (point, source))
             continue;
-        auto& ramp = controllerRamps[static_cast<size_t> (point.row)];
+        auto& ramp = controllerRamps[static_cast<size_t> (point.track)];
         advance (ramp, sample);
         send (point, point.value, sample);
         ramp = { point, point.intervals > 1 && canGlide (point) ? 1 : 0 };
@@ -840,14 +842,14 @@ void MidiPlaybackRunner::collectPendingNoteOns (const PlaybackSnapshot& snapshot
             const int source = pending.hit.uiSource - 1;
             if ((macros.patternSource || snapshot.generationMode == GenerationMode::staticSource) && source != activeSource)
                 continue;
-            const auto anchor = staticSourceCellForStep (snapshot, source, pending.hit.uiChannel - 1, pending.hit.uiSourceStep - 1);
+            const auto anchor = staticSourceCellForStep (snapshot, macros, source, pending.hit.uiChannel - 1, pending.hit.uiSourceStep - 1);
             if (!anchor.enabled || anchor.sourceStep != pending.hit.uiSourceStep - 1 || anchor.span != pending.span)
                 continue;
         }
 
         if (offset < numSamples)
         {
-            if ((macros.mutedRows & (1u << (pending.hit.uiChannel - 1))) != 0)
+            if ((macros.mutedTracks & (1u << (pending.hit.uiChannel - 1))) != 0)
                 continue;
             auto hit = pending.hit;
             hit.durationMs = rollNoteDurationMs (stepDurationMs * pending.span, pending.roll);
@@ -877,11 +879,11 @@ void MidiPlaybackRunner::collectAuditionNotes (int numSamples, double callbackTi
                                      ? static_cast<int> (std::llround (numSamples + (note.timestampMs - callbackTimeMs) * sampleRate / 1000.0))
                                      : 0;
         const int onSample = std::clamp (phaseSamples + delaySamples, 0, std::max (0, numSamples - 1));
-        collectAttack (onSample, note.channel, note.pitch, note.velocity, note.durationMs, note.row);
+        collectAttack (onSample, note.channel, note.pitch, note.velocity, note.durationMs, note.track);
     }
 }
 
-void MidiPlaybackRunner::renderAttacksAndGates (int numSamples, juce::MidiBuffer& midi, TestKit::Block* testKit)
+void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot, int numSamples, juce::MidiBuffer& midi, TestKit::Block* testKit)
 {
     auto* const begin = blockAttacks.get();
     auto* const end = begin + blockAttackCount;
@@ -899,6 +901,13 @@ void MidiPlaybackRunner::renderAttacksAndGates (int numSamples, juce::MidiBuffer
 
     for (auto* attack = begin; attack != end; ++attack)
     {
+        if (juce::isPositiveAndBelow (attack->track, snapshot.channelCount)
+            && snapshot.channels[static_cast<size_t> (attack->track)].sound.enabled)
+        {
+            if (testKit != nullptr)
+                testKit->triggerSound (attack->track, attack->sampleOffset, attack->velocity);
+            continue;
+        }
         const auto key = attack->key;
         const auto onset = blockStartSample + attack->sampleOffset;
         auto& deadline = gateDeadlines[key];
@@ -910,7 +919,7 @@ void MidiPlaybackRunner::renderAttacksAndGates (int numSamples, juce::MidiBuffer
         midi.addEvent (juce::MidiMessage::noteOn (static_cast<int> (key / 128) + 1, static_cast<int> (key % 128), attack->velocity),
                        attack->sampleOffset);
         if (testKit != nullptr)
-            testKit->trigger (attack->row, attack->sampleOffset);
+            testKit->trigger (attack->track, attack->sampleOffset, attack->velocity);
         deadline = onset + attack->durationSamples;
     }
 
@@ -1053,7 +1062,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
             resetCycleCounters();
         }
         collectAuditionNotes (numSamples, callbackTimeMs);
-        renderAttacksAndGates (numSamples, midiOut, testKit);
+        renderAttacksAndGates (snapshot, numSamples, midiOut, testKit);
         wasPlaying = false;
         lastEmittedGlobalStep = std::nullopt;
         lastScheduledGlobalStep.reset();
@@ -1233,7 +1242,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     }
 
     renderControllers (snapshot, macros, patternSelections, sourceAtBlockStart, numSamples, spanEndSample, midiOut);
-    renderAttacksAndGates (numSamples, midiOut, testKit);
+    renderAttacksAndGates (snapshot, numSamples, midiOut, testKit);
     return result;
 }
 

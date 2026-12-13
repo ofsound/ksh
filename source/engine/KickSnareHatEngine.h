@@ -26,7 +26,7 @@ struct MidiNoteEvent
     int durationMs = Constants::defaultNoteDurationMs;
     double delayMs = 0.0;
     double timestampMs = 0.0; ///< UI audition arrival time; zero for engine-generated auditions.
-    int row = -1;             ///< Zero-based row that produced the note.
+    int track = -1;             ///< Zero-based track that produced the note.
 };
 
 struct EngineCallbacks
@@ -207,6 +207,7 @@ public:
     void setChannelLabel (int channel, std::string_view label);
     void setChannelNote (int channel, int note);
     void setScaleMapping (const ScaleMapping&);
+    void setChannelSound (int channel, int control, int value);
     void setChannelController (int channel, bool enabled, int number, int midiChannel);
     void setChannelLock (int channel, int lock);
     void setChannelLoopLength (int channel, int loopLength, int loopStart = 0);

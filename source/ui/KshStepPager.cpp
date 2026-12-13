@@ -84,7 +84,7 @@ namespace ksh::ui
         }
 
         const int totalPages = layout.stepPageCount();
-        const bool singlePage = layout.compact && !layout.phoneRowControls;
+        const bool singlePage = layout.compact && !layout.phoneTrackControls;
         if (std::exchange (singlePageOnly, singlePage) != singlePage || clickSpanChanged)
             setTooltip (singlePageOnly ? "Tap a page to show it. Double-tap the visible page to toggle looping."
                         : pagesPerClick > 1 ? "Click to show a 32-step range. Drag across pages to zoom. Double-click a visible page to toggle looping."
@@ -96,13 +96,13 @@ namespace ksh::ui
             pendingClick.reset();
             stopTimer();
         }
-        std::array<Row, Constants::maxChannels> nextRows;
-        for (int row = 0; row < layout.channels; ++row)
+        std::array<Track, Constants::maxChannels> nextTracks;
+        for (int track = 0; track < layout.channels; ++track)
         {
-            const int channel = layout.channelForRow (row);
+            const int channel = layout.channelForTrack (track);
             const auto loop = controller.loop (channel);
             const int end = juce::jmin (layout.steps, loop.loopStart + loop.loopLength);
-            auto& preview = nextRows[static_cast<size_t> (row)];
+            auto& preview = nextTracks[static_cast<size_t> (track)];
             const bool muted = nextSource >= 0 && controller.state.playback.sourceChannelMutes[static_cast<size_t> (nextSource)][static_cast<size_t> (channel)];
             preview.colour = Palette::channel (channel, controller.drumColors).withAlpha (muted ? 0.28f : 0.84f);
             for (int step = loop.loopStart; nextSource >= 0 && step < end; ++step)
@@ -115,11 +115,11 @@ namespace ksh::ui
         }
 
         const bool changed = structureChanged || clickSpanChanged || firstPage != nextFirst || visiblePages != nextVisible
-            || following != followPlayback || looping != loopPlayback || rowCount != layout.channels || rows != nextRows;
+            || following != followPlayback || looping != loopPlayback || trackCount != layout.channels || tracks != nextTracks;
         stepCount = layout.steps;
         if (structureChanged)
             resized();
-        rowCount = layout.channels;
+        trackCount = layout.channels;
         firstPage = nextFirst;
         visiblePages = nextVisible;
         source = nextSource;
@@ -128,7 +128,7 @@ namespace ksh::ui
         looping = loopPlayback;
         if (!looping)
             loopPulse = 0.0f;
-        rows = nextRows;
+        tracks = nextTracks;
 
         if (!changed)
             return;
@@ -220,7 +220,7 @@ namespace ksh::ui
         if (map.getWidth() < 6.0f)
             return;
         const float stepWidth = map.getWidth() / stepsPerPage;
-        const float rowHeight = map.getHeight() / static_cast<float> (juce::jmax (1, rowCount));
+        const float trackHeight = map.getHeight() / static_cast<float> (juce::jmax (1, trackCount));
         g.setColour (Palette::app.withAlpha (0.56f));
         g.fillRect (map);
         g.setColour (Palette::raised);
@@ -228,14 +228,14 @@ namespace ksh::ui
         g.setColour (Palette::app.withAlpha (0.45f));
         for (int step = 4; step < length; step += 4)
             g.fillRect (map.withX (map.getX() + stepWidth * static_cast<float> (step)).withWidth (0.75f));
-        for (int row = 0; row < rowCount; ++row)
+        for (int track = 0; track < trackCount; ++track)
         {
-            const auto& preview = rows[static_cast<size_t> (row)];
+            const auto& preview = tracks[static_cast<size_t> (track)];
             g.setColour (preview.colour.withMultipliedAlpha (inView || follow.popupStyle ? 1.0f : 0.72f));
-            const float y = map.getY() + rowHeight * static_cast<float> (row) + 0.35f;
+            const float y = map.getY() + trackHeight * static_cast<float> (track) + 0.35f;
             for (int step = 0; step < length; ++step)
                 if (preview.hits.test (static_cast<size_t> (start + step)))
-                    g.fillRect (map.getX() + stepWidth * static_cast<float> (step), y, juce::jmax (0.35f, stepWidth - 0.5f), juce::jmax (0.4f, rowHeight - 0.7f));
+                    g.fillRect (map.getX() + stepWidth * static_cast<float> (step), y, juce::jmax (0.35f, stepWidth - 0.5f), juce::jmax (0.4f, trackHeight - 0.7f));
         }
         if (playing)
         {

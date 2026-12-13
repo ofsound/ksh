@@ -60,7 +60,7 @@ bool containsNoteOn (const juce::MidiBuffer& midi, int pitch)
 }
 } // namespace
 
-TEST_CASE ("Page loops repeat only visible MIDI steps and respect row direction", "[engine][transport][step-pager]")
+TEST_CASE ("Page loops repeat only visible MIDI steps and respect track direction", "[engine][transport][step-pager]")
 {
     const bool reverse = GENERATE (false, true);
     EngineFixture fixture;
@@ -134,7 +134,7 @@ TEST_CASE ("Performance step mutes silence queued roll and CC hits while clocks 
     CHECK (countNoteOns (restored.midi) == 3);
 }
 
-TEST_CASE ("CC rows send zero and glide independently of note playback and block size", "[engine][transport][cc]")
+TEST_CASE ("CC tracks send zero and glide independently of note playback and block size", "[engine][transport][cc]")
 {
     const bool glide = GENERATE (false, true);
     const bool conditionalEnd = GENERATE (false, true);
@@ -378,7 +378,7 @@ TEST_CASE ("Spanned rolls play evenly on a swung sixteenth grid", "[engine][tran
         CHECK (onsets[static_cast<size_t> (hit)] == leadStep * stepSamples + 500 + static_cast<int> (std::lround (static_cast<double> (stepSamples * span * hit) / hits)));
 }
 
-TEST_CASE ("Spanned rolls respect row and host loop boundaries", "[engine][transport][realtime][triplets]")
+TEST_CASE ("Spanned rolls respect track and host loop boundaries", "[engine][transport][realtime][triplets]")
 {
     EngineFixture fixture;
     fixture.clearAll();
@@ -1014,13 +1014,13 @@ TEST_CASE ("midi playback applies an inspector cycle pattern independently to mu
 
 TEST_CASE ("Probability only fires on the fourth visit of cycle-gated steps", "[engine][transport][cycle]")
 {
-    const int rowLength = GENERATE (4, 16);
+    const int trackLength = GENERATE (4, 16);
     const bool split = GENERATE (false, true);
     EngineFixture fixture;
     fixture.clearAll();
     fixture.engine.setChannelCount (1);
     fixture.engine.setStepCount (16);
-    fixture.engine.setChannelLoopLength (0, rowLength);
+    fixture.engine.setChannelLoopLength (0, trackLength);
     fixture.engine.setGenerationMode (GenerationMode::staticSource);
     fixture.engine.setRate ("16n");
 
@@ -1045,7 +1045,7 @@ TEST_CASE ("Probability only fires on the fourth visit of cycle-gated steps", "[
     runner.prepare (48000.0);
     constexpr int stepSamples = 6000;
     constexpr int blockSize = 503;
-    const int rowSamples = rowLength * stepSamples;
+    const int trackSamples = trackLength * stepSamples;
     const int endSample = 16 * 4 * stepSamples;
     int hits = 0;
     for (int start = 0; start < endSample; start += blockSize)
@@ -1055,8 +1055,8 @@ TEST_CASE ("Probability only fires on the fourth visit of cycle-gated steps", "[
         for (const auto event : block.midi)
             if (event.getMessage().isNoteOn())
             {
-                const int rowPass = (start + event.samplePosition) / rowSamples + 1;
-                CHECK (rowPass % 4 == 0);
+                const int trackPass = (start + event.samplePosition) / trackSamples + 1;
+                CHECK (trackPass % 4 == 0);
                 ++hits;
             }
     }

@@ -7,13 +7,13 @@
 
 namespace ksh::ui
 {
-    inline constexpr int generatorDrumRows = 6;
-    inline constexpr int closedHatRow = 2;
-    inline constexpr int openHatRow = 3;
+    inline constexpr int generatorDrumTracks = 6;
+    inline constexpr int closedHatTrack = 2;
+    inline constexpr int openHatTrack = 3;
 
     struct DrumFill
     {
-        int row;
+        int track;
         double beatsBeforeEnd, duration;
         float variation;
         int splits;
@@ -23,7 +23,7 @@ namespace ksh::ui
     struct DrumGroove
     {
         const char* name;
-        std::array<std::string_view, generatorDrumRows> parts;
+        std::array<std::string_view, generatorDrumTracks> parts;
         DrumFill answer;
         std::array<DrumFill, 2> turnaround;
     };
@@ -71,24 +71,24 @@ namespace ksh::ui
         using Steps = std::bitset<Constants::maxSteps>;
         static constexpr float chaosStart = 0.8f;
 
-        void generateRow (std::span<Cell> row, int channel, const Steps& openHats = {}) const
+        void generateTrack (std::span<Cell> track, int channel, const Steps& openHats = {}) const
         {
-            const int length = static_cast<int> (row.size());
+            const int length = static_cast<int> (track.size());
             const int barSteps = juce::jmax (1, gridSpanForBeats (4.0, beatsPerStep));
             const float chaos = juce::jlimit (0.0f, 1.0f, (variation - chaosStart) / (1.0f - chaosStart));
             Steps anchors;
-            if (channel < generatorDrumRows)
-                writeGroove (row, channel, barSteps, anchors);
+            if (channel < generatorDrumTracks)
+                writeGroove (track, channel, barSteps, anchors);
 
-            // Bring in the two nearby percussion rows first, then open up the
+            // Bring in the two nearby percussion tracks first, then open up the
             // rest of the kit in the last stretch of the pad.
-            const float extraStart = channel < 8 ? chaosStart + (channel - generatorDrumRows) * 0.025f
+            const float extraStart = channel < 8 ? chaosStart + (channel - generatorDrumTracks) * 0.025f
                                                  : 0.87f + (channel - 8) * 0.008f;
             const float extraAmount = juce::jlimit (0.0f, 1.0f, (variation - extraStart) / (1.0f - extraStart));
             for (int step = 0; step < length; ++step)
             {
                 const auto index = static_cast<size_t> (step);
-                auto& cell = row[index];
+                auto& cell = track[index];
                 if (openHats[index])
                 {
                     cell = {};
@@ -96,7 +96,7 @@ namespace ksh::ui
                 }
 
                 const auto noise = [=, this] (int family) { return drumPatternNoise (channel, step, groove, family, seed); };
-                if (channel >= generatorDrumRows)
+                if (channel >= generatorDrumTracks)
                     cell.enabled = noise (101) < extraAmount * (0.06f + 0.86f * density);
                 else if (chaos > 0.0f && noise (103) <= chaos)
                 {
@@ -113,29 +113,29 @@ namespace ksh::ui
             }
 
             Steps fills;
-            if (chaos < 0.5f && channel < generatorDrumRows)
+            if (chaos < 0.5f && channel < generatorDrumTracks)
             {
                 const auto& part = drumGrooves[static_cast<size_t> (groove)];
                 for (const auto& fill : part.turnaround)
-                    writeFill (row, channel, length, fill, anchors, openHats, fills);
+                    writeFill (track, channel, length, fill, anchors, openHats, fills);
 
                 // Give two-bar loops a smaller fill at the midpoint, and longer
                 // loops an answer every two bars before the final turnaround.
                 const int firstAnswer = length < 3 * barSteps ? barSteps : 2 * barSteps;
                 for (int end = firstAnswer; end < length; end += 2 * barSteps)
-                    writeFill (row, channel, end, part.answer, anchors, openHats, fills);
+                    writeFill (track, channel, end, part.answer, anchors, openHats, fills);
             }
             if (chaos > 0.0f)
-                addChaos (row, channel, chaos, openHats | fills);
+                addChaos (track, channel, chaos, openHats | fills);
         }
 
     private:
-        void writeGroove (std::span<Cell> row, int channel, int barSteps, Steps& anchors) const
+        void writeGroove (std::span<Cell> track, int channel, int barSteps, Steps& anchors) const
         {
             const auto pattern = drumGrooves[static_cast<size_t> (groove)].parts[static_cast<size_t> (channel)];
             constexpr std::array accentVelocities { 112, 108, 76, 82, 80, 88 };
             const int accent = accentVelocities[static_cast<size_t> (channel)];
-            const int length = static_cast<int> (row.size());
+            const int length = static_cast<int> (track.size());
             for (int bar = 0, start = 0; start < length; ++bar, start += barSteps)
             {
                 for (int pulse = 0; pulse < 16; ++pulse)
@@ -158,7 +158,7 @@ namespace ksh::ui
 
                     const int target = anchor ? accent : ghost ? 27 : accent - (note == '+' ? 32 : 20);
                     const int velocity = juce::jlimit (12, 125, target + juce::roundToInt ((priority - 0.5f) * (8.0f + variation * 22.0f)));
-                    auto& cell = row[static_cast<size_t> (step)];
+                    auto& cell = track[static_cast<size_t> (step)];
                     if (!cell.enabled || velocity > cell.velocity)
                     {
                         cell.enabled = true;
@@ -174,15 +174,15 @@ namespace ksh::ui
             if (channel == 1 && length > 1 && anchors.none())
             {
                 const auto step = static_cast<size_t> (length / 2);
-                row[step] = Cell { .enabled = true, .velocity = accent };
+                track[step] = Cell { .enabled = true, .velocity = accent };
                 anchors.set (step);
             }
         }
 
-        void writeFill (std::span<Cell> row, int channel, int end, const DrumFill& fill,
+        void writeFill (std::span<Cell> track, int channel, int end, const DrumFill& fill,
                         const Steps& anchors, const Steps& openHats, Steps& fills) const
         {
-            if (fill.row != channel || variation < fill.variation)
+            if (fill.track != channel || variation < fill.variation)
                 return;
 
             const int lead = juce::jmax (1, juce::roundToInt (fill.beatsBeforeEnd / beatsPerStep));
@@ -195,16 +195,16 @@ namespace ksh::ui
             for (int step = start; step < start + span; ++step)
             {
                 const auto index = static_cast<size_t> (step);
-                if (fills[index] || openHats[index] || (channel < closedHatRow && step > start && anchors[index]))
+                if (fills[index] || openHats[index] || (channel < closedHatTrack && step > start && anchors[index]))
                     return;
             }
 
             const auto first = static_cast<size_t> (start);
-            auto& cell = row[first];
+            auto& cell = track[first];
             // Coarse divisions can put an existing kick or snare on the first
             // split. Keep that stroke at the original time and velocity.
             auto velocities = fill.velocities;
-            if (channel < closedHatRow && anchors[first])
+            if (channel < closedHatTrack && anchors[first])
                 velocities[0] = cell.velocity;
 
             cell = {};
@@ -226,21 +226,21 @@ namespace ksh::ui
             fills.set (first);
             for (int offset = 1; offset < span; ++offset)
             {
-                row[static_cast<size_t> (start + offset)] = {};
+                track[static_cast<size_t> (start + offset)] = {};
                 fills.set (static_cast<size_t> (start + offset));
             }
         }
 
-        void addChaos (std::span<Cell> row, int channel, float amount, const Steps& reserved) const
+        void addChaos (std::span<Cell> track, int channel, float amount, const Steps& reserved) const
         {
             constexpr std::array rollCounts { 2, 3, 4, 5, 6, 8 };
-            const int length = static_cast<int> (row.size());
+            const int length = static_cast<int> (track.size());
             const int maxRollIndex = juce::roundToInt (amount * static_cast<float> (rollCounts.size() - 1));
 
             for (int step = 0; step < length;)
             {
                 const auto index = static_cast<size_t> (step);
-                auto& cell = row[index];
+                auto& cell = track[index];
                 if (cell.enabled && !reserved[index])
                 {
                     const auto noise = [=, this] (int family) { return drumPatternNoise (channel, step, groove, family, seed); };
@@ -263,7 +263,7 @@ namespace ksh::ui
                             const int maxSpan = juce::jmin (length - step, 2 + juce::roundToInt (noise (547) * amount * 2.0f));
                             while (cell.span < maxSpan && !reserved[index + static_cast<size_t> (cell.span)])
                             {
-                                row[index + static_cast<size_t> (cell.span)] = {};
+                                track[index + static_cast<size_t> (cell.span)] = {};
                                 ++cell.span;
                             }
                         }
@@ -283,7 +283,7 @@ namespace ksh::ui
     class PatternGenerator
     {
     public:
-        int rowLimit = 8;
+        int trackLimit = 8;
         explicit PatternGenerator (EditorController& c) : controller (c) {}
         ~PatternGenerator() { cancelGesture(); }
         float getDensity() const { return density; }
@@ -351,33 +351,33 @@ namespace ksh::ui
         {
             const auto& pattern = controller.state.playback;
             const DrumGenerator generator { groove, density, variation, pattern.beatsPerStep };
-            const int rows = juce::jmin (pattern.channelCount, rowLimit);
+            const int tracks = juce::jmin (pattern.channelCount, trackLimit);
             DrumGenerator::Steps openHatSteps;
-            const auto generateRow = [&] (int channel)
+            const auto generateTrack = [&] (int channel)
             {
-                if (controller.isControllerRow (channel))
+                if (controller.isControllerTrack (channel))
                     return;
                 const auto loop = controller.loop (channel);
                 std::array<Cell, Constants::maxSteps> cells;
                 const int length = juce::jlimit (0, loop.loopLength, pattern.stepCount - loop.loopStart);
-                const auto row = std::span (cells).first (static_cast<size_t> (length));
-                generator.generateRow (row, channel, channel == closedHatRow ? openHatSteps >> static_cast<size_t> (loop.loopStart) : DrumGenerator::Steps {});
+                const auto track = std::span (cells).first (static_cast<size_t> (length));
+                generator.generateTrack (track, channel, channel == closedHatTrack ? openHatSteps >> static_cast<size_t> (loop.loopStart) : DrumGenerator::Steps {});
                 for (int step = 0; step < length; ++step)
                 {
-                    const auto& cell = row[static_cast<size_t> (step)];
+                    const auto& cell = track[static_cast<size_t> (step)];
                     const int position = loop.loopStart + step;
-                    if (channel == openHatRow && cell.enabled)
+                    if (channel == openHatTrack && cell.enabled)
                         for (int part = 0; part < cell.span; ++part)
                             openHatSteps.set (static_cast<size_t> (position + part));
                     controller.editCell ({ channel, position }, cell);
                 }
             };
             // Generate open hats first so closed hats can respect their actual loop and splits.
-            if (rows > openHatRow)
-                generateRow (openHatRow);
-            for (int channel = 0; channel < rows; ++channel)
-                if (channel != openHatRow)
-                    generateRow (channel);
+            if (tracks > openHatTrack)
+                generateTrack (openHatTrack);
+            for (int channel = 0; channel < tracks; ++channel)
+                if (channel != openHatTrack)
+                    generateTrack (channel);
             controller.flush();
             controller.notify();
         }

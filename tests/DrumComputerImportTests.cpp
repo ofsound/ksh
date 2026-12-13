@@ -102,7 +102,7 @@ TEST_CASE ("DrumComputer presets preserve sparse slots, split dynamics and groov
     CHECK (document.sources[15][1][7].roll == 8);
 }
 
-TEST_CASE ("A slower DrumComputer row keeps its roll duration on a shared KSH grid", "[drumcomputer-import]")
+TEST_CASE ("A slower DrumComputer track keeps its roll duration on a shared KSH grid", "[drumcomputer-import]")
 {
     const juce::TemporaryFile source (".sbb");
     saveFixture (source.getFile(), makePreset (0.0f, true));

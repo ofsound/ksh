@@ -4,7 +4,7 @@
 
 namespace ksh::ui
 {
-    inline constexpr int popupMenuRowPadding = 14;
+    inline constexpr int popupMenuItemPadding = 14;
     inline constexpr auto anchoredPopupProperty = "anchoredPopup";
 
     struct AnchoredPopup final : juce::ReferenceCountedObject

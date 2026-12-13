@@ -141,7 +141,7 @@ private:
         size_t order;
         size_t key;
         juce::uint8 velocity;
-        int row;
+        int track;
     };
 
     struct PendingNoteOn
@@ -155,7 +155,7 @@ private:
     struct ControllerPoint
     {
         double beat = 0.0, endBeat = 0.0;
-        int row = 0, source = -1, step = 0, number = 0, channel = 1, value = 0;
+        int track = 0, source = -1, step = 0, number = 0, channel = 1, value = 0;
         int part = 0, roll = 1, span = 1;
         int endStep = 0, endPart = 0, endRoll = 1, endValue = 0, intervals = 0;
         uint64_t order = 0;
@@ -240,8 +240,8 @@ private:
     [[nodiscard]] double nextTimingOffset (double range);
     void adoptGeneratedSources (const PlaybackSnapshot& snapshot);
     [[nodiscard]] bool regenerateWindowIfDue (const PlaybackSnapshot& snapshot, int globalStep);
-    [[nodiscard]] Cell generatedCellForStep (const PlaybackSnapshot& snapshot, int channel, int playbackStep) const;
-    [[nodiscard]] std::pair<int, Cell> playbackCell (const PlaybackSnapshot&, int channel, int source, int globalStep) const;
+    [[nodiscard]] Cell generatedCellForStep (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros, int channel, int playbackStep) const;
+    [[nodiscard]] std::pair<int, Cell> playbackCell (const PlaybackSnapshot&, const PlaybackMacros&, int channel, int source, int globalStep) const;
     void evaluateGlobalStep (const PlaybackSnapshot& snapshot,
                              const PlaybackMacros& macros,
                              int globalStep,
@@ -260,14 +260,14 @@ private:
                       int earliestHitSample,
                       int span,
                       int roll,
-                      bool rowMuted);
+                      bool trackMuted);
     void collectPendingNoteOns (const PlaybackSnapshot&, const PlaybackMacros&, int activeSource, int numSamples,
                                 double stepDurationMs, MidiPlaybackResult&);
     void collectAuditionNotes (int numSamples, double callbackTimeMs);
     void emitRestartNoteOffs (juce::MidiBuffer&);
-    bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int row);
-    void renderAttacksAndGates (int numSamples, juce::MidiBuffer&, TestKit::Block*);
-    void scheduleController (const PlaybackSnapshot&, const PlaybackMacros&, const Cell&, int part, int row, int source,
+    bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track);
+    void renderAttacksAndGates (const PlaybackSnapshot&, int numSamples, juce::MidiBuffer&, TestKit::Block*);
+    void scheduleController (const PlaybackSnapshot&, const PlaybackMacros&, const Cell&, int part, int track, int source,
                              int globalStep, double stepBeat, double beatsPerStep, double beat, int earliestSample, int endSample);
     void renderControllers (const PlaybackSnapshot&, const PlaybackMacros&, const MidiPatternSelectionBlock&, int sourceAtStart,
                             int numSamples, int endSample, juce::MidiBuffer&);

@@ -57,7 +57,7 @@ The only supported plugin state format is direct JSON:
 }
 ```
 
-Legacy M4L `ksh_pattern_data` wrappers and chunked `ksh_json_chunks_v1` atoms are rejected. Keep the format small and explicit: globals, channel rows, mutes, and sparse enabled/edited cells.
+Legacy M4L `ksh_pattern_data` wrappers and chunked `ksh_json_chunks_v1` atoms are rejected. Keep the format small and explicit: globals, tracks, mutes, and sparse enabled/edited cells.
 
 Older saves may contain `projectThemeMode`, `patternViewScale`, or `standaloneTempo`. These keys are ignored on load and no longer written.
 

@@ -157,7 +157,7 @@ TEST_CASE ("plugin state roundtrips through getStateInformation", "[plugin][pers
     CHECK_FALSE (engine.sources[0][15][4].enabled);
 }
 
-TEST_CASE ("Scale lock carries mixed row assignments through project changes", "[plugin][persistence][scale]")
+TEST_CASE ("Scale lock carries mixed track assignments through project changes", "[plugin][persistence][scale]")
 {
     auto current = std::make_unique<PluginProcessor>();
     auto incoming = std::make_unique<PluginProcessor>();
@@ -228,7 +228,7 @@ TEST_CASE ("User scale presets round-trip independently of project data", "[plug
     REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 4, 0, 3, 7 }));
     REQUIRE (processor.dispatchUiEngineCommand ("channel_label", { 4, "Filter" }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 4, 1, 1, 81 }));
-    REQUIRE (processor.dispatchUiEngineCommand ("scale_mapping", scaleRowsToJson (read)));
+    REQUIRE (processor.dispatchUiEngineCommand ("scale_mapping", scaleTracksToJson (read)));
     {
         const auto loaded = processor.enginePlaybackSnapshot();
         CHECK (captureScale (loaded.channels) == saved);
@@ -236,7 +236,7 @@ TEST_CASE ("User scale presets round-trip independently of project data", "[plug
         CHECK (loaded.sources[0][3][0].enabled);
     }
 
-    auto corrupt = scaleRowsToJson (saved);
+    auto corrupt = scaleTracksToJson (saved);
     corrupt.back()[3] = 17;
     CHECK_FALSE (processor.dispatchUiEngineCommand ("scale_mapping", corrupt));
     CHECK (readScale (processor) == saved);
@@ -258,8 +258,8 @@ TEST_CASE ("Color presets round-trip global settings and all sixteen track color
     saved.backgroundBrightness = -23;
     saved.backgroundTint = 19;
     saved.textBrightness = -15;
-    for (size_t row = 0; row < saved.tracks.size(); ++row)
-        saved.tracks[row] = juce::Colour (0xff401280u + static_cast<juce::uint32> (row * 0x080402u));
+    for (size_t track = 0; track < saved.tracks.size(); ++track)
+        saved.tracks[track] = juce::Colour (0xff401280u + static_cast<juce::uint32> (track * 0x080402u));
     REQUIRE (library.saveAs ("After Hours", saved).wasOk());
     REQUIRE (library.files().size() == 1);
 
@@ -278,7 +278,7 @@ TEST_CASE ("Color presets round-trip global settings and all sixteen track color
     CHECK (loaded == saved);
 }
 
-TEST_CASE ("Factory scales keep octave voicing and skip CC rows", "[plugin][scale]")
+TEST_CASE ("Factory scales keep octave voicing and skip CC tracks", "[plugin][scale]")
 {
     const ScalePitches major { 0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26 };
     ScaleMapping original;
@@ -464,7 +464,7 @@ TEST_CASE ("plugin state save flushes pending host macro parameter changes", "[p
     REQUIRE (parsed["swing"] == 64);
 }
 
-TEST_CASE ("Pattern and row mute overrides roundtrip only in DAW state", "[plugin][persistence]")
+TEST_CASE ("Pattern and track mute overrides roundtrip only in DAW state", "[plugin][persistence]")
 {
     PluginProcessor plugin;
     REQUIRE (plugin.dispatchUiEngineCommand ("static_source", { 4 }));
@@ -1287,7 +1287,7 @@ TEST_CASE ("iPad standalone and AUv3 fit the safe area as their windows narrow",
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     PluginEditor editor (processor, standalone);
     auto& view = PluginEditorTestPeer::view (editor);
-    view.layout.touchRows = true;
+    view.layout.touchTracks = true;
     if (!standalone)
         editor.setResizable (true, false);
     processor.setProjectUiScalePercent (85);
@@ -1298,7 +1298,7 @@ TEST_CASE ("iPad standalone and AUv3 fit the safe area as their windows narrow",
         const auto safe = insets.subtractedFrom (editor.getLocalBounds()).toFloat();
         PluginEditorTestPeer::layoutMobileViewport (editor, safe, false);
         CHECK (view.layout.compact == compact);
-        CHECK (view.layout.phoneRowControls == (compact && !standalone));
+        CHECK (view.layout.phoneTrackControls == (compact && !standalone));
         const auto content = view.getLocalBounds().toFloat().transformedBy (view.getTransform());
         CHECK (safe.expanded (0.01f).contains (content));
         CHECK (std::abs (content.getCentreX() - safe.getCentreX()) < 0.01f);
@@ -1423,7 +1423,7 @@ TEST_CASE ("loading a project resets channel data the file does not mention", "[
     engine.setChannelNote (6, 70);
     engine.setChannelLock (6, 3);
 
-    // Older files only stored the visible channel rows.
+    // Older files only stored the visible tracks.
     auto legacy = KickSnareHatEngine {}.serializeForPersistence();
     legacy["channelCount"] = 2;
     legacy["channels"] = nlohmann::json::array ({ legacy["channels"][0], legacy["channels"][1] });

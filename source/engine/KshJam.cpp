@@ -13,7 +13,7 @@ namespace
     constexpr int maxInferredSwing = 20;
     constexpr int midiPitchCount = 128;
 
-    std::array<int, midiPitchCount> assignPitches (std::span<const JamHit> hits, const JamRows& layout,
+    std::array<int, midiPitchCount> assignPitches (std::span<const JamHit> hits, const JamTracks& layout,
                                                    double origin, double stepMs, JamTake& take)
     {
         struct PitchUse
@@ -30,7 +30,7 @@ namespace
         {
             if (hit.pitch < 0)
             {
-                occupied.set (static_cast<size_t> (hit.row));
+                occupied.set (static_cast<size_t> (hit.track));
                 continue;
             }
             auto& stats = use[static_cast<size_t> (hit.pitch)];
@@ -52,51 +52,51 @@ namespace
         };
         std::stable_sort (pitches.begin(), pitches.end(), [&] (int a, int b) { return importance (a) > importance (b); });
 
-        std::array<int, midiPitchCount> rows;
-        rows.fill (-1);
-        const auto matchingRow = [&] (int pitch, bool reserved)
+        std::array<int, midiPitchCount> tracks;
+        tracks.fill (-1);
+        const auto matchingTrack = [&] (int pitch, bool reserved)
         {
-            for (size_t row = 0; row < layout.size(); ++row)
-                if (occupied.test (row) == reserved && !layout[row].controller && layout[row].pitch == pitch)
-                    return static_cast<int> (row);
+            for (size_t track = 0; track < layout.size(); ++track)
+                if (occupied.test (track) == reserved && !layout[track].controller && layout[track].pitch == pitch)
+                    return static_cast<int> (track);
             return -1;
         };
-        int freeRows = Constants::maxChannels - static_cast<int> (occupied.count());
+        int freeTracks = Constants::maxChannels - static_cast<int> (occupied.count());
         std::erase_if (pitches, [&] (int pitch)
         {
-            if (const int padRow = matchingRow (pitch, true); padRow >= 0)
+            if (const int padTrack = matchingTrack (pitch, true); padTrack >= 0)
             {
-                rows[static_cast<size_t> (pitch)] = padRow;
+                tracks[static_cast<size_t> (pitch)] = padTrack;
                 return false;
             }
-            if (freeRows > 0)
+            if (freeTracks > 0)
             {
-                --freeRows;
+                --freeTracks;
                 return false;
             }
             ++take.droppedPitches;
             return true;
         });
 
-        // Claim matching note rows before reassigning any, so an unfamiliar pitch
+        // Claim matching note tracks before reassigning any, so an unfamiliar pitch
         // cannot displace a note that was already mapped in the project.
         for (const int pitch : pitches)
         {
-            auto& row = rows[static_cast<size_t> (pitch)];
-            if (row < 0)
-                if (const int matching = matchingRow (pitch, false); matching >= 0)
+            auto& track = tracks[static_cast<size_t> (pitch)];
+            if (track < 0)
+                if (const int matching = matchingTrack (pitch, false); matching >= 0)
                 {
-                    row = matching;
-                    occupied.set (static_cast<size_t> (row));
+                    track = matching;
+                    occupied.set (static_cast<size_t> (track));
                 }
         }
         for (const int pitch : pitches)
         {
-            auto& row = rows[static_cast<size_t> (pitch)];
-            if (row < 0)
+            auto& track = tracks[static_cast<size_t> (pitch)];
+            if (track < 0)
             {
-                // Use note rows first, then prefer rows with the least material
-                // in other patterns because row assignments are shared.
+                // Use note tracks first, then prefer tracks with the least material
+                // in other patterns because track assignments are shared.
                 const auto preference = [&layout] (size_t index)
                 {
                     return std::tuple { layout[index].controller, layout[index].hitsInOtherPatterns };
@@ -105,12 +105,12 @@ namespace
                 for (size_t index = 0; index < layout.size(); ++index)
                     if (!occupied.test (index) && (best == layout.size() || preference (index) < preference (best)))
                         best = index;
-                row = static_cast<int> (best);
+                track = static_cast<int> (best);
                 occupied.set (best);
             }
-            take.pitches[static_cast<size_t> (row)] = pitch;
+            take.pitches[static_cast<size_t> (track)] = pitch;
         }
-        return rows;
+        return tracks;
     }
 
     double inferTempo (std::span<const JamHit> hits, double duration, double previousTempo, int& measures)
@@ -122,7 +122,7 @@ namespace
             {
                 const double phase = (hit.timestampMs - start) / tapInterval;
                 const auto index = static_cast<double> (&hit - hits.data());
-                return hit.row == hits.front().row && hit.pitch == hits.front().pitch && std::abs (phase - index) < 0.16;
+                return hit.track == hits.front().track && hit.pitch == hits.front().pitch && std::abs (phase - index) < 0.16;
             });
         // A chord supplies one timing observation, regardless of how many notes it has.
         std::vector<double> onsets;
@@ -208,8 +208,8 @@ namespace
 
     // Find the lowest-error sequence of cells that fits these attacks without
     // overlapping spans. Positions and errors are measured in sixteenth steps.
-    double transcribeRow (std::span<const JamHit> hits, double origin, double stepMs, int steps, JamTake::Swing swing,
-                          int timingStrength, std::array<Cell, Constants::maxSteps>& row, int& droppedHits)
+    double transcribeTrack (std::span<const JamHit> hits, double origin, double stepMs, int steps, JamTake::Swing swing,
+                          int timingStrength, std::array<Cell, Constants::maxSteps>& track, int& droppedHits)
     {
         if (hits.empty())
             return 0;
@@ -277,7 +277,7 @@ namespace
             const auto fit = fitAt (step, i);
             if (fit.count > 0)
             {
-                auto& cell = row[static_cast<size_t> (step)];
+                auto& cell = track[static_cast<size_t> (step)];
                 cell = { .enabled = true, .velocity = hits[static_cast<size_t> (i)].velocity,
                          .roll = fit.count, .nudge = fit.nudge, .span = fit.span };
                 for (int part = 1; part < fit.count; ++part)
@@ -299,12 +299,12 @@ namespace
 
 /** Hits use one monotonic clock. The finish press marks the next downbeat. */
 std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, double previousTempo,
-                                     int swing, int swingSubdivision, int quantizeStrength, const JamRows& layout)
+                                     int swing, int swingSubdivision, int quantizeStrength, const JamTracks& layout)
 {
     std::erase_if (hits, [endMs] (const JamHit& hit)
     {
         return !std::isfinite (hit.timestampMs) || hit.timestampMs >= endMs
-               || (hit.pitch == -1 ? hit.row < 0 || hit.row >= Constants::maxChannels
+               || (hit.pitch == -1 ? hit.track < 0 || hit.track >= Constants::maxChannels
                                    : hit.pitch < 0 || hit.pitch >= midiPitchCount);
     });
     if (hits.empty() || hits.size() > JamTake::maxHits || !std::isfinite (endMs))
@@ -323,23 +323,23 @@ std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, do
     const double stepMs = 15000.0 / take.bpm;
     for (auto& hit : hits)
         hit.velocity = clampInt (hit.velocity, 1, 127);
-    const auto pitchRows = assignPitches (hits, layout, origin, stepMs, take);
-    const auto omittedHits = std::erase_if (hits, [&pitchRows] (const JamHit& hit)
+    const auto pitchTracks = assignPitches (hits, layout, origin, stepMs, take);
+    const auto omittedHits = std::erase_if (hits, [&pitchTracks] (const JamHit& hit)
     {
-        return hit.pitch >= 0 && pitchRows[static_cast<size_t> (hit.pitch)] < 0;
+        return hit.pitch >= 0 && pitchTracks[static_cast<size_t> (hit.pitch)] < 0;
     });
-    std::array<std::vector<JamHit>, Constants::maxChannels> rows;
+    std::array<std::vector<JamHit>, Constants::maxChannels> tracks;
     for (const auto& hit : hits)
     {
-        const int row = hit.pitch < 0 ? hit.row : pitchRows[static_cast<size_t> (hit.pitch)];
-        rows[static_cast<size_t> (row)].push_back (hit);
+        const int track = hit.pitch < 0 ? hit.track : pitchTracks[static_cast<size_t> (hit.pitch)];
+        tracks[static_cast<size_t> (track)].push_back (hit);
     }
     const int timingStrength = 100 - clampInt (quantizeStrength, 0, 100);
     const auto fitPattern = [&] (JamTake::Swing feel, SourcePattern& pattern, int& dropped)
     {
         double error = 0.0;
-        for (size_t row = 0; row < rows.size(); ++row)
-            error += transcribeRow (rows[row], origin, stepMs, take.steps, feel, timingStrength, pattern[row], dropped);
+        for (size_t track = 0; track < tracks.size(); ++track)
+            error += transcribeTrack (tracks[track], origin, stepMs, take.steps, feel, timingStrength, pattern[track], dropped);
         return error;
     };
     const JamTake::Swing current { swing, swingSubdivision };
@@ -375,17 +375,17 @@ std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, do
             }
     }
     take.droppedHits += static_cast<int> (omittedHits);
-    for (size_t row = 0; row < take.pattern.size(); ++row)
-        if (std::none_of (take.pattern[row].begin(), take.pattern[row].end(), [](const Cell& cell) { return cell.enabled; }))
-            take.pitches[row] = -1;
+    for (size_t track = 0; track < take.pattern.size(); ++track)
+        if (std::none_of (take.pattern[track].begin(), take.pattern[track].end(), [](const Cell& cell) { return cell.enabled; }))
+            take.pitches[track] = -1;
     return take;
 }
 
-int JamTake::requiredRows() const
+int JamTake::requiredTracks() const
 {
-    for (size_t row = pattern.size(); row > 0; --row)
-        if (std::any_of (pattern[row - 1].begin(), pattern[row - 1].end(), [](const Cell& cell) { return cell.enabled; }))
-            return static_cast<int> (row);
+    for (size_t track = pattern.size(); track > 0; --track)
+        if (std::any_of (pattern[track - 1].begin(), pattern[track - 1].end(), [](const Cell& cell) { return cell.enabled; }))
+            return static_cast<int> (track);
     return 0;
 }
 }

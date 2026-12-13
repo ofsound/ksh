@@ -4,25 +4,6 @@ namespace ksh::ui
 {
     namespace
     {
-        Cell withInspectorOffset (const Cell& cell, Layer layer, int offset, bool cc)
-        {
-            auto next = withValue (cell, layer, cellValue (cell, layer, cc) + offset, cc);
-            if (cell.roll < 2 || offset == 0)
-                return next;
-
-            for (int part = 0; part < cell.roll; ++part)
-            {
-                const auto index = static_cast<size_t> (part);
-                if (layer == Layer::chance)
-                    next.splitGates[index].setProbability (cell.splitGates[index].probability() + offset);
-                else if (layer == Layer::velocity && cc && cell.splitCcValues[index] != 0)
-                    next.setSplitControllerValue (part, juce::jlimit (0, 127, cell.splitControllerValue (part) + offset));
-                else if (layer == Layer::velocity && !cc && cell.splitVelocities[index] != 0)
-                    next.setSplitVelocity (part, juce::jlimit (1, 127, cell.splitVelocity (part) + offset));
-            }
-            return next;
-        }
-
         const juce::Rectangle<float> wordmarkBounds { 24, 34.68f, 242.88f, 95.04f };
         const juce::Rectangle<float> makerBounds { 24, 17, 170, 22 };
         juce::AffineTransform wordmarkTransform (juce::Rectangle<float> bounds, float artworkScale)
@@ -670,7 +651,7 @@ namespace ksh::ui
     void PreviewPanel::applyRelative (Layer layer, int offset)
     {
         for (const auto& [p, c] : valueStarts)
-            controller.editCell (p, withInspectorOffset (c, layer, offset, controller.isControllerRow (p.channel)));
+            controller.editCell (p, withInspectorOffset (c, layer, offset, controller.isControllerTrack (p.channel)));
         controller.notify();
     }
     void PreviewPanel::resetSelectedValue (const juce::String& label, int Cell::* field, int value)
@@ -680,7 +661,7 @@ namespace ksh::ui
             ? popupTargets : controller.selection (true);
         for (auto location : targets)
         {
-            const bool cc = controller.isControllerRow (location.channel);
+            const bool cc = controller.isControllerTrack (location.channel);
             auto cell = controller.cell (location);
             if (!cell.enabled)
                 continue;
@@ -841,22 +822,22 @@ namespace ksh::ui
         const auto available = getLocalBounds().reduced (8);
         const auto scale = juce::jmax (0.01f, getApproximateScaleFactorForComponent (this));
         const int touchSize = static_cast<int> (std::ceil (42.0f / scale));
-        const int maxRowHeight = juce::jmax (0, (trigger.getY() - triggerGap - available.getY() - verticalSpacing) / 3);
-        const int rowHeight = juce::jmin (maxRowHeight, juce::jmax (50, touchSize));
+        const int maxOptionHeight = juce::jmax (0, (trigger.getY() - triggerGap - available.getY() - verticalSpacing) / 3);
+        const int optionHeight = juce::jmin (maxOptionHeight, juce::jmax (50, touchSize));
         const int width = juce::jmin (available.getWidth(), juce::jmax (390, 3 * touchSize + 2 * (padding + gap)));
-        const int height = 3 * rowHeight + verticalSpacing;
+        const int height = 3 * optionHeight + verticalSpacing;
         card = juce::Rectangle<int> (trigger.getCentreX() - width / 2, trigger.getY() - height - triggerGap, width, height)
                    .constrainedWithin (available);
         outline = popupPanelOutline (card.toFloat().reduced (0.5f), 8.0f, trigger.toFloat());
         const auto body = card.reduced (padding);
-        const int stride = rowHeight + gap;
+        const int stride = optionHeight + gap;
         for (size_t i = 0; i < options.size(); ++i)
         {
             const int x = static_cast<int> (i % 3), y = static_cast<int> (i / 3);
             const int column = (body.getWidth() + gap) / 3;
-            options[i].setBounds (body.getX() + x * column, body.getY() + y * stride, column - gap, rowHeight);
+            options[i].setBounds (body.getX() + x * column, body.getY() + y * stride, column - gap, optionHeight);
         }
-        const int presetsBottom = body.getY() + stride + rowHeight;
+        const int presetsBottom = body.getY() + stride + optionHeight;
         dividerY = presetsBottom + sectionGap / 2;
         auto manual = body.withTop (presetsBottom + sectionGap);
         for (auto* control : { &owner.span, &owner.roll })
@@ -903,11 +884,11 @@ namespace ksh::ui
     {
         const bool compact = getHeight() <= Layout::compactInspectorHeight;
         const auto content = getLocalBounds().reduced (compact ? 8 : 18, 0);
-        const int maxWidth = compact ? 442 : wideMode ? 654 : 618;
+        const int maxWidth = compact ? 474 : wideMode ? 704 : 662;
         const int buttonHeight = juce::jmin (content.getHeight(), compact ? 42 : Layout::touchTarget);
         const int captionSpace = compact ? 0 : Layout::toolbarCaptionSpace;
-        const int buttonGap = compact ? 5 : wideMode ? 10 : 8;
-        const int groupGap = compact ? 16 : wideMode ? 26 : 22;
+        const int buttonGap = compact ? 7 : wideMode ? 14 : 11;
+        const int groupGap = compact ? 24 : wideMode ? 42 : 36;
         auto controls = content.withSizeKeepingCentre (juce::jmin (content.getWidth(), maxWidth), buttonHeight + captionSpace);
         controls.removeFromTop (captionSpace);
         const float buttonFontSize = compact ? 14.0f : 18.0f;
@@ -918,7 +899,7 @@ namespace ksh::ui
             controls.removeFromLeft (buttonGap);
         }
         controls.removeFromLeft (groupGap - buttonGap);
-        const int faderGap = wideMode ? 20 : 16;
+        const int faderGap = groupGap;
         density.setBounds (controls.removeFromLeft (juce::jmax (0, (controls.getWidth() - faderGap) / 2)));
         controls.removeFromLeft (faderGap);
         chaos.setBounds (controls);
@@ -1082,7 +1063,7 @@ namespace ksh::ui
         const bool rhythmAvailable = active || stepPopup.isVisible();
         rhythm.setEnabled (rhythmAvailable);
         rhythm.setAlpha (rhythmAvailable ? 1.0f : 0.25f);
-        const auto ccCount = std::ranges::count_if (selected, [this] (Location location) { return controller.isControllerRow (location.channel); });
+        const auto ccCount = std::ranges::count_if (selected, [this] (Location location) { return controller.isControllerTrack (location.channel); });
         const bool ccOnly = active && ccCount == static_cast<ptrdiff_t> (selected.size());
         const bool mixedTypes = ccCount > 0 && !ccOnly;
         const bool showGlide = ccCount > 0 && stepInspectorVisible;
@@ -1094,7 +1075,7 @@ namespace ksh::ui
         }
         if (showGlide)
             glide.setToggleState (std::ranges::all_of (selected, [this] (Location location)
-                { return !controller.isControllerRow (location.channel) || controller.glidesToNext (location); }), juce::dontSendNotification);
+                { return !controller.isControllerTrack (location.channel) || controller.glidesToNext (location); }), juce::dontSendNotification);
         if (std::exchange (ccValueInspector, ccOnly) != ccOnly)
         {
             velocity.minimum = ccOnly ? 0 : -127;
@@ -1126,11 +1107,11 @@ namespace ksh::ui
         std::optional<juce::Colour> accent;
         if (active)
         {
-            const int row = selected.front().channel;
-            if (std::all_of (selected.begin(), selected.end(), [row] (Location location) { return location.channel == row; }))
-                accent = Palette::channel (row, controller.drumColors);
+            const int track = selected.front().channel;
+            if (std::all_of (selected.begin(), selected.end(), [track] (Location location) { return location.channel == track; }))
+                accent = Palette::channel (track, controller.drumColors);
         }
-        if (std::exchange (rowAccent, accent) != accent)
+        if (std::exchange (trackAccent, accent) != accent)
         {
             if (accent)
                 rhythm.setColour (juce::PopupMenu::highlightedTextColourId, *accent);
@@ -1139,16 +1120,16 @@ namespace ksh::ui
             stepPopup.repaint();
             repaint();
         }
-        const auto glideAccent = rowAccent.value_or (Palette::accent);
+        const auto glideAccent = trackAccent.value_or (Palette::accent);
         if (std::exchange (glide.accent, glideAccent) != glideAccent)
             glide.repaint();
-        cycle.setBeatAccent (rowAccent);
+        cycle.setBeatAccent (trackAccent);
         const float inspectorAlpha = active ? 1.0f : 0.25f;
         for (auto* control : { &velocity, &probability, &nudge })
         {
             control->setEnabled (active);
             control->setAlpha (inspectorAlpha);
-            control->setHighlightAccent (rowAccent);
+            control->setHighlightAccent (trackAccent);
         }
         remove.setEnabled (active);
         remove.setAlpha (inspectorAlpha);
@@ -1173,7 +1154,7 @@ namespace ksh::ui
             span.repaint();
         roll.setEnabled (hasRhythmTargets);
         roll.setAlpha (hasRhythmTargets ? 1.0f : 0.25f);
-        roll.setHighlightAccent (rowAccent);
+        roll.setHighlightAccent (trackAccent);
         if (hasRhythmTargets)
             roll.setValue (firstRhythmCell.roll);
         roll.mixed = !hasRhythmTargets || std::ranges::any_of (rhythmTargets, [this, &firstRhythmCell] (Location location)
@@ -1229,8 +1210,8 @@ namespace ksh::ui
         {
             g.setColour (Palette::raised);
             g.drawHorizontalLine (0, 0, static_cast<float> (getWidth()));
-            g.setGradientFill (juce::ColourGradient (rowAccent.value_or (Palette::accent).withAlpha (0.09f), 0, 180,
-                                                    rowAccent.value_or (Palette::info).withAlpha (0.04f), static_cast<float> (getWidth()), 0, false));
+            g.setGradientFill (juce::ColourGradient (trackAccent.value_or (Palette::accent).withAlpha (0.09f), 0, 180,
+                                                    trackAccent.value_or (Palette::info).withAlpha (0.04f), static_cast<float> (getWidth()), 0, false));
             g.fillAll();
         }
         if (!stepInspectorVisible)

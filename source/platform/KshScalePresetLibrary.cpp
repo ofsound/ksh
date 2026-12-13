@@ -101,7 +101,7 @@ namespace ksh
         if (root.createDirectory().failed())
             return juce::Result::fail ("The scale library is unavailable.");
         const auto destination = root.getChildFile (title + extension);
-        const auto data = nlohmann::json { { "format", format }, { "v", 1 }, { "rows", scaleRowsToJson (mapping) } }.dump();
+        const auto data = nlohmann::json { { "format", format }, { "v", 1 }, { "rows", scaleTracksToJson (mapping) } }.dump();
        #if JUCE_IOS
         return coordinatePresetAccess (destination, true, [&] (const auto& target) { return publishPreset (target, data, "scale"); });
        #else
@@ -129,7 +129,7 @@ namespace ksh
             && document.contains ("v") && document["v"].is_number_integer() && document["v"] == 1
             && document.contains ("rows"))
         {
-            if (auto parsed = parseScaleRows (document["rows"]))
+            if (auto parsed = parseScaleTracks (document["rows"]))
             {
                 mapping = *parsed;
                 return juce::Result::ok();

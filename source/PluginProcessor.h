@@ -118,8 +118,8 @@ public:
 
     /** Low-latency QWERTY / pad trigger: queues MIDI audition without taking the engine lock.
         When pattern recording is armed, also enqueues a cell write with captured timing. */
-    [[nodiscard]] bool auditionRowFromUi (int channelZeroBased, int velocity = 100) { return queueRowAudition (channelZeroBased, velocity); }
-    [[nodiscard]] bool triggerRowFromUi (int channelZeroBased, int velocity = 100, double timestampMs = 0.0);
+    [[nodiscard]] bool auditionTrackFromUi (int channelZeroBased, int velocity = 100) { return queueTrackAudition (channelZeroBased, velocity); }
+    [[nodiscard]] bool triggerTrackFromUi (int channelZeroBased, int velocity = 100, double timestampMs = 0.0);
 
     /** Latest playing step (1-based, 0 = stopped). Published by the audio thread. */
     int getCurrentStepForUi() const { return currentStepForUi.load (std::memory_order_relaxed); }
@@ -127,6 +127,7 @@ public:
     /** Drain queued note-hit flashes to the native editor (safe on the message thread). */
     int emitPendingNoteHitsForUi();
     bool hasStandaloneTransport() const;
+    ksh::TestKit::Activity takeSoundActivity (size_t track) { return testKit.takeActivity (track); }
     [[nodiscard]] bool hasTestKitAudio() const;
     [[nodiscard]] bool isTestKitEnabled() const { return testKitEnabled.load (std::memory_order_relaxed); }
     void setTestKitEnabled (bool enabled) { testKitEnabled.store (enabled, std::memory_order_relaxed); }
@@ -317,8 +318,8 @@ private:
     void recordPatternCellLocked (int source, int channel, int step, int velocity, int nudge);
     [[nodiscard]] static bool enqueuePatternRecordEvent (moodycamel::ReaderWriterQueue<PatternRecordEvent>& queue,
                                                          int source, int channel, int step, int velocity, uint64_t session, int nudge = 0);
-    [[nodiscard]] bool recordPatternRowAtCurrentStep (int channel, int velocity);
-    [[nodiscard]] bool queueRowAudition (int channelZeroBased, int velocity, double timestampMs = 0.0);
+    [[nodiscard]] bool recordPatternTrackAtCurrentStep (int channel, int velocity);
+    [[nodiscard]] bool queueTrackAudition (int channelZeroBased, int velocity, double timestampMs = 0.0);
     [[nodiscard]] std::optional<ksh::PatternRecordingPosition> positionForUiTrigger (int source, int channel, double timestampMs = 0.0, uint64_t* generation = nullptr) const;
     void refreshAuditionCacheFromSnapshot (const ksh::PlaybackSnapshot& snapshot);
     void applyProjectMetadataFromState (const nlohmann::json& state);
@@ -344,7 +345,7 @@ private:
         uint64_t hostRateBaseline = 0;
         std::optional<int> restoredHostRate;
     };
-    uint32_t hostMutedRows() const;
+    uint32_t hostMutedTracks() const;
     std::optional<int> hostRateOverride (uint64_t baseline, std::optional<int> restoredRate) const;
     ksh::PlaybackMacros playbackMacrosForBlock (const ProcessorPlaybackSnapshot&) const;
     const std::unique_ptr<RealtimeMailbox<ProcessorPlaybackSnapshot>> playbackMailbox =
@@ -391,7 +392,7 @@ private:
     std::array<uint64_t, 5> appliedHostMacros {}; // engineStateMutex
     std::array<juce::RangedAudioParameter*, 5> macroParameters {};
     juce::AudioParameterChoice* hostPatternParameter = nullptr;
-    std::array<juce::AudioParameterBool*, ksh::Constants::maxChannels> hostRowMuteParameters {};
+    std::array<juce::AudioParameterBool*, ksh::Constants::maxChannels> hostTrackMuteParameters {};
     uint64_t hostRateBaseline = 0; // engineStateMutex
     std::optional<int> restoredHostRate; // engineStateMutex
     std::atomic<bool> documentModified { false };
@@ -451,7 +452,7 @@ private:
     // Engine-lock-serialized producers -> message consumer, independent of the audio snapshot mailbox.
     mutable RealtimeMailbox<std::array<ksh::PatternRecordingGrid, ksh::Constants::sourceCount>> patternRecordGrids;
 
-    // Message-thread-readable cache of the last published snapshot (for lock-free row triggers).
+    // Message-thread-readable cache of the last published snapshot (for lock-free track triggers).
     std::array<std::atomic<int>, ksh::Constants::maxChannels> auditionChannelNotes {};
     std::atomic<int> auditionChannelCount { ksh::Constants::defaultChannelCount };
     std::atomic<int> auditionDeviceActive { 1 };
