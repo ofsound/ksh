@@ -95,6 +95,9 @@ namespace ksh::ui
                 addAndMakeVisible (*button);
                 button->setToggleable (true);
             }
+            addChildComponent (clearTrack);
+            clearTrack.setTitle ("Clear track");
+            clearTrack.setTooltip ("Double-tap to clear this track");
             addChildComponent (soundPanel);
             soundMode.setTitle ("Sound mode");
             soundMode.onClick = [this] { soundPanel.change (TrackSound::module, sound.selected); };
@@ -153,8 +156,11 @@ namespace ksh::ui
         std::function<void (int)> onChoose, onNavigate;
         std::function<void (bool, int, int)> onControllerChange;
         std::function<void()> onDismiss;
+        juce::TextButton clearTrack { "Clear Track" };
+        ClearFlash clearFlash { clearTrack };
         SoundPanel soundPanel;
         bool audioAvailable = false;
+        juce::Component::SafePointer<juce::Component> mixerToggle;
         void setAccent (juce::Colour colour)
         {
             if (isColourSpecified (juce::TextButton::buttonOnColourId) && findColour (juce::TextButton::buttonOnColourId) == colour)
@@ -217,6 +223,7 @@ namespace ksh::ui
         void open (const juce::String& trackName, const Channel& track, juce::Component* input)
         {
             cancelControllerGestures();
+            clearFlash.cancel();
             returnFocus = input;
             setDescription ("Editing track " + trackName + ". Up and Down switch tracks.");
             setTrackOutput (track);
@@ -265,6 +272,16 @@ namespace ksh::ui
                 revealCandidate();
             }
             else
+                return false;
+            return true;
+        }
+        bool hitTest (int x, int y) override
+        {
+            if (mixerToggle != nullptr && mixerToggle->isVisible()
+                && getLocalArea (mixerToggle, mixerToggle->getLocalBounds()).contains (x, y))
+                return false;
+            if (!menuPage && !gridCells.isEmpty() && x < gridCells.getX()
+                && y >= gridCells.getY() && y < gridCells.getBottom())
                 return false;
             return true;
         }
@@ -324,6 +341,7 @@ namespace ksh::ui
             noteMode.setBounds (modeBounds.withWidth (std::min (modeBounds.getWidth(), segmentWidth + 1)));
             ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth).withWidth (segmentWidth));
             soundMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth * 2 + 4));
+            clearTrack.setBounds (modeBounds.withRight (panel.getRight()).withLeft (panel.getRight() - 132));
             soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.reduced (0, 12));
             const int controlsWidth = std::min (304, content.getWidth());
             auto controls = menuPage ? content.withY (modeBounds.getBottom() + 26).withSize (controlsWidth, 77)

@@ -453,15 +453,17 @@ void KickSnareHatEngine::setChannelNote (int channel, int note)
     status ([&] { return "channel_note " + std::to_string (channel + 1) + " " + std::to_string (channels[static_cast<size_t> (channel)].note); });
 }
 
-void KickSnareHatEngine::setScaleMapping (const ScaleMapping& mapping)
+void KickSnareHatEngine::setScaleMapping (const ScaleMapping& mapping, bool replaceSounds)
 {
-    if (getScaleMapping() == mapping)
+    if (!replaceSounds && getScaleMapping() == mapping)
         return;
 
     for (size_t index = 0; index < channels.size(); ++index)
     {
         const auto& output = mapping[index];
         auto& channel = channels[index];
+        if (replaceSounds)
+            channel.sound.enabled = false;
         channel.note = output.note;
         channel.controller = output.controller && !channel.sound.enabled;
         channel.ccNumber = output.ccNumber;
@@ -1265,6 +1267,21 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                 entry.push_back (patch.tone);
                 entry.push_back (patch.saturation);
             }
+            const bool shaped = std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch)
+            {
+                return patch.semitones != 0 || patch.decayAmount != 100;
+            });
+            if (shaped || sound.driveMode != 0 || sound.reverbMode != 0)
+            {
+                entry.push_back (sound.driveMode);
+                entry.push_back (sound.reverbMode);
+            }
+            if (shaped)
+                for (const auto& patch : sound.patches)
+                {
+                    entry.push_back (patch.semitones);
+                    entry.push_back (patch.decayAmount);
+                }
             soundTracks.push_back (std::move (entry));
         }
         if (channelState.controller || channelState.ccNumber != 1
@@ -1413,7 +1430,7 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
         if (! entries->is_array())
             return false;
         for (const auto& entry : *entries)
-            if (! entry.is_array() || entry.size() != fields
+            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30)))
                 || ! std::all_of (entry.begin(), entry.end(), [] (const auto& value) { return value.is_number_integer(); }))
                 return false;
     }
@@ -1615,8 +1632,15 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                 sound.set (TrackSound::sample, entry[8 + 3 * i].get<int>());
                 sound.set (TrackSound::filter, entry[9 + 3 * i].get<int>());
                 sound.set (TrackSound::drive, entry[10 + 3 * i].get<int>());
+                if (entry.size() == 30)
+                {
+                    sound.set (TrackSound::tune, entry[22 + 2 * i].get<int>());
+                    sound.set (TrackSound::decay, entry[23 + 2 * i].get<int>());
+                }
             }
             sound.set (TrackSound::module, entry[2].get<int>());
+            sound.set (TrackSound::driveType, entry.size() >= 22 ? entry[20].get<int>() : 0);
+            sound.set (TrackSound::reverbType, entry.size() >= 22 ? entry[21].get<int>() : 0);
             sound.enabled = entry[1].get<int>() != 0;
             for (int control = TrackSound::reverb; control <= TrackSound::pan; ++control)
                 sound.set (control, entry[static_cast<size_t> (control - 1)].get<int>());

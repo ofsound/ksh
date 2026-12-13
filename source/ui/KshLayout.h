@@ -149,15 +149,22 @@ namespace ksh::ui
                 return (gridHeight() - cellsY() - compactInspectorGap) / static_cast<float> (compactVisibleTracks);
             return static_cast<float> (fullGridWidth) / compactStepsPerPage - 2.0f * (fullCellInsetX - cellInsetY);
         }
-        bool clearInTrackSettings() const { return compact && phoneTrackControls && (compactOnPhone || maxFirstTrack() > 0); }
+        bool clearInTrackSettings() const { return compact && phoneTrackControls; }
+        // Keep 16 steps at 42 points on an 814-point phone with the draw button visible.
+        bool narrowTrackControls() const
+        {
+            return phoneTrackControls && compactWidth - static_cast<float> (compactPatternRailWidth())
+                < 104.0f + 42.0f * compactStepsPerPage + static_cast<float> (compactClearSpace() + trackScrollWidth);
+        }
+        int trackButtonSide() const { return narrowTrackControls() ? 28 : 32; }
         int compactClearSpace() const
         {
-            return compactTrackClearLeadingGap + compactTrackClearTrailingGap + (clearInTrackSettings() ? 0 : compactTrackClearWidth);
+            return compactTrackClearLeadingGap + compactTrackClearTrailingGap + compactTrackClearWidth;
         }
         // Make room for the right gutter while keeping the full grid's cell width and track height.
         int trackEndPadding() const
         {
-            return compact ? (phoneTrackControls ? trackScrollWidth : 18) : 48;
+            return compact ? (phoneTrackControls && !narrowTrackControls() ? trackScrollWidth : 18) : 48;
         }
         int trackClearOffset() const
         {
@@ -173,7 +180,7 @@ namespace ksh::ui
                 return gridExtent->left;
             const float left = compact ? 104.0f : static_cast<float> (fullGridStart);
             if (compact && phoneTrackControls)
-                return left;
+                return narrowTrackControls() ? 90.0f : left;
             return left - static_cast<float> (trackEndPadding() - trackGridOffset());
         }
         float gridWidth() const

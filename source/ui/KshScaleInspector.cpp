@@ -442,7 +442,7 @@ namespace ksh::ui
             {
                 namedScaleEpoch = controller.state.documentEpoch;
                 namedScale = std::pair { title, mapping };
-                apply (mapping, "Open user scale");
+                apply (mapping, "Open user scale", true);
             }
             else
                 setStatus (result.getErrorMessage(), true);
@@ -478,7 +478,7 @@ namespace ksh::ui
             const auto& preset = factoryPresets[static_cast<size_t> (selected - 1)];
             const auto mapping = applyFactoryScale (captureScale (playback.channels), preset.pitches, preset.fixed, playback.channelCount);
             namedScale.reset();
-            apply (mapping, "Apply factory scale");
+            apply (mapping, "Apply factory scale", true);
         });
     }
 
@@ -497,16 +497,18 @@ namespace ksh::ui
             }
         if (transposeNamedScale)
             namedScale->second = mapping;
-        apply (mapping, "Transpose all track notes");
+        apply (mapping, "Transpose all track notes", false);
     }
 
-    void ScaleInspector::apply (const ScaleMapping& mapping, const juce::String& action)
+    void ScaleInspector::apply (const ScaleMapping& mapping, const juce::String& action, bool preset)
     {
         controller.refresh();
         if (!isVisible())
             return;
-        if (onApply && mapping != captureScale (controller.state.playback.channels))
-            onApply (mapping, action);
+        const auto& channels = controller.state.playback.channels;
+        const bool switchesOutput = preset && std::any_of (channels.begin(), channels.end(), [] (const auto& track) { return track.sound.enabled; });
+        if (onApply && (switchesOutput || mapping != captureScale (channels)))
+            onApply (mapping, action, preset);
         setStatus ({});
         sync();
     }

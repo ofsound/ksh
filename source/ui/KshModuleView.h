@@ -15,7 +15,7 @@ namespace ksh::ui
             std::array<float, 2> levels {};
             float flash = 0;
 
-            void update (TestKit::Activity activity)
+            void update (SoundEngine::Activity activity)
             {
                 const auto previous = levels;
                 const float lastFlash = flash;
@@ -36,21 +36,20 @@ namespace ksh::ui
                     return;
                 panel->setBounds (body);
                 auto mix = panel->mixBounds().translated (body.getX(), body.getY());
-                // Short displays put the mixer beside the sound controls.
-                constexpr int buttonSize = 44;
-                const bool stacked = mix.getWidth() < 2 * buttonSize;
-                auto buttons = mix.removeFromBottom ((stacked ? 2 : 1) * buttonSize + 4).withTrimmedBottom (4);
-                if (stacked)
-                    mute.setBounds (buttons.removeFromTop (buttonSize));
+                const bool sideMix = panel->getHeight() < SoundPanel::stackedHeight;
+                auto buttons = mix.removeFromBottom (sideMix ? 48 : 68).withTrimmedBottom (4);
+                mute.setBounds (buttons.removeFromLeft ((buttons.getWidth() - 2) / 2));
+                solo.setBounds (buttons.withTrimmedLeft (2));
+                if (sideMix)
+                {
+                    pan.setBounds (mix.removeFromTop (juce::jlimit (84, 120, mix.getHeight() / 3)));
+                    level.setBounds (mix);
+                }
                 else
                 {
-                    buttons = buttons.withSizeKeepingCentre (2 * buttonSize + 4, buttonSize);
-                    mute.setBounds (buttons.removeFromLeft (buttonSize));
-                    buttons.removeFromLeft (4);
+                    level.setBounds (mix.removeFromRight (mix.getWidth() / 2));
+                    pan.setBounds (mix);
                 }
-                solo.setBounds (buttons);
-                pan.setBounds (mix.removeFromTop (juce::jlimit (84, 120, mix.getHeight() / 3)));
-                level.setBounds (mix);
             }
 
             void paint (juce::Graphics& g) override
@@ -76,10 +75,57 @@ namespace ksh::ui
             }
         };
 
+        struct MasterFader final : juce::Slider
+        {
+            std::array<float, 2> peaks {};
+            void update (std::array<float, 2> readings)
+            {
+                const auto before = peaks;
+                for (size_t ch = 0; ch < peaks.size(); ++ch)
+                    peaks[ch] = std::max (peaks[ch] - 0.016f, (juce::Decibels::gainToDecibels (readings[ch], -60.0f) + 60.0f) / 60.0f);
+                if (before != peaks)
+                    repaint();
+            }
+            void paint (juce::Graphics& g) override
+            {
+                auto rail = getLocalBounds().toFloat().reduced (10, 0);
+                rail = rail.withSizeKeepingCentre (rail.getWidth(), 22);
+                const auto x = rail.getX() + rail.getWidth() * static_cast<float> (getValue() / 100.0);
+                for (float peak : peaks)
+                {
+                    auto bar = rail.removeFromTop (10);
+                    rail.removeFromTop (2);
+                    g.setColour (Palette::app);
+                    g.fillRoundedRectangle (bar, 3);
+                    g.setColour (peak >= 1 ? juce::Colours::orangered : Palette::accent);
+                    g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * std::min (1.0f, peak)), 3);
+                }
+                auto cap = getLocalBounds().toFloat().withSizeKeepingCentre (20, 38).withCentre ({ x, getHeight() * 0.5f });
+                controlSurface (g, cap, isMouseButtonDown(), isMouseOver());
+                g.setColour (Palette::accent);
+                g.fillRect (cap.reduced (9, 4));
+            }
+        } master;
         EditorController& controller;
         PatternGrid& grid;
         std::array<Strip, Constants::maxChannels> strips;
         juce::Component bank;
+        // A broad touch target with a slimmer visible grip below the rack.
+        struct RackScrollLook final : juce::LookAndFeel_V4
+        {
+            void drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int width, int height,
+                                bool vertical, int start, int length, bool hover, bool down) override
+            {
+                const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat();
+                const auto track = vertical ? bounds.withSizeKeepingCentre (12, bounds.getHeight())
+                                            : bounds.withSizeKeepingCentre (bounds.getWidth(), 12);
+                g.setColour (Palette::app);
+                g.fillRoundedRectangle (track, 6);
+                g.setColour (Palette::accent.withAlpha (down || hover ? 1.0f : 0.65f));
+                g.fillRoundedRectangle (vertical ? track.withY (static_cast<float> (start)).withHeight (static_cast<float> (length))
+                                                 : track.withX (static_cast<float> (start)).withWidth (static_cast<float> (length)), 6);
+            }
+        } rackScrollLook;
         juce::Viewport viewport;
         juce::TextButton done { "Done" };
         int count = 0;
@@ -92,7 +138,6 @@ namespace ksh::ui
             for (auto& dial : panel.dials)
             {
                 dial.wheelController = &controller;
-                dial.verticalStrip = true;
                 dial.setViewportIgnoreDragFlag (true);
             }
             panel.setTitle ("Module track " + juce::String (static_cast<int> (i + 1)));
@@ -122,11 +167,24 @@ namespace ksh::ui
         {
             setAlwaysOnTop (true);
             setWantsKeyboardFocus (true);
-            setTitle ("Module view");
+            setTitle ("Sound modules");
             addAndMakeVisible (done);
             done.setTitle ("Done");
             done.onClick = [this] { setVisible (false); };
             addAndMakeVisible (viewport);
+            addAndMakeVisible (master);
+            master.setTitle ("Master volume");
+            master.setSliderStyle (juce::Slider::LinearHorizontal);
+            master.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            master.setRange (0, 100, 1);
+            master.setDoubleClickReturnValue (true, 80);
+            master.setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            master.onValueChange = [this]
+            {
+                controller.processor.setMasterLevel (juce::roundToInt (master.getValue()));
+                repaint (0, 0, getWidth(), master.getBottom());
+            };
+            viewport.getHorizontalScrollBar().setLookAndFeel (&rackScrollLook);
             viewport.setViewedComponent (&bank, false);
             viewport.setScrollBarsShown (false, true);
             for (size_t i = 0; i < strips.size(); ++i)
@@ -153,6 +211,7 @@ namespace ksh::ui
                     const bool solo = button == &strip.solo;
                     const int channel = static_cast<int> (i);
                     strip.addAndMakeVisible (button);
+                    button->getProperties().set ("rackSwitch", true);
                     button->setTitle (juce::String (solo ? "Solo" : "Mute") + " module track " + juce::String (channel + 1));
                     button->setToggleable (true);
                     button->setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -165,8 +224,18 @@ namespace ksh::ui
             }
         }
 
+        std::function<void (bool)> onVisibility;
+        void visibilityChanged() override
+        {
+            if (onVisibility)
+                onVisibility (isVisible());
+        }
+
         void open()
         {
+            master.peaks = {};
+            controller.processor.takeMasterPeaks();
+            master.setValue (controller.processor.getMasterLevel(), juce::dontSendNotification);
             sync();
             viewport.setViewPosition (0, 0);
             setVisible (true);
@@ -175,10 +244,12 @@ namespace ksh::ui
 
         void updateActivity()
         {
-            if (isVisible())
-                for (size_t i = 0; i < strips.size(); ++i)
-                    if (strips[i].isVisible())
-                        strips[i].update (controller.processor.takeSoundActivity (i));
+            if (!isVisible())
+                return;
+            master.update (controller.processor.takeMasterPeaks());
+            for (size_t i = 0; i < strips.size(); ++i)
+                if (strips[i].isVisible())
+                    strips[i].update (controller.processor.takeSoundActivity (i));
         }
 
         void sync()
@@ -224,11 +295,16 @@ namespace ksh::ui
         {
             const bool compact = getHeight() < 500;
             auto area = getLocalBounds().reduced (compact ? 4 : 16, compact ? 0 : 10);
-            done.setBounds (area.removeFromTop (44).removeFromRight (94));
+            auto header = area.removeFromTop (grid.layout.touchTracks && !compact ? Layout::touchTarget : 44);
+            done.setBounds (header.removeFromRight (94));
+            master.setBounds (header.withTrimmedLeft (80).withTrimmedRight (64));
+            viewport.setScrollBarThickness (grid.layout.touchTracks && !compact ? Layout::touchTarget : 14);
             viewport.setBounds (area.withTrimmedTop (compact ? 0 : 10));
             const int available = viewport.getWidth();
             const int scrollbar = viewport.getScrollBarThickness();
-            const int minimum = viewport.getHeight() < SoundPanel::stackedHeight + 34 + scrollbar ? 192 : 124;
+            const bool shortRack = viewport.getHeight() < SoundPanel::stackedHeight + 34 + scrollbar;
+            // The standard 1368-unit rack fits eight strips with two 79-unit dial targets each.
+            const int minimum = shortRack ? 256 : 168;
             const int columns = std::max (1, std::min ({ 8, count, available / minimum }));
             const int visibleHeight = viewport.getHeight() - (count > columns ? scrollbar : 0);
             const int height = std::max (332, visibleHeight);
@@ -256,7 +332,9 @@ namespace ksh::ui
         void paint (juce::Graphics& g) override
         {
             g.fillAll (Palette::shell);
-            text (g, getTitle(), { 20, static_cast<float> (done.getY()), 200, 44 }, 24, Palette::text, true, juce::Justification::centredLeft);
+            const auto bounds = master.getBounds().toFloat();
+            text (g, "Master", bounds.withX (bounds.getX() - 80).withWidth (80), 17, Palette::text, true);
+            text (g, juce::String (juce::roundToInt (master.getValue())) + "%", bounds.withX (bounds.getRight()).withWidth (64), 16, Palette::text, true);
             if (count == 0)
                 text (g, "Choose Sound on a track to add a module.", getLocalBounds().toFloat(), 18, Palette::muted, true);
         }

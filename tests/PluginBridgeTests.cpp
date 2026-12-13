@@ -2033,60 +2033,6 @@ TEST_CASE ("Standalone metronome clicks at quarter notes across audio callbacks"
     CHECK (processor.getStandaloneMidiActivity() == 1);
 }
 
-TEST_CASE ("Standalone test kit plays fixed track samples from generated note attacks", "[plugin][test-kit]")
-{
-    const double sampleRate = GENERATE (44100.0, 48000.0);
-    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
-    PluginProcessor processor;
-    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
-    REQUIRE (processor.hasTestKitAudio());
-    REQUIRE_FALSE (processor.isTestKitEnabled());
-    processor.setStandaloneMetronomeEnabled (false);
-    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 36 }));
-    constexpr int blockSize = 512;
-    processor.prepareToPlay (sampleRate, blockSize);
-    juce::AudioBuffer<float> audio (2, blockSize);
-    juce::MidiBuffer midi;
-
-    const auto sequence = [&] (int track, int velocity)
-    {
-        processor.setStandaloneTransportPlaying (false);
-        if (track == 1)
-            REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 1, 0, 0 }));
-        else
-            REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 0, 0 }));
-        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, track, 1, 1, velocity }));
-        processor.setStandaloneTransportPlaying (true);
-        midi.clear();
-        processor.processBlock (audio, midi);
-        CHECK (countNoteOns (midi) == 1);
-        CHECK (containsNoteOn (midi, 36));
-        return std::vector<float> (audio.getReadPointer (0), audio.getReadPointer (0) + blockSize);
-    };
-
-    sequence (1, 30);
-    CHECK (audio.getMagnitude (0, blockSize) == 0.0f);
-    processor.setTestKitEnabled (true);
-    const auto kick = sequence (1, 30);
-    CHECK (audio.getMagnitude (0, blockSize) > 0.01f);
-    CHECK (std::equal (kick.begin(), kick.end(), audio.getReadPointer (1)));
-    const auto accent = sequence (1, 120);
-    CHECK (std::equal (kick.begin(), kick.end(), accent.begin(), [] (float quiet, float loud)
-    {
-        return juce::approximatelyEqual (quiet * 4.0f, loud);
-    }));
-    CHECK (sequence (2, 30) != kick);
-
-    midi.clear();
-    processor.processBlock (audio, midi);
-    CHECK (countNoteOns (midi) == 0);
-    CHECK (audio.getMagnitude (0, blockSize) > 0.001f);
-    processor.setTestKitEnabled (false);
-    midi.clear();
-    processor.processBlock (audio, midi);
-    CHECK (audio.getMagnitude (0, blockSize) == 0.0f);
-}
-
 TEST_CASE ("Standalone metronome settings change the click independently of transport", "[plugin][metronome]")
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -2317,9 +2263,13 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
             CHECK (audio.getMagnitude (1, 0, frames) == 0.0f);
         }
     }
+    set (1, S::tune, -12);
+    set (1, S::decay, 37);
     set (1, S::filter, -40);
     set (1, S::drive, 15);
     set (1, S::reverb, 33);
+    set (1, S::reverbType, 2);
+    set (1, S::driveType, 1);
     set (1, S::delay, 40);
     set (1, S::division, 4);
     set (1, S::volume, 55);
@@ -2335,8 +2285,10 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK_FALSE (restored.sound.enabled);
     CHECK (restored.sound.selected == 1);
     CHECK (restored.sound.current().sampleIndex == 2);
-    CHECK (restored.sound.patches[3] == S::Patch { 9, -40, 15 });
+    CHECK (restored.sound.patches[3] == S::Patch { 9, -40, 15, -12, 37 });
     CHECK (restored.sound.room == 33);
+    CHECK (restored.sound.reverbMode == 2);
+    CHECK (restored.sound.driveMode == 1);
     CHECK (restored.sound.echo == 40);
     CHECK (restored.sound.sync == 4);
     CHECK (restored.sound.level == 55);
@@ -2346,32 +2298,48 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
 TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "[plugin][sound]")
 {
     using S = ksh::TrackSound;
-    ksh::TestKit kit;
-    kit.prepare (48000);
+    ksh::SoundEngine synth;
+    synth.prepare (48000);
     auto state = std::make_unique<ksh::PlaybackSnapshot>();
     auto& sound = state->channels[0].sound;
     sound.set (S::module, 0);
     sound.set (S::pan, -100);
     const auto render = [&] (double bpm)
     {
-        kit.reset();
+        synth.reset();
         juce::AudioBuffer<float> audio (2, 32000);
         audio.clear();
-        ksh::TestKit::Block block (kit, audio, *state, bpm, false);
+        ksh::SoundEngine::Block block (synth, audio, *state, bpm);
         block.triggerSound (0, 37, 127);
         block.finish();
-        const auto activity = kit.takeActivity (0);
+        const auto activity = synth.takeActivity (0);
         CHECK (activity.noteOn);
         CHECK (activity.peaks[0] == Catch::Approx (audio.getMagnitude (0, 0, 32000)));
         CHECK (activity.peaks[1] == 0.0f);
-        CHECK_FALSE (kit.takeActivity (1).noteOn);
-        CHECK_FALSE (kit.takeActivity (0).noteOn);
-        CHECK (kit.takeActivity (0).peaks[0] == 0.0f);
+        CHECK_FALSE (synth.takeActivity (1).noteOn);
+        CHECK_FALSE (synth.takeActivity (0).noteOn);
+        CHECK (synth.takeActivity (0).peaks[0] == 0.0f);
         CHECK (audio.getMagnitude (1, 0, 32000) == 0.0f);
         CHECK (audio.getMagnitude (0, 0, 37) == 0.0f);
         return audio;
     };
     const auto dry = render (120);
+    sound.set (S::tune, 12);
+    const auto fast = render (120);
+    sound.set (S::tune, -12);
+    const auto slow = render (120);
+    for (int i : { 10, 55, 200, 997, 1800 })
+    {
+        CHECK (fast.getSample (0, 37 + i) == Catch::Approx (dry.getSample (0, 37 + 2 * i)));
+        CHECK (slow.getSample (0, 37 + 2 * i) == Catch::Approx (dry.getSample (0, 37 + i)));
+    }
+    sound.set (S::tune, 0);
+    sound.set (S::decay, 0);
+    const auto shortHit = render (120);
+    CHECK (shortHit.getSample (0, 37 + 192) == Catch::Approx (0.25f * dry.getSample (0, 37 + 192)).margin (1.0e-6));
+    CHECK (shortHit.getMagnitude (0, 37 + 385, 5000) == 0.0f);
+    CHECK (dry.getMagnitude (0, 37 + 385, 5000) > 0.01f);
+    sound.set (S::decay, 100);
     sound.set (S::delay, 100);
     for (const int bpm : { 60, 120 })
     {
@@ -2388,6 +2356,66 @@ TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "
         auto wet = render (120);
         wet.addFrom (0, 0, dry, 0, 0, 32000, -1.0f);
         CHECK (wet.getMagnitude (0, 0, 32000) > 0.001f);
+        if (id != S::filter)
+        {
+            const auto type = id == S::drive ? S::driveType : S::reverbType;
+            auto previous = render (120);
+            for (int mode : { 1, 2 })
+            {
+                sound.set (type, mode);
+                auto next = render (120);
+                previous.addFrom (0, 0, next, 0, 0, 32000, -1.0f);
+                CHECK (previous.getMagnitude (0, 0, 32000) > 0.001f);
+                previous = std::move (next);
+            }
+        }
         sound.set (id, 0);
     }
+}
+
+TEST_CASE ("Jam launches the first module hit while the previous pad rings out", "[plugin][jam][sound]")
+{
+    using S = ksh::TrackSound;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    processor.setStandaloneMetronomeEnabled (false);
+    constexpr int frames = 512;
+    processor.prepareToPlay (48000, frames);
+    for (int track : { 1, 2 })
+    {
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_sound", { track, S::module, 0 }));
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_sound", { track, S::pan, track == 1 ? -100 : 100 }));
+    }
+    auto controller = std::make_unique<ksh::ui::EditorController> (processor);
+    juce::AudioBuffer<float> audio (2, frames);
+    juce::MidiBuffer midi;
+    REQUIRE (processor.startJamCapture());
+    REQUIRE (processor.triggerTrackFromUi (0, 115));
+    const auto start = PluginProcessorTestPeer::jamFirstHitTime (processor);
+    for (int i = 0; i < 100; ++i)
+        processor.processBlock (audio, midi);
+    REQUIRE (processor.auditionTrackFromUi (1));
+    processor.processBlock (audio, midi);
+    processor.processBlock (audio, midi);
+    REQUIRE (processor.takeSoundActivity (1).noteOn);
+    processor.takeSoundActivity (0);
+    processor.takeMasterPeaks();
+    const auto take = processor.finishJamCapture (start + 2000.0);
+    REQUIRE (take);
+    REQUIRE (controller->applyJamTake (*take, 0, processor.getUiBridge().getDocumentEpoch()));
+    processor.processBlock (audio, midi);
+    CHECK (processor.takeSoundActivity (0).noteOn);
+    CHECK_FALSE (processor.takeSoundActivity (1).noteOn);
+    const auto peaks = processor.takeMasterPeaks();
+    for (int ch : { 0, 1 })
+    {
+        CHECK (audio.getMagnitude (ch, 0, frames) > 0.001f);
+        CHECK (peaks[static_cast<size_t> (ch)] == Catch::Approx (audio.getMagnitude (ch, 0, frames)));
+    }
+    processor.setMasterLevel (0);
+    processor.processBlock (audio, midi);
+    processor.processBlock (audio, midi);
+    CHECK (audio.getMagnitude (0, frames) == 0.0f);
+    CHECK_FALSE (processor.takeSoundActivity (0).noteOn);
 }

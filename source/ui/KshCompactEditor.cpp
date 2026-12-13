@@ -531,7 +531,6 @@ namespace ksh::ui
         styleMenuButton (trackOrder, phoneMenu::tracks);
         styleMenuButton (show16Tracks, phoneMenu::grid);
         styleMenuButton (lockScale, phoneMenu::lock);
-        styleMenuButton (useTestKit, phoneMenu::twoNotes);
         styleMenuButton (moduleButton, phoneMenu::values);
         styleMenuButton (compactAccent, phoneMenu::palette);
         styleMenuButton (metronomeOptions, phoneMenu::metronome, "Metronome sound");
@@ -583,7 +582,7 @@ namespace ksh::ui
             for (auto* control : std::initializer_list<juce::Component*> {
                      &projectHeader, &swing, &subdivision, &showSwing, &velocityHumanize, &timingHumanize, &mutePattern,
                      &velocityLayer, &chanceLayer, &selectMode, &undoButton, &redoButton, &rate, &steps, &clear,
-                     &left, &right, &recordQuantize, &record, &showPads, &generate, &gridViewport, &zoomSelection })
+                     &left, &right, &muteModeButton, &record, &showPads, &generate, &gridViewport, &zoomSelection })
                 control->setVisible (true);
             for (auto& button : projectButtons)
                 button.setVisible (true);
@@ -591,7 +590,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &show16Tracks, &lockScale, &useTestKit, &moduleButton, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &show16Tracks, &lockScale, &moduleButton, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -1037,7 +1036,7 @@ namespace ksh::ui
     {
         selectedChannel = juce::jlimit (0, layout.channels - 1, selectedChannel);
         const auto& channel = controller.state.playback.channels[static_cast<size_t> (selectedChannel)];
-        channelNote.setSoundName (channel.sound.enabled ? channel.sound.name() : "");
+        channelNote.setSoundName (channel.sound.enabled ? channel.sound.shortName() : "");
         const juce::String caption = channel.sound.enabled ? "Sound" : channel.controller ? "MIDI CC" : "MIDI note";
         if (channelNote.caption != caption)
         {
@@ -1549,11 +1548,8 @@ namespace ksh::ui
                 place (transparentInspector, 28, 292, 208, 44);
                 place (recordOptions, 580, 292, 206, 44);
                 place (colorPresets, 28, 342, 208, 44);
-                if (controller.processor.hasTestKitAudio())
-                {
-                    place (useTestKit, 255, 342, 208, 44);
-                    place (moduleButton, 480, 342, 306, 44);
-                }
+                if (controller.processor.hasSoundOutput())
+                    place (moduleButton, 255, 342, 306, 44);
                 if (layout.standalone && (controller.processor.showStandaloneMidiOutputMenu || controller.processor.standaloneMidiMenuItems))
                     place (midiOutput, 255, 292, 300, 44);
                 break;
@@ -1646,17 +1642,14 @@ namespace ksh::ui
             case Panel::view:
             {
                 const auto firstLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
-                if (controller.processor.hasTestKitAudio())
-                    placeLine (firstLine, { &lockScale, &useTestKit });
-                else
-                    place (lockScale, firstLine);
+                place (lockScale, firstLine);
                 if (layout.standalone)
                 {
                     auto metronomeLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
                     place (metronome, metronomeLine.removeFromLeft (buttonHeight));
                     place (metronomeOptions, metronomeLine.withTrimmedLeft (8));
                 }
-                if (controller.processor.hasTestKitAudio())
+                if (controller.processor.hasSoundOutput())
                     place (moduleButton, leftControls.withHeight (buttonHeight));
                 place (recordOptions, menu.left.reduced (14).removeFromBottom (buttonHeight));
 

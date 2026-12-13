@@ -7,6 +7,7 @@ namespace ksh::ui
         constexpr float velocityEdgeHitRadius = 9.0f;
         constexpr float touchVelocityEdgeHitRadius = 13.0f;
         constexpr float velocityAnchorPulseRadius = 54.0f;
+        constexpr double hoverDelayMs = 250.0;
         constexpr double velocityAnchorPulseMs = 660.0;
         constexpr int selectHoldMs = 800;
         constexpr int presetHoldMs = 1350;
@@ -502,7 +503,7 @@ namespace ksh::ui
     {
         setWantsKeyboardFocus (true);
         setTitle ("Pattern grid");
-        setTooltip ("Drag an active step edge for a velocity line. Double-click a step edge or double-tap a loop-edge gutter to draw velocity.");
+        setTooltip ("Drag an active step edge for a velocity line. Click the pulsing marker or double-click a step edge to draw velocity.");
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
             for (int step = 0; step < Constants::maxSteps; ++step)
             {
@@ -558,6 +559,17 @@ namespace ksh::ui
                 if (!layout.compactOnPhone && trackColourRequested)
                     trackColourRequested (ch, tracks[static_cast<size_t> (ch)].label);
             };
+            addChildComponent (r.draw);
+            r.draw.setTitle ("Draw velocity track " + juce::String (ch + 1));
+            r.draw.setTooltip ("Draw velocity");
+            r.draw.onClick = [this, ch]
+            {
+                if (muteMode || controller.source() < 0 || hasActiveGesture() || gesturePointer || controller.editing())
+                    return;
+                if (isShowing())
+                    grabKeyboardFocus();
+                beginVelocityDrawing (ch);
+            };
             r.clear.getProperties().set ("trackClear", true);
             r.clear.setTooltip ("Double-click to clear track");
             r.clear.onClick = [this, ch, &r]
@@ -569,7 +581,6 @@ namespace ksh::ui
             r.note.insetTrackArtwork = true;
             r.note.format = [] (int note) { return juce::MidiMessage::getMidiNoteName (note, true, true, 4); };
             r.note.onChoose = [this, ch, &r] { if (noteChooserRequested) noteChooserRequested (ch, r.note); };
-            r.livePower.getProperties().set ("icon", "power");
             const auto setupLive = [this, ch] (TrackPlaybackButton& button, LiveControl control, juce::String name, juce::String tip)
             {
                 addChildComponent (button);
@@ -613,7 +624,6 @@ namespace ksh::ui
                     liveSweep.reset();
                 };
             };
-            setupLive (r.livePower, LiveControl::power, "Power", "Temporarily switch track playback on or off.");
             setupLive (r.liveMute, LiveControl::mute, "Mute", "Toggle mute. Solo temporarily overrides mutes.");
             setupLive (r.liveSolo, LiveControl::solo, "Solo", controller.keyboardModifiersEnabled
                            ? "Solo this track. Shift-click to add or remove tracks." : "Solo this track. Tap again to release.");
@@ -904,7 +914,8 @@ namespace ksh::ui
                 const bool group = !zoomEditing && controller.selected.count() > 1 && controller.selected.test (static_cast<size_t> (location.key()));
                 const int part = controller.splitCount (location) > 1 && (!group || cycle) ? splitIndexAt (location, event.position.x) : -1;
                 const int wheelTarget = location.key() * (Constants::maxRoll + 1) + part + 1;
-                const int delta = wheelSteps.read (event, wheel, cycle ? 1 : 5, wheelTarget);
+                const int delta = wheelSteps.read (event, wheel, cycle ? 1 : 5, wheelTarget)
+                                * (cycle || event.mods.isCommandDown() ? 1 : 3);
                 if (delta == 0)
                     return;
                 const auto label = cycle ? "Cycle length" : layer == Layer::chance ? "Step probability"
@@ -1508,9 +1519,11 @@ namespace ksh::ui
             for (auto* button : std::array<juce::TextButton*, 3> { &r.clear, &r.direction, &r.mute })
             {
                 button->setVisible (visible && !muteMode && (!layout.phoneTrackControls || button != &r.direction)
-                                    && (!layout.clearInTrackSettings() || button != &r.clear));
+                                    && (!layout.usesTouchInspector() || button != &r.clear));
                 button->setEnabled (!muteMode && controller.source() >= 0);
             }
+            r.draw.setVisible (visible && layout.usesTouchInspector() && !muteMode);
+            r.draw.setEnabled (controller.source() >= 0);
             r.label.setVisible (visible);
             r.label.setEnabled (!muteMode && (p.deviceActive || channel.controller));
             r.note.setEnabled (!muteMode);
@@ -1524,12 +1537,13 @@ namespace ksh::ui
             r.more.setVisible (visible && layout.compact);
             r.note.setTitle ((channel.sound.enabled ? juce::String (channel.sound.name()) + " sound track "
                                                    : channel.controller ? "MIDI CC track " : "MIDI note channel ") + juce::String (ch + 1));
-            r.note.setSoundName (channel.sound.enabled ? channel.sound.name() : "");
+            r.note.setSoundName (channel.sound.enabled ? channel.sound.shortName() : "");
             r.note.setValue (channel.controller ? channel.ccNumber : channel.note);
             const int ccMode = channel.controller ? 1 + static_cast<int> (channel.playbackMode) : 0;
             if (displayedCcModes[static_cast<size_t> (ch)] != ccMode)
             {
                 displayedCcModes[static_cast<size_t> (ch)] = ccMode;
+                r.draw.setTooltip (channel.controller ? "Draw CC values" : "Draw velocity");
                 r.note.setStackedCcLabel (channel.controller);
 
                 r.label.setTitle ((channel.controller ? "Edit CC track " : "Play track ") + juce::String (ch + 1));
@@ -1539,9 +1553,9 @@ namespace ksh::ui
             if (r.more.getProperties().set ("trackCcNumber", layout.phoneTrackControls && channel.controller))
                 r.more.repaint();
             if (layout.phoneTrackControls)
-                r.more.setButtonText (channel.sound.enabled ? channel.sound.name() : channel.controller ? "CC " + juce::String (channel.ccNumber) : r.note.format (channel.note));
+                r.more.setButtonText (channel.sound.enabled ? channel.sound.shortName() : channel.controller ? "CC " + juce::String (channel.ccNumber) : r.note.format (channel.note));
             else
-                r.more.setButtonText (channel.sound.enabled ? channel.sound.name() : channel.controller ? "CC" : "...");
+                r.more.setButtonText (channel.sound.enabled ? channel.sound.shortName() : channel.controller ? "CC" : "...");
             if (displayedNames != controller.noteNames)
                 r.note.repaint();
             r.direction.showDirection (channel.playbackMode);
@@ -1550,14 +1564,13 @@ namespace ksh::ui
             const bool hasSource = controller.source() >= 0;
             const auto sourceIndex = static_cast<size_t> (juce::jmax (0, controller.source()));
             const auto& mix = performanceMutes.mix[sourceIndex];
-            const bool off = hasSource && (p.sourceChannelMutes[sourceIndex][index] != mix.powerFlips[index]);
+            const bool off = hasSource && p.sourceChannelMutes[sourceIndex][index];
             const bool muted = off || mix.suppressed (index);
-            for (auto* button : { &r.livePower, &r.liveMute, &r.liveSolo })
+            for (auto* button : { &r.liveMute, &r.liveSolo })
             {
                 button->setVisible (visible && muteMode && !layout.compact);
                 button->setEnabled (hasSource);
             }
-            r.livePower.setToggleState (hasSource && !off, juce::dontSendNotification);
             r.liveMute.setToggleState (mix.muted[index], juce::dontSendNotification);
             r.liveSolo.setToggleState (mix.solo[index], juce::dontSendNotification);
             if (displayedLoopStart[index] != range.loopStart || displayedLoopLength[index] != range.loopLength
@@ -1649,11 +1662,12 @@ namespace ksh::ui
                 const int height = juce::roundToInt (layout.trackHeight());
                 if (layout.phoneTrackControls)
                 {
-                    const int side = juce::jmin (32, height - 2);
+                    const int width = layout.trackButtonSide();
+                    const int side = juce::jmin (width, height - 2);
                     const int buttonY = y + (height - side) / 2;
-                    r.label.setBounds (0, y, 32, height);
-                    r.more.setBounds (34, buttonY, side, side);
-                    r.mute.setBounds (68, buttonY, side, side);
+                    r.label.setBounds (0, y, width, height);
+                    r.more.setBounds (width + 2, buttonY, side, side);
+                    r.mute.setBounds (2 * (width + 2), buttonY, side, side);
                 }
                 else
                 {
@@ -1663,6 +1677,7 @@ namespace ksh::ui
                     r.mute.setBounds (68, y, 16, height);
                 }
                 r.clear.setBounds (gridRight + Layout::compactTrackClearLeadingGap + clearOffset, y, Layout::compactTrackClearWidth, height);
+                r.draw.setBounds (r.clear.getBounds());
                 continue;
             }
             const int height = juce::roundToInt (layout.trackHeight());
@@ -1679,13 +1694,14 @@ namespace ksh::ui
                 buttons[i]->setBounds (controls.removeFromLeft ((controls.getWidth() - (remaining - 1) * gap) / remaining));
                 controls.removeFromLeft (gap);
             }
-            r.livePower.setBounds (r.note.getBounds());
-            r.liveMute.setBounds (r.direction.getBounds());
-            r.liveSolo.setBounds (r.mute.getBounds());
+            auto live = r.note.getBounds().getUnion (r.mute.getBounds());
+            r.liveMute.setBounds (live.removeFromLeft ((live.getWidth() - gap) / 2));
+            r.liveSolo.setBounds (live.withTrimmedLeft (gap));
             r.note.valueFontSize = 16;
             const int clearLaneStart = gridRight + Layout::loopEdgeSpace;
             const int gapBeforeClear = squareClear ? std::max (0, getWidth() - clearLaneStart - Layout::trackClearWidth) / 2 : 0;
             r.clear.setBounds (clearLaneStart + gapBeforeClear, y, Layout::trackClearWidth, height);
+            r.draw.setBounds (r.clear.getBounds());
         }
     }
     void PatternGrid::prepareProbabilityLabels (float size)
@@ -1750,17 +1766,6 @@ namespace ksh::ui
         const float scaledOutline = 1.0f / juce::jmax (1.0f, getTransform().mat00);
         const float scaledGlow = std::sqrt (scaledOutline);
         const float headingY = layout.cellsY() - 18.0f;
-        if (muteMode && !layout.compact)
-        {
-            const auto& header = tracks[static_cast<size_t> (layout.channelForTrack (layout.firstTrack))];
-            const auto caption = [&] (const juce::Component& button, const char* name)
-            {
-                text (g, name, button.getBounds().toFloat().withY (headingY).withHeight (16.0f), 12, Palette::muted, true);
-            };
-            caption (header.livePower, "On/Off");
-            caption (header.liveMute, "Mute");
-            caption (header.liveSolo, "Solo");
-        }
         if (layout.compact && overviewLayer (layer))
         {
             const auto name = layer == Layer::nudge ? "Nudge" : "Split";
@@ -2164,7 +2169,7 @@ namespace ksh::ui
         };
         if (drag == Drag::none && hoverEdge && velocityHintAt (hoverPosition) == hoverEdge)
         {
-            constexpr double hoverDelayMs = 65.0, ripplePeriodMs = 550.0;
+            constexpr double ripplePeriodMs = 550.0;
             const double elapsed = juce::Time::getMillisecondCounterHiRes() - hoverMarkerStarted - hoverDelayMs;
             if (elapsed >= 0.0)
             {
@@ -2265,6 +2270,7 @@ namespace ksh::ui
             return;
 
         const auto track = velocityDrawingBounds();
+        const bool showValues = !controller.graphicalCellValues;
         const auto accent = Palette::channel (anchor.channel, controller.drumColors);
         const bool cc = controller.isControllerTrack (anchor.channel);
         const auto loop = controller.loop (anchor.channel);
@@ -2280,22 +2286,24 @@ namespace ksh::ui
         {
             const auto sidebar = track.withX (5).withWidth (track.getX() - 16);
             const auto centre = sidebar.getCentreY();
-            text (g, "Track " + juce::String (anchor.channel + 1), sidebar.withY (centre - 42).withHeight (22), 17, accent, true);
-            text (g, cc ? "CC" : "Velocity", sidebar.withY (centre - 17).withHeight (20), 14, Palette::muted, true);
-            const auto value = velocityDrawPoint && track.contains (*velocityDrawPoint)
-                                   ? juce::String (velocityAtY (velocityDrawPoint->y)) : juce::String ("Draw");
-            text (g, value, sidebar.withY (centre + 6).withHeight (34), 23, Palette::text, true);
+            text (g, "Track " + juce::String (anchor.channel + 1), sidebar.withY (centre - 29).withHeight (22), 17, accent, true);
+            text (g, cc ? "CC" : "Velocity", sidebar.withY (centre - 5).withHeight (30), layout.compact ? 19 : 24, Palette::text, true);
+            if (showValues && velocityDrawPoint && track.contains (*velocityDrawPoint))
+                text (g, juce::String (velocityAtY (velocityDrawPoint->y)), sidebar.withY (centre + 25).withHeight (32), 23, Palette::text, true);
         }
 
         // Keep the original horizontal timing, including swing, nudge, splits and spans.
         juce::Graphics::ScopedSaveState clip (g);
         g.reduceClipRegion (track.getSmallestIntegerContainer());
-        for (int step = layout.firstStep; step < layout.firstStep + layout.visibleSteps(); ++step)
+        const auto backdrop = gridBackdropColour();
+        g.setColour (backdrop);
+        g.fillRect (track);
+        const int last = juce::jmin (layout.firstStep + layout.visibleSteps(), loop.loopStart + loop.loopLength);
+        for (int step = juce::jmax (layout.firstStep, loop.loopStart); step < last; ++step)
         {
             const auto slot = layout.cell ({ anchor.channel, step });
-            const bool inLoop = step >= loop.loopStart && step < loop.loopStart + loop.loopLength;
-            g.setColour (!inLoop ? Palette::app : step % 4 == 0 ? Palette::raised : Palette::surface);
-            g.fillRoundedRectangle (track.withX (slot.getX()).withWidth (slot.getWidth()).reduced (scale, 0), 3 * scale);
+            const auto bounds = track.withX (slot.getX()).withWidth (slot.getWidth()).reduced (scale, 0);
+            paintGridSlot (g, bounds, backdrop, step % displayedBeatStride == 0, 3 * scale);
         }
         for (int division = 1; division < 8; ++division)
         {
@@ -2303,7 +2311,6 @@ namespace ksh::ui
             g.setColour (Palette::text.withAlpha (division == 4 ? 0.35f : 0.12f));
             g.fillRect (track.getX(), y, track.getWidth(), scale);
         }
-        const int last = juce::jmin (layout.firstStep + layout.visibleSteps(), loop.loopStart + loop.loopLength);
         for (int step = loop.loopStart; step < last; ++step)
         {
             const Location location { anchor.channel, step };
@@ -2326,7 +2333,7 @@ namespace ksh::ui
                 const auto bar = segment.withTop (segment.getBottom() - barHeight);
                 g.setColour (accent);
                 g.fillRoundedRectangle (bar, juce::jmin (3 * scale, barHeight / 2));
-                if (segment.getWidth() >= 23 * scale)
+                if (showValues && segment.getWidth() >= 23 * scale)
                 {
                     const bool inside = barHeight >= 25 * scale;
                     const auto label = segment.withY (bar.getY() + (inside ? 2 : -22) * scale).withHeight (20 * scale);
@@ -2589,17 +2596,7 @@ namespace ksh::ui
         PerformanceTrackMix::Mask range;
         for (int ch = std::min (last, sweep.anchor); ch <= std::max (last, sweep.anchor); ++ch)
             range.set (static_cast<size_t> (ch));
-        if (sweep.control == LiveControl::power)
-        {
-            const auto& saved = controller.state.playback.sourceChannelMutes[static_cast<size_t> (sweep.source)];
-            const bool turnOff = saved[anchorIndex] == mix.powerFlips[anchorIndex];
-            for (size_t i = 0; i < range.size(); ++i)
-                if (range[i])
-                    mix.powerFlips[i] = saved[i] != turnOff;
-            if (sweep.clear)
-                mix.powerFlips.reset();
-        }
-        else if (sweep.control == LiveControl::mute)
+        if (sweep.control == LiveControl::mute)
         {
             if (sweep.clear)
                 mix.muted.reset();
@@ -2776,6 +2773,9 @@ namespace ksh::ui
             if (dismissOnly)
                 return;
         }
+        // Only a marker already visible at mouse-down changes the single-click action.
+        pressedVelocityMarker = !touch && hoverEdge && juce::Time::getMillisecondCounterHiRes() - hoverMarkerStarted >= hoverDelayMs
+                                    ? hoverEdge : std::nullopt;
         clearHoverMarker();
         modifiers = e.mods;
         if (velocityTap && velocityTap->touch == touch
@@ -2791,8 +2791,7 @@ namespace ksh::ui
             velocityTap.reset();
             if (isShowing())
                 grabKeyboardFocus();
-            beginVelocityDrawing (edge);
-            velocityDrawPoint.reset();
+            beginVelocityDrawing (edge.channel);
             mouseMove (e);
             return;
         }
@@ -3248,10 +3247,11 @@ namespace ksh::ui
         }
     }
 
-    void PatternGrid::beginVelocityDrawing (VelocityEdge edge)
+    void PatternGrid::beginVelocityDrawing (int channel)
     {
         controller.begin ("Draw velocity");
-        anchor = { edge.channel, layout.firstStep };
+        anchor = { channel, layout.firstStep };
+        velocityDrawPoint.reset();
         dragLayer = Layer::velocity;
         drag = Drag::velocityDraw;
         sync();
@@ -3772,6 +3772,15 @@ namespace ksh::ui
         {
             if (!e.mouseWasDraggedSinceMouseDown())
             {
+                if (pressedVelocityMarker == pendingVelocityEdge && controller.source() == displayedSource
+                    && displayedEpoch == controller.processor.getUiBridge().getDocumentEpoch())
+                {
+                    const int channel = pendingVelocityEdge->channel;
+                    pendingVelocityEdge.reset();
+                    pressedVelocityMarker.reset();
+                    beginVelocityDrawing (channel);
+                    return;
+                }
                 velocityTap = VelocityTap { *pendingVelocityEdge, anchor, origin, e.mouseDownTime, !e.source.isMouse() };
                 const int remaining = juce::MouseEvent::getDoubleClickTimeout() - e.getLengthOfMousePress();
                 if (remaining > 0)
@@ -4041,7 +4050,7 @@ namespace ksh::ui
         // Leave one step and one track of context on each side of a single cell.
         const float stepWidth = base.cellWidth(), trackHeight = base.trackHeight();
         const auto frame = focusCells.count() == 1 ? selection.expanded (stepWidth, trackHeight) : selection;
-        const float scale = juce::jmin (available.getWidth() / frame.getWidth(), available.getHeight() / frame.getHeight());
+        const float scale = 0.9f * juce::jmin (available.getWidth() / frame.getWidth(), available.getHeight() / frame.getHeight());
         const auto view = (getLocalBounds().toFloat() / scale).withCentre (selection.getCentre());
         const auto stepAt = [&] (float x) { return static_cast<float> (base.firstStep) + (x - base.gridLeft()) / stepWidth; };
         const auto trackAt = [&] (float y) { return static_cast<float> (base.firstTrack) + (y - base.cellsY()) / trackHeight; };

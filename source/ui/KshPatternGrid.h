@@ -74,7 +74,7 @@ namespace ksh::ui
         bool zoomEditing = false;
         bool muteMode = false, displayedMuteMode = false;
         PerformanceStepMutes performanceMutes;
-        enum class LiveControl { power, mute, solo };
+        enum class LiveControl { mute, solo };
         struct LiveSweep
         {
             juce::MouseInputSource pointer;
@@ -143,8 +143,8 @@ namespace ksh::ui
         std::array<AccessibleCell, Constants::cellsPerPattern> accessibleCells;
         struct Track
         {
-            juce::TextButton clear { juce::String::fromUTF8 ("×") };
-            TrackPlaybackButton livePower { "Power" }, liveMute { "M" }, liveSolo { "S" };
+            juce::TextButton draw { "V" }, clear { juce::String::fromUTF8 ("×") };
+            TrackPlaybackButton liveMute { "M" }, liveSolo { "S" };
             TrackPlaybackButton direction { "Direction" }, mute { juce::String::fromUTF8 ("⏻") };
             TrackTriggerButton label;
             ClearFlash clearFlash { clear };
@@ -209,7 +209,7 @@ namespace ksh::ui
             bool operator== (const VelocityEdge&) const = default;
         };
         std::optional<VelocityEdge> hoverEdge;
-        std::optional<VelocityEdge> pendingVelocityEdge;
+        std::optional<VelocityEdge> pendingVelocityEdge, pressedVelocityMarker;
         struct VelocityTap
         {
             VelocityEdge edge;
@@ -345,7 +345,7 @@ namespace ksh::ui
         void beginVelocityLine (VelocityEdge);
         void updateVelocityAnchorPulse (bool finished = false);
         void finishVelocityTap();
-        void beginVelocityDrawing (VelocityEdge);
+        void beginVelocityDrawing (int channel);
         void drawVelocity (juce::Point<float>);
         void dragVelocityValues (float x, int step, int velocity);
         void clearHoverMarker();

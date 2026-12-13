@@ -127,10 +127,11 @@ public:
     /** Drain queued note-hit flashes to the native editor (safe on the message thread). */
     int emitPendingNoteHitsForUi();
     bool hasStandaloneTransport() const;
-    ksh::TestKit::Activity takeSoundActivity (size_t track) { return testKit.takeActivity (track); }
-    [[nodiscard]] bool hasTestKitAudio() const;
-    [[nodiscard]] bool isTestKitEnabled() const { return testKitEnabled.load (std::memory_order_relaxed); }
-    void setTestKitEnabled (bool enabled) { testKitEnabled.store (enabled, std::memory_order_relaxed); }
+    ksh::SoundEngine::Activity takeSoundActivity (size_t track) { return soundEngine.takeActivity (track); }
+    auto takeMasterPeaks() { return soundEngine.takeActivity (ksh::Constants::maxChannels).peaks; }
+    int getMasterLevel() const { return soundEngine.getMasterLevel(); }
+    void setMasterLevel (int level) { soundEngine.setMasterLevel (level); }
+    [[nodiscard]] bool hasSoundOutput() const;
     // Message-thread services supplied by the standalone wrapper, never used by processBlock.
     std::function<void (juce::Component&)> showStandaloneMidiOutputMenu;
     std::function<juce::PopupMenu (juce::Component&)> standaloneMidiMenuItems;
@@ -328,8 +329,7 @@ private:
     KshUiBridge uiBridge;
     ksh::KickSnareHatEngine engine;
     ksh::MidiPlaybackRunner midiPlayback;
-    ksh::TestKit testKit;
-    std::atomic<bool> testKitEnabled { false };
+    ksh::SoundEngine soundEngine;
     static_assert (std::atomic<ksh::PlaybackPageLoop>::is_always_lock_free);
     std::atomic<ksh::PlaybackPageLoop> playbackPageLoop {};
 

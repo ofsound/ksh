@@ -50,7 +50,7 @@ struct GeneratedSourcesFrame
 struct PerformanceTrackMix
 {
     using Mask = std::bitset<Constants::maxChannels>;
-    Mask powerFlips, muted, solo;
+    Mask muted, solo;
 
     bool suppressed (size_t track) const noexcept
     {
@@ -78,11 +78,6 @@ struct PlaybackMacros
     std::optional<int> patternSource; ///< Empty follows the manual selection and generation mode.
     uint32_t mutedTracks = 0; ///< Host mutes layer over the saved pattern mutes.
     const PerformanceStepMutes* stepMutes = nullptr; ///< Owned by the audio thread's mailbox for this callback.
-
-    [[nodiscard]] bool trackOff (size_t source, size_t track, bool saved) const noexcept
-    {
-        return saved != (stepMutes != nullptr && stepMutes->mix[source].powerFlips[track]);
-    }
 
     [[nodiscard]] bool isStepMuted (int source, int track, int step) const noexcept
     {

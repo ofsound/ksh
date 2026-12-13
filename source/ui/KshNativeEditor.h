@@ -91,8 +91,8 @@ namespace ksh::ui
         juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
-        juce::TextButton moduleButton { "Module view" };
-        juce::TextButton useTestKit { "Use test kit" };
+        juce::TextButton moduleToggle;
+        juce::TextButton moduleButton { "Sound modules" };
         juce::TextButton modifierToggle { "Shift/Option shortcuts" };
         juce::TextButton midiOutput { "MIDI Output" };
         juce::TextButton settings;
@@ -173,7 +173,7 @@ namespace ksh::ui
         uint64_t discardEpoch = 0;
         GestureButton selectMode { "Select" }, chanceLayer { "Chance" };
         juce::TextButton stop { "Stop" };
-        juce::TextButton generate, jamButton, showPads, showSwing;
+        juce::TextButton generate, jamButton, showPads, muteModeButton, showSwing;
         TrackTriggerButton finishJamButton, footerJamPad;
         class JamInputRoll : public juce::Component
         {
@@ -214,7 +214,7 @@ namespace ksh::ui
         void toggleJam();
         void cancelJam();
         void syncJamButton();
-        SettingsButton recordQuantize, metronome;
+        SettingsButton metronome;
         juce::TextButton mutePattern { "M" }, velocityLayer { "Velocity" }, clear { juce::String::fromUTF8 ("×") }, record { juce::String::fromUTF8 ("●") }, left { juce::String::fromUTF8 ("◀") }, right { juce::String::fromUTF8 ("▶") }, undoButton { juce::String::fromUTF8 ("↶") }, redoButton { juce::String::fromUTF8 ("↷") }, rate, play { "Play" }, dc { "Channel colors" };
         ValueControl swing, subdivision, velocityHumanize, timingHumanize, steps, scale;
         std::bitset<8> heldPads;

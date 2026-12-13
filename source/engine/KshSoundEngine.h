@@ -9,7 +9,7 @@
 
 namespace ksh
 {
-class TestKit
+class SoundEngine
 {
 public:
     static constexpr double tailSeconds = 26.0;
@@ -23,25 +23,25 @@ public:
         std::array<float, 2> peaks {};
         bool noteOn = false;
     };
+    void setMasterLevel (int level) { masterLevel.store (std::clamp (level, 0, 100), std::memory_order_relaxed); }
+    int getMasterLevel() const { return masterLevel.load (std::memory_order_relaxed); }
     Activity takeActivity (size_t track);
 
     class Block
     {
     public:
-        Block (TestKit&, juce::AudioBuffer<float>&, const PlaybackSnapshot&, double bpm, bool preview);
+        Block (SoundEngine&, juce::AudioBuffer<float>&, const PlaybackSnapshot&, double bpm);
         void triggerSound (int track, int sampleOffset, int velocity);
-        void trigger (int track, int sampleOffset, int velocity);
         void finish();
 
     private:
         void mixUntil (int end);
-        TestKit& kit;
+        SoundEngine& synth;
         juce::AudioBuffer<float>& output;
         const PlaybackSnapshot& state;
         double tempo;
-        bool previewEnabled;
         int position = 0;
-        std::array<Activity, Constants::maxChannels> activity {};
+        std::array<Activity, Constants::maxChannels + 1> activity {};
     };
 
 private:
@@ -50,26 +50,24 @@ private:
         std::array<std::atomic<float>, 2> peaks {};
         std::atomic<bool> noteOn { false };
     };
-    std::array<Meter, Constants::maxChannels> meters {};
-    struct Voice
-    {
-        const std::vector<float>* sample = nullptr;
-        int position = 0;
-        float gain = 0;
-    };
-
+    std::array<Meter, Constants::maxChannels + 1> meters {};
+    std::atomic<int> masterLevel { 80 };
+    juce::SmoothedValue<float> masterGain { 1.0f };
     struct Strip
     {
         struct Hit
         {
             const std::vector<float>* sample = nullptr;
-            size_t cursor = 0;
+            double cursor = 0, speed = 1, envelope = 1, fadeStep = 0;
             float gain = 0;
             float low = 0;
         };
         std::array<Hit, 12> hits {};
         size_t next = 0, written = 0;
-        bool reverbActive = false;
+        int activeVerb = -1;
+        std::vector<float> reflections;
+        size_t reflectionCursor = 0;
+        std::array<size_t, 5> taps {};
         int module = -1;
         std::vector<float> delay;
         juce::Reverb verb;
@@ -77,9 +75,7 @@ private:
         void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&);
     };
     std::unique_ptr<Strip[]> strips;
-    std::array<std::vector<float>, 48> samples;
-    std::array<Voice, 128> voices {};
-    size_t activeVoiceCount = 0;
+    std::array<std::vector<float>, 40> samples;
     double preparedSampleRate = 0.0;
 };
 } // namespace ksh

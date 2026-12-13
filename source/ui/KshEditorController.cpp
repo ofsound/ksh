@@ -675,6 +675,8 @@ namespace ksh::ui
         const bool applied = processor.applyJamTake (take, source, documentEpoch);
         if (applied)
         {
+            // Launch the published downbeat before copying undo state or laying out the editor.
+            processor.setStandaloneTransportPlaying (true);
             processor.copyEditorDocument (documents->lastOwn);
             selected.reset();
             soloChannels.reset();

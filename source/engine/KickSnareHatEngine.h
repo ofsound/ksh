@@ -206,7 +206,7 @@ public:
 
     void setChannelLabel (int channel, std::string_view label);
     void setChannelNote (int channel, int note);
-    void setScaleMapping (const ScaleMapping&);
+    void setScaleMapping (const ScaleMapping&, bool replaceSounds = false);
     void setChannelSound (int channel, int control, int value);
     void setChannelController (int channel, bool enabled, int number, int midiChannel);
     void setChannelLock (int channel, int lock);

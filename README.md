@@ -7,15 +7,22 @@ KSH by ofsound is a MIDI step sequencer for macOS, iPad, and landscape iPhone. I
 - Build up to 16 patterns with up to 64 steps each. Edit velocity, probability, cycle, and Split/Span per step, or use a track to send MIDI CC.
 - The grid, Generate, and Pads start with eight tracks. Turn on **Show 16 Tracks** in Settings to access all 16. Turning it off preserves the extra tracks and their playback.
 - Use **Generate** to build a drum pattern or **Jam** in standalone to capture one from pads, the computer keyboard, or incoming MIDI.
+- Set **Settings → Recording Settings → Record Quantize** to Off, 25%, 50%, 75% or 100%. **Recording Offset** adjusts timing in milliseconds.
+- Applying an **All Tracks** scale preset switches Sound tracks to the preset’s MIDI outputs. The sound patches remain available when you switch back.
 - Click the project name or **Load** to browse projects and favorites or edit the current project’s details.
 
 ## Live controls
 
-- Open **Module view** in Settings for vertical instrument controls, pan, volume, output meters and note activity. Below each fader, **M** mutes and **S** solos the track. Shift-click **S** to change the solo group on desktop. On touch, tap **S** to add or remove a track. Mute changes made during solo take effect when solo ends.
-- Double-click or double-tap a velocity edge or split divider to open manual drawing. The track expands vertically while step timing stays aligned. Drag across hits to set velocity or CC values, then tap outside the enlarged track to restore the previous view. The drawing session is one undo step.
+- Assign **Sound** to a track to reveal the **Sound modules** mixer icon in the footer. In compact layouts, open **Sound modules** in Settings. The horizontal master fader controls the combined module output and shows stereo peaks. Double-click for unity gain (80%). The metronome has its own volume.
+- In either sound view, tap the current module name to switch between Kick, Snare, Hat and FX. Each module remembers its patch on that track.
+- On iPad, swipe across the track titles or drag the scrollbar below the rack to reach more modules. Drag vertically on a dial to change its value.
+- **Tune** changes pitch and speed together over ±24 semitones. **Decay** fades each hit before the delay and reverb sends. Double-tap to reset Tune to zero or Decay to **Full** for the original tail.
+- Right-click or hold **Saturation** for Soft clip, Hard clip or Foldback. Right-click or hold **Reverb** for Room, Hall or Early reflections. Drag either knob to change the amount.
+- Track headers stay active while editing sounds. In standalone, Space starts and stops playback. Below each fader, **M** mutes and **S** solos the track. Shift-click **S** to change the solo group on desktop. On touch, tap **S** to add or remove a track. Mute changes made during solo take effect when solo ends.
+- On touch, tap **V** at the right end of a track to open manual drawing. Double-tap **Clear Track** in the track settings to clear it. On desktop, click the pulsing marker once or double-click a velocity edge or split divider to draw. Drag from the marker for a straight line. The track expands vertically while step timing stays aligned. Drag across hits to set velocity or CC values, then tap outside the enlarged track to restore the previous view. The drawing session is one undo step.
 - Scroll over an active step or split hit to adjust velocity, CC value or probability. In Chance, scroll over the cycle strip to adjust length. Hold Command for larger increments. **Settings → Flip scrollwheel direction** is on by default. Turn it off to restore the previous direction for value edits. Smooth scrolling navigates when the grid is zoomed or has more tracks offscreen.
-- In the full editor, choose **Mute Mode** in Settings. Tap a step or drag a rectangle to mute or restore hits. On/Off temporarily changes track power. **M** toggles a mute and **S** solos one track. Shift-click **S** to add or remove a track. Solo overrides M until released. Power and individual step mutes still apply.
-- Drag vertically in any of the three columns to extend the range. Drag back to shrink it or press Escape to cancel. Shift-drag **M** to invert each mute. Command-click a column button to reset that column. Each pattern keeps its own temporary changes until you leave Mute Mode.
+- In the full editor, toggle **Mutes** between **Pads** and **Record**. Tap a step or drag a rectangle to mute or restore hits. **M** toggles a mute and **S** solos one track. Shift-click **S** to add or remove a track. Solo overrides M until released. Saved track mutes and individual step mutes still apply.
+- Drag vertically in either column to extend the range. Drag back to shrink it or press Escape to cancel. Shift-drag **M** to invert each mute. Command-click a column button to reset that column. Each pattern keeps its own temporary changes until you leave Mute Mode.
 
 ## Formats and routing
 

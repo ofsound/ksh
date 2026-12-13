@@ -24,20 +24,6 @@ namespace ksh::ui
         return glyph;
     }
 
-    inline juce::Path recordLockShape (bool locked)
-    {
-        juce::Path loop, shape, stroke;
-        loop.startNewSubPath (9, 11);
-        loop.lineTo (9, 8);
-        loop.cubicTo (9, 4, 15, 4, 15, 8);
-        if (locked)
-            loop.lineTo (15, 11);
-        juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (stroke, loop);
-        shape.addRoundedRectangle (6, 11, 12, 10, 2);
-        shape.addPath (stroke);
-        return shape;
-    }
-
     struct Palette
     {
         struct SurfaceColours
@@ -1007,7 +993,7 @@ namespace ksh::ui
             {
                 juce::Path outline;
                 outline.addRoundedRectangle (r, 4);
-                const bool toggleOpen = (icon.isEmpty() || icon == "pads" || icon == "computer" || icon == "jam") && b.getToggleState();
+                const bool toggleOpen = (icon.isEmpty() || icon == "pads" || icon == "mutes" || icon == "computer" || icon == "jam") && b.getToggleState();
                 paintToolbarButton (g, outline, r, hover || down || b.hasKeyboardFocus (false), toggleOpen || down, b.isEnabled() ? 1.0f : 0.4f);
                 return;
             }
@@ -1028,6 +1014,14 @@ namespace ksh::ui
             if (b.getProperties().contains ("dropdown"))
             {
                 controlSurface (g, r, down || b.getToggleState(), hover);
+                if (b.getProperties().contains ("moduleSelector"))
+                {
+                    const auto accent = b.findColour (juce::TextButton::buttonOnColourId);
+                    g.setColour (accent.withAlpha (0.24f));
+                    g.fillRoundedRectangle (r, 5);
+                    g.setColour (accent.withAlpha (0.72f));
+                    g.drawRoundedRectangle (r.reduced (0.5f), 5, 1.0f);
+                }
                 return;
             }
             if (b.getProperties().contains ("stepper") || b.getProperties().contains ("controlButtonFontSize")
@@ -1072,7 +1066,7 @@ namespace ksh::ui
                     g.setGradientFill (juce::ColourGradient ((highlighted ? Palette::controls.raised.brighter (0.3f) : Palette::controls.raised).withAlpha (alpha), r.getTopLeft(),
                                                            (highlighted ? Palette::controls.surface.brighter (0.18f) : Palette::controls.app).withAlpha (alpha), r.getBottomLeft(), false));
                     g.fillRoundedRectangle (r, 4);
-                    const bool activeToggle = b.getToggleState() && (icon == "pads" || icon == "computer" || icon == "jam");
+                    const bool activeToggle = b.getToggleState() && (icon == "pads" || icon == "mutes" || icon == "computer" || icon == "jam");
                     if (activeToggle)
                     {
                         g.setColour (Palette::accent.withAlpha (0.10f * alpha));
@@ -1082,8 +1076,6 @@ namespace ksh::ui
                     g.drawRoundedRectangle (r, 4, 1);
                     return;
                 }
-                if (icon == "recordLock")
-                    return;
                 if (hover || down)
                 {
                     g.setColour (Palette::controls.raised);
@@ -1258,7 +1250,6 @@ namespace ksh::ui
                                   : keyboardArrow ? 28.0f
                                   : icon == "eye" ? 20.0f
                                   : icon == "gear" || icon == "zoomSelection" ? 24.0f
-                                  : icon == "recordLock" ? juce::jmin (40.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.9f)
                                   : b.getHeight() >= 60 ? (historyIcon ? 32.0f : 34.0f)
                                   : footerControl ? 22.0f
                                   : patternEditIcon ? juce::jmin (18.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.6f)
@@ -1341,14 +1332,20 @@ namespace ksh::ui
                     g.fillEllipse (4, 4, 16, 16);
                     return;
                 }
-                else if (icon == "recordLock")
+                else if (icon == "mutes")
                 {
-                    const bool locked = b.getToggleState();
-                    g.setColour (!b.isEnabled() ? Palette::faint : locked ? Palette::accent : Palette::text);
-                    g.fillPath (recordLockShape (locked));
-                    g.setColour (Palette::controls.app);
-                    g.setFont (juce::Font (juce::FontOptions (8.0f, juce::Font::bold)));
-                    g.drawText ("Q", juce::Rectangle<int> (6, 11, 12, 10), juce::Justification::centred);
+                    if (b.getToggleState())
+                        g.setColour (Palette::accent);
+                    path.startNewSubPath (2, 9);
+                    path.lineTo (7, 9);
+                    path.lineTo (13, 4);
+                    path.lineTo (13, 20);
+                    path.lineTo (7, 15);
+                    path.lineTo (2, 15);
+                    path.closeSubPath();
+                    g.fillPath (path);
+                    g.drawLine (16, 9, 22, 15, 2);
+                    g.drawLine (16, 15, 22, 9, 2);
                     return;
                 }
                 else if (icon == "projectPrevious" || icon == "projectNext" || keyboardArrow)
@@ -1394,6 +1391,18 @@ namespace ksh::ui
                             path.lineTo (12.0f + corner * x, 12.0f + corner * y);
                             path.lineTo (12.0f + (corner + arm) * x, 12.0f + corner * y);
                         }
+                }
+                else if (icon == "modules")
+                {
+                    for (float x : { 4.0f, 12.0f, 20.0f })
+                    {
+                        const float y = x < 8 ? 8.0f : x < 16 ? 16.0f : 11.0f;
+                        path.startNewSubPath (x, 2);
+                        path.lineTo (x, y - 2);
+                        path.addRoundedRectangle (x - 2.5f, y - 2, 5, 4, 1);
+                        path.startNewSubPath (x, y + 2);
+                        path.lineTo (x, 22);
+                    }
                 }
                 else if (icon == "gear")
                 {
@@ -1851,7 +1860,8 @@ namespace ksh::ui
 
         void paintButton (juce::Graphics& g, bool hover, bool down) override
         {
-            const auto face = trackControlFace (getLocalBounds().toFloat());
+            const auto face = static_cast<bool> (getProperties()["rackSwitch"]) ? getLocalBounds().toFloat().reduced (1)
+                                                                                 : trackControlFace (getLocalBounds().toFloat());
             if (face.isEmpty())
                 return;
             const bool enabled = isEnabled();

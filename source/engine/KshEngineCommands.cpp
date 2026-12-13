@@ -247,11 +247,11 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
         return true;
     }
 
-    if (selector == "scale_mapping")
+    if (selector == "scale_mapping" || selector == "scale_preset")
     {
         if (const auto mapping = parseScaleTracks (args))
         {
-            engine.setScaleMapping (*mapping);
+            engine.setScaleMapping (*mapping, selector == "scale_preset");
             return true;
         }
         return false;

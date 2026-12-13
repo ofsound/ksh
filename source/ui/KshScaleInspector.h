@@ -12,7 +12,7 @@ namespace ksh::ui
         explicit ScaleInspector (EditorController&);
 
         std::function<void()> onDismiss;
-        std::function<void (const ScaleMapping&, const juce::String&)> onApply;
+        std::function<void (const ScaleMapping&, const juce::String&, bool preset)> onApply;
         void reset();
         void sync();
         bool isPresetMenuTarget (const juce::Component*) const;
@@ -29,7 +29,7 @@ namespace ksh::ui
         void savePreset();
         void openPreset (const juce::File&);
         void transpose (int);
-        void apply (const ScaleMapping&, const juce::String& action);
+        void apply (const ScaleMapping&, const juce::String& action, bool preset);
         void setStatus (const juce::String&, bool error = false);
 
         EditorController& controller;

@@ -1,25 +1,19 @@
-#include "KshTestKit.h"
+#include "KshSoundEngine.h"
 
 #include <BinaryData.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace ksh
 {
-void TestKit::prepare (double sampleRate)
+void SoundEngine::prepare (double sampleRate)
 {
     reset();
+    masterGain.reset (sampleRate, 0.01);
+    masterGain.setCurrentAndTargetValue (static_cast<float> (getMasterLevel()) / 80.0f);
     if (juce::exactlyEqual (sampleRate, preparedSampleRate))
         return;
 
     const std::array assets {
-        std::pair { BinaryData::Kick_wav, BinaryData::Kick_wavSize },
-        std::pair { BinaryData::Snare_wav, BinaryData::Snare_wavSize },
-        std::pair { BinaryData::Hat_wav, BinaryData::Hat_wavSize },
-        std::pair { BinaryData::Clap_wav, BinaryData::Clap_wavSize },
-        std::pair { BinaryData::Rim_wav, BinaryData::Rim_wavSize },
-        std::pair { BinaryData::Tom_wav, BinaryData::Tom_wavSize },
-        std::pair { BinaryData::Cymbal_wav, BinaryData::Cymbal_wavSize },
-        std::pair { BinaryData::FX_wav, BinaryData::FX_wavSize },
         std::pair { BinaryData::kick027_wav, BinaryData::kick027_wavSize },
         std::pair { BinaryData::kick040_wav, BinaryData::kick040_wavSize },
         std::pair { BinaryData::kick110_wav, BinaryData::kick110_wavSize },
@@ -76,7 +70,7 @@ void TestKit::prepare (double sampleRate)
             continue;
 
         const int length = static_cast<int> (reader->lengthInSamples);
-        const bool stereo = track >= 8 && reader->numChannels > 1;
+        const bool stereo = reader->numChannels > 1;
         juce::AudioBuffer<float> decoded (stereo ? 2 : 1, length);
         if (!reader->read (&decoded, 0, length, 0, true, stereo))
             continue;
@@ -85,8 +79,7 @@ void TestKit::prepare (double sampleRate)
             decoded.addFrom (0, 0, decoded, 1, 0, length);
             decoded.applyGain (0, 0, length, 0.5f);
         }
-        if (track >= 8)
-            decoded.applyGain (0, 0, length, 0.9f / std::max (0.05f, decoded.getMagnitude (0, 0, length)));
+        decoded.applyGain (0, 0, length, 0.9f / std::max (0.05f, decoded.getMagnitude (0, 0, length)));
 
         const auto* input = decoded.getReadPointer (0);
         const double ratio = reader->sampleRate / sampleRate;
@@ -104,6 +97,10 @@ void TestKit::prepare (double sampleRate)
     for (int i = 0; i < Constants::maxChannels; ++i)
     {
         auto& strip = strips[static_cast<size_t> (i)];
+        constexpr std::array times { 0.008, 0.013, 0.021, 0.034, 0.055 };
+        for (size_t tap = 0; tap < times.size(); ++tap)
+            strip.taps[tap] = static_cast<size_t> (sampleRate * times[tap]);
+        strip.reflections.resize (strip.taps.back() + 1);
         strip.delay.resize (static_cast<size_t> (std::ceil (3.0 * sampleRate)) + 1);
         juce::Reverb::Parameters params;
         params.dryLevel = 0;
@@ -114,115 +111,79 @@ void TestKit::prepare (double sampleRate)
     preparedSampleRate = sampleRate;
 }
 
-void TestKit::Block::trigger (int track, int sampleOffset, int velocity)
-{
-    if (!previewEnabled || track < 0 || track >= 8)
-        return;
-    const auto& sample = kit.samples[static_cast<size_t> (track)];
-    if (sample.empty())
-        return;
-
-    mixUntil (sampleOffset);
-    auto& count = kit.activeVoiceCount;
-    auto& slots = kit.voices;
-    const Voice voice { &sample, 0, static_cast<float> (velocity) / 127.0f };
-    if (count < slots.size())
-    {
-        slots[count++] = voice;
-        return;
-    }
-
-    // Under extreme rolls, replace the voice furthest into its tail.
-    *std::max_element (slots.begin(), slots.end(), [] (const Voice& a, const Voice& b)
-    {
-        return a.position < b.position;
-    }) = voice;
-}
-
-void TestKit::Block::mixUntil (int end)
+void SoundEngine::Block::mixUntil (int end)
 {
     const int frames = end - position;
     if (frames <= 0)
         return;
 
-    if (kit.strips)
+    if (synth.strips)
         for (int i = 0; i < state.channelCount; ++i)
         {
             const auto index = static_cast<size_t> (i);
-            auto& strip = kit.strips[index];
+            auto& strip = synth.strips[index];
             if (strip.module >= 0)
-                strip.render (output, position, frames, state.channels[index].sound, kit.preparedSampleRate, tempo, activity[index]);
+                strip.render (output, position, frames, state.channels[index].sound, synth.preparedSampleRate, tempo, activity[index]);
         }
 
-    auto& count = kit.activeVoiceCount;
-    for (size_t i = 0; i < count;)
-    {
-        auto& voice = kit.voices[i];
-        const int remaining = static_cast<int> (voice.sample->size()) - voice.position;
-        const int toMix = std::min (frames, remaining);
-        for (int channel = 0; channel < output.getNumChannels(); ++channel)
-            output.addFrom (channel, position, voice.sample->data() + voice.position, toMix, voice.gain);
-
-        if (toMix == remaining)
-            voice = kit.voices[--count];
-        else
-        {
-            voice.position += toMix;
-            ++i;
-        }
-    }
     position = end;
 }
 
-void TestKit::Strip::reset()
+void SoundEngine::Strip::reset()
 {
     hits = {};
     next = written = 0;
     module = -1;
-    reverbActive = false;
+    activeVerb = -1;
+    reflectionCursor = 0;
     verb.reset();
 }
 
-void TestKit::reset()
+void SoundEngine::reset()
 {
-    activeVoiceCount = 0;
     if (strips)
         for (size_t i = 0; i < Constants::maxChannels; ++i)
             if (strips[i].module >= 0)
                 strips[i].reset();
 }
 
-TestKit::Block::Block (TestKit& owner, juce::AudioBuffer<float>& buffer, const PlaybackSnapshot& snapshot,
-                       double bpm, bool preview)
-    : kit (owner), output (buffer), state (snapshot), tempo (bpm), previewEnabled (preview)
+SoundEngine::Block::Block (SoundEngine& owner, juce::AudioBuffer<float>& buffer, const PlaybackSnapshot& snapshot,
+                       double bpm)
+    : synth (owner), output (buffer), state (snapshot), tempo (bpm)
 {
-    if (!preview)
-        kit.activeVoiceCount = 0;
-    if (kit.strips)
+    if (synth.strips)
         for (size_t i = 0; i < state.channels.size(); ++i)
         {
-            auto& strip = kit.strips[i];
+            auto& strip = synth.strips[i];
             const auto& sound = state.channels[i].sound;
             if (strip.module >= 0 && (!sound.enabled || strip.module != sound.selected || static_cast<int> (i) >= state.channelCount))
                 strip.reset();
         }
 }
 
-void TestKit::Block::triggerSound (int track, int sampleOffset, int velocity)
+void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity)
 {
-    if (!kit.strips)
+    if (!synth.strips)
         return;
     mixUntil (sampleOffset);
     const auto index = static_cast<size_t> (track);
     const auto& sound = state.channels[index].sound;
-    auto& strip = kit.strips[index];
+    auto& strip = synth.strips[index];
     activity[index].noteOn = true;
     strip.module = sound.selected;
-    const auto& sample = kit.samples[static_cast<size_t> (8 + sound.selected * 10 + sound.current().sampleIndex)];
-    strip.hits[strip.next++ % strip.hits.size()] = { &sample, 0, static_cast<float> (velocity) / 127.0f };
+    const auto& sample = synth.samples[static_cast<size_t> (sound.selected * 10 + sound.current().sampleIndex)];
+    // Latch rate and amplitude envelope per hit so overlapping rolls have independent tails.
+    const auto& patch = sound.current();
+    auto& hit = strip.hits[strip.next++ % strip.hits.size()];
+    hit = {};
+    hit.sample = &sample;
+    hit.gain = static_cast<float> (velocity) / 127.0f;
+    hit.speed = std::exp2 (patch.semitones / 12.0);
+    if (patch.decayAmount < 100)
+        hit.fadeStep = 1.0 / (synth.preparedSampleRate * TrackSound::Patch::decaySeconds (patch.decayAmount));
 }
 
-TestKit::Activity TestKit::takeActivity (size_t track)
+SoundEngine::Activity SoundEngine::takeActivity (size_t track)
 {
     Activity result;
     auto& meter = meters[track];
@@ -232,12 +193,16 @@ TestKit::Activity TestKit::takeActivity (size_t track)
     return result;
 }
 
-void TestKit::Block::finish()
+void SoundEngine::Block::finish()
 {
     mixUntil (output.getNumSamples());
+    synth.masterGain.setTargetValue (static_cast<float> (synth.getMasterLevel()) / 80.0f);
+    synth.masterGain.applyGain (output, output.getNumSamples());
+    for (int ch = 0; ch < std::min (2, output.getNumChannels()); ++ch)
+        activity.back().peaks[static_cast<size_t> (ch)] = output.getMagnitude (ch, 0, output.getNumSamples());
     for (size_t track = 0; track < activity.size(); ++track)
     {
-        auto& meter = kit.meters[track];
+        auto& meter = synth.meters[track];
         const auto& current = activity[track];
         if (current.noteOn)
             meter.noteOn.store (true, std::memory_order_relaxed);
@@ -251,7 +216,7 @@ void TestKit::Block::finish()
     }
 }
 
-void TestKit::Strip::render (juce::AudioBuffer<float>& output, int start, int frames, const TrackSound& sound,
+void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, int frames, const TrackSound& sound,
                              double rate, double bpm, Activity& activity)
 {
     const auto& patch = sound.current();
@@ -278,18 +243,34 @@ void TestKit::Strip::render (juce::AudioBuffer<float>& output, int start, int fr
             // and a new split never changes the level of a previous hit's tail.
             for (size_t i = 0; i < static_cast<size_t> (count); ++i)
             {
-                if (hit.cursor == hit.sample->size() && (patch.tone == 0 || std::abs (hit.low) < 1.0e-7f))
+                const auto index = static_cast<size_t> (hit.cursor);
+                if (hit.envelope <= 0 || (index >= hit.sample->size() && (patch.tone == 0 || std::abs (hit.low) < 1.0e-7f)))
                 {
                     hit.sample = nullptr;
                     break;
                 }
-                float value = hit.cursor < hit.sample->size() ? (*hit.sample)[hit.cursor++] : 0.0f;
+                float value = 0;
+                if (index < hit.sample->size())
+                {
+                    const auto& data = *hit.sample;
+                    const float fraction = static_cast<float> (hit.cursor - static_cast<double> (index));
+                    const float nextValue = index + 1 < data.size() ? data[index + 1] : 0.0f;
+                    value = data[index] + fraction * (nextValue - data[index]);
+                    hit.cursor += hit.speed;
+                }
                 hit.low += alpha * (value - hit.low);
                 if (patch.tone != 0)
                     value = patch.tone < 0 ? hit.low : value - hit.low;
                 if (patch.saturation > 0)
-                    value = std::tanh (value * (1.0f + drive)) / (1.0f + 0.25f * drive);
-                dry[i] += value * hit.gain;
+                {
+                    const float x = value * (1.0f + drive);
+                    const float shaped = sound.driveMode == 1 ? std::clamp (x, -1.0f, 1.0f)
+                                       : sound.driveMode == 2 ? std::remainder (x - 1.0f, 4.0f) : std::tanh (x);
+                    value = (sound.driveMode == 2 ? 1.0f - std::abs (shaped) : shaped) / (1.0f + 0.25f * drive);
+                }
+                // A squared ramp reaches silence smoothly, before the reverb and delay sends.
+                dry[i] += value * hit.gain * static_cast<float> (hit.envelope * hit.envelope);
+                hit.envelope -= hit.fadeStep;
             }
         }
         for (size_t i = 0; i < static_cast<size_t> (count); ++i)
@@ -303,16 +284,32 @@ void TestKit::Strip::render (juce::AudioBuffer<float>& output, int start, int fr
             room[i] = x * wet;
             x += echo;
         }
-        if (sound.room > 0)
-        {
-            verb.processMono (room.data(), count);
-            reverbActive = true;
-        }
-        else if (reverbActive)
+        const int mode = sound.room > 0 ? sound.reverbMode : -1;
+        if (mode != activeVerb)
         {
             verb.reset();
-            reverbActive = false;
+            reflectionCursor = 0;
+            auto params = verb.getParameters();
+            params.roomSize = mode == 1 ? 0.88f : 0.5f;
+            params.damping = mode == 1 ? 0.28f : 0.5f;
+            verb.setParameters (params);
+            activeVerb = mode;
         }
+        if (mode == 2)
+        {
+            constexpr std::array gains { 0.51f, -0.38f, 0.29f, 0.19f, -0.12f };
+            for (size_t i = 0; i < static_cast<size_t> (count); ++i)
+            {
+                reflections[reflectionCursor % reflections.size()] = room[i];
+                room[i] = 0;
+                for (size_t j = 0; j < taps.size(); ++j)
+                    if (reflectionCursor >= taps[j])
+                        room[i] += gains[j] * reflections[(reflectionCursor - taps[j]) % reflections.size()];
+                ++reflectionCursor;
+            }
+        }
+        else if (mode >= 0)
+            verb.processMono (room.data(), count);
         for (int ch = 0; ch < std::min (2, output.getNumChannels()); ++ch)
         {
             const float level = gain * (output.getNumChannels() == 1 ? 1.0f : std::sqrt (1.0f + (ch == 0 ? -pan : pan)));

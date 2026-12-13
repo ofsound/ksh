@@ -6,6 +6,7 @@
 #include <bit>
 #include <algorithm>
 #include <cstdint>
+#include <cmath>
 #include <string>
 
 namespace ksh
@@ -259,7 +260,9 @@ inline bool Cell::unconditional() const
 
 struct TrackSound
 {
-    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan };
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay };
+    static constexpr std::array driveNames { "Soft clip", "Hard clip", "Foldback" };
+    static constexpr std::array reverbNames { "Room", "Hall", "Early reflections" };
     static constexpr std::array names { "Kick", "Snare", "Hat", "FX" };
     static constexpr std::array divisions { "1/32", "1/16", "1/8 T", "1/8", "1/8 D", "1/4" };
     static constexpr std::array beats { 0.125, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0 };
@@ -267,14 +270,23 @@ struct TrackSound
     struct Patch
     {
         int sampleIndex = 0, tone = 0, saturation = 0;
+        int semitones = 0, decayAmount = 100;
+        // Full leaves the original recording untouched. Each ten steps doubles fade time.
+        static double decaySeconds (int amount) { return 0.008 * std::exp2 (amount / 10.0); }
         bool operator== (const Patch&) const = default;
     };
     bool enabled = false;
     int selected = 0;
     std::array<Patch, 4> patches {};
     int room = 0, echo = 0, sync = 3, level = 80, balance = 0;
+    int driveMode = 0, reverbMode = 0;
     bool operator== (const TrackSound&) const = default;
     const Patch& current() const { return patches[static_cast<size_t> (selected)]; }
+    const char* shortName() const
+    {
+        constexpr std::array labels { "K", "S", "H", "FX" };
+        return labels[static_cast<size_t> (selected)];
+    }
     const char* name() const { return names[static_cast<size_t> (selected)]; }
 
     void set (int control, int value)
@@ -284,12 +296,16 @@ struct TrackSound
         {
             case module: selected = std::clamp (value, 0, 3); enabled = true; break;
             case sample: patch.sampleIndex = std::clamp (value, 0, 9); break;
+            case tune: patch.semitones = std::clamp (value, -24, 24); break;
+            case decay: patch.decayAmount = std::clamp (value, 0, 100); break;
             case filter: patch.tone = std::clamp (value, -100, 100); break;
             case drive: patch.saturation = std::clamp (value, 0, 100); break;
             case reverb: room = std::clamp (value, 0, 100); break;
             case delay: echo = std::clamp (value, 0, 100); break;
             case division: sync = std::clamp (value, 0, 5); break;
             case volume: level = std::clamp (value, 0, 100); break;
+            case driveType: driveMode = std::clamp (value, 0, 2); break;
+            case reverbType: reverbMode = std::clamp (value, 0, 2); break;
             case pan: balance = std::clamp (value, -100, 100); break;
         }
     }

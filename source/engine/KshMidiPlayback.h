@@ -2,7 +2,7 @@
 
 #include "KickSnareHatEngine.h"
 #include "KshNativePlayback.h"
-#include "KshTestKit.h"
+#include "KshSoundEngine.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <readerwriterqueue.h>
@@ -125,7 +125,7 @@ public:
                                      int firstPlaybackSample = 0,
                                      const PlaybackMacros* blockMacros = nullptr,
                                      PlaybackPageLoop pageLoop = {},
-                                     TestKit::Block* testKit = nullptr);
+                                     SoundEngine::Block* soundEngine = nullptr);
 
     /** Sources currently chosen for generative modes, tagged with the engine generation they extend. */
     [[nodiscard]] GeneratedSourcesFrame generatedSourcesFrame() const;
@@ -240,8 +240,8 @@ private:
     [[nodiscard]] double nextTimingOffset (double range);
     void adoptGeneratedSources (const PlaybackSnapshot& snapshot);
     [[nodiscard]] bool regenerateWindowIfDue (const PlaybackSnapshot& snapshot, int globalStep);
-    [[nodiscard]] Cell generatedCellForStep (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros, int channel, int playbackStep) const;
-    [[nodiscard]] std::pair<int, Cell> playbackCell (const PlaybackSnapshot&, const PlaybackMacros&, int channel, int source, int globalStep) const;
+    [[nodiscard]] Cell generatedCellForStep (const PlaybackSnapshot& snapshot, int channel, int playbackStep) const;
+    [[nodiscard]] std::pair<int, Cell> playbackCell (const PlaybackSnapshot&, int channel, int source, int globalStep) const;
     void evaluateGlobalStep (const PlaybackSnapshot& snapshot,
                              const PlaybackMacros& macros,
                              int globalStep,
@@ -266,7 +266,7 @@ private:
     void collectAuditionNotes (int numSamples, double callbackTimeMs);
     void emitRestartNoteOffs (juce::MidiBuffer&);
     bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track);
-    void renderAttacksAndGates (const PlaybackSnapshot&, int numSamples, juce::MidiBuffer&, TestKit::Block*);
+    void renderAttacksAndGates (const PlaybackSnapshot&, int numSamples, juce::MidiBuffer&, SoundEngine::Block*);
     void scheduleController (const PlaybackSnapshot&, const PlaybackMacros&, const Cell&, int part, int track, int source,
                              int globalStep, double stepBeat, double beatsPerStep, double beat, int earliestSample, int endSample);
     void renderControllers (const PlaybackSnapshot&, const PlaybackMacros&, const MidiPatternSelectionBlock&, int sourceAtStart,

@@ -266,7 +266,7 @@ TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[nativ
     const auto& undo = phoneButton (*editor, "undo");
     const auto& generate = phoneButton (*editor, "Generate");
     const auto& record = phoneButton (*editor, "Arm Record");
-    const auto& quantize = phoneButton (*editor, "Record quantization on");
+    const auto& mutes = phoneButton (*editor, "Mute Mode");
     const auto& settings = phoneButton (*editor, "Settings");
     const auto& saveProjectAs = phoneButton (*editor, "SAVE AS");
     const auto swing = std::ranges::find_if (editor->getChildren(), [] (const auto* child) { return child->getTitle() == "Swing amount"; });
@@ -288,7 +288,7 @@ TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[nativ
     const auto controlBounds = [&]
     {
         return std::array { firstPattern.getBounds(), secondPattern.getBounds(), undo.getBounds(),
-                            generate.getBounds(), record.getBounds(), settings.getBounds(), pager->getBounds(), quantize.getBounds() };
+                            generate.getBounds(), record.getBounds(), settings.getBounds(), pager->getBounds(), mutes.getBounds() };
     };
     const auto ordinaryBounds = controlBounds();
     processor.markDocumentClean();
@@ -301,7 +301,7 @@ TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[nativ
     CHECK (editor->layout.cellWidth() == Catch::Approx (standard.cellWidth()));
     CHECK (secondPattern.getX() - firstPattern.getRight() > ordinaryBounds[1].getX() - ordinaryBounds[0].getRight());
     CHECK (generate.getX() - undo.getRight() > ordinaryBounds[3].getX() - ordinaryBounds[2].getRight());
-    CHECK (quantize.getX() - record.getRight() > ordinaryBounds[7].getX() - ordinaryBounds[4].getRight());
+    CHECK (record.getX() - mutes.getRight() > ordinaryBounds[4].getX() - ordinaryBounds[7].getRight());
     CHECK (settings.getX() - pager->getRight() > ordinaryBounds[5].getX() - ordinaryBounds[6].getRight());
     CHECK (swingGap() > ordinarySwingGap);
     CHECK (swingGap() <= ordinarySwingGap + 12);
@@ -3212,6 +3212,51 @@ TEST_CASE ("Holding Select on iPad copies steps and sweeps the solo group", "[na
     }
 }
 
+TEST_CASE ("Touch track V opens freehand drawing for just that track", "[native-ui][iphone][velocity-draw]")
+{
+    const bool phone = GENERATE (false, true);
+    juce::TemporaryFile settings (".settings");
+    const auto preferences = std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {});
+    PluginProcessor processor;
+    for (int track : { 1, 2 })
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, track, 1, 1, 90 }));
+    NativeEditor editor (processor, preferences);
+    editor.layout.touchTracks = true;
+    if (phone)
+        editor.setCompactViewport (true, 814, 390);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    auto& grid = phoneGrid (editor);
+    editor.sync();
+    auto& draw = phoneButton (editor, "Draw velocity track 2");
+    CHECK (editor.getComponentAt (editor.getLocalArea (&draw, draw.getLocalBounds()).getCentre()) == &draw);
+    draw.onClick();
+    const auto bounds = grid.velocityDrawingBounds();
+    REQUIRE_FALSE (bounds.isEmpty());
+    const auto from = grid.cellBounds ({ 1, 0 }).getCentre().withY (bounds.getCentreY());
+    const auto to = from.withY (bounds.getBottom() - 2);
+    grid.mouseDown (phoneEvent (grid, from, from));
+    grid.mouseDrag (phoneEvent (grid, to, from));
+    grid.mouseUp (phoneEvent (grid, to, from, 0));
+    grid.finishVelocityDrawing();
+    CHECK (editor.controller.cell ({ 1, 0 }).velocity < 10);
+    CHECK (editor.controller.cell ({ 0, 0 }).velocity == 90);
+    editor.controller.undo();
+    CHECK (editor.controller.cell ({ 1, 0 }).velocity == 90);
+
+    if (phone)
+        grid.trackSettingsButton (1).onClick();
+    else
+        grid.noteChooserRequested (1, grid.trackNoteInput (1));
+    auto& clear = phoneButton (editor, "Clear track");
+    CHECK (editor.getComponentAt (editor.getLocalArea (&clear, clear.getLocalBounds()).getCentre()) == &clear);
+    clear.onClick();
+    CHECK (editor.controller.cell ({ 1, 0 }).enabled);
+    clear.onClick();
+    CHECK_FALSE (editor.controller.cell ({ 1, 0 }).enabled);
+    CHECK (editor.controller.cell ({ 0, 0 }).enabled);
+}
+
 TEST_CASE ("The iPhone track menu clears one track and closes after confirmation", "[native-ui][iphone][track-scroll]")
 {
     const int zoom = GENERATE (4, 8);
@@ -3743,17 +3788,10 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (metronome.getY() == metronomeSound.getY());
     metronome.setToggleState (true, juce::sendNotificationSync);
     CHECK (processor.isStandaloneMetronomeEnabled());
-    auto& testKit = phoneButton (editor, "Use test kit");
-    CHECK (testKit.isVisible());
-    CHECK (testKit.getBottom() < metronome.getY());
-    const auto& moduleView = phoneButton (editor, "Module view");
+    const auto& moduleView = phoneButton (editor, "Sound modules");
     CHECK (moduleView.getY() > metronome.getBottom());
     CHECK (moduleView.getWidth() == phoneButton (editor, "Recording timing options").getWidth());
     CHECK (moduleView.getBottom() <= phoneButton (editor, "Recording timing options").getY());
-    CHECK_FALSE (testKit.getToggleState());
-    testKit.onClick();
-    CHECK (processor.isTestKitEnabled());
-    CHECK (testKit.getToggleState());
     for (auto* child : editor.getChildren())
         if (child->getTitle() == "Switch accent")
             CHECK_FALSE (child->isVisible());
@@ -4341,7 +4379,7 @@ TEST_CASE ("iPhone visible tracks enlarge the grid and scroll without changing t
     CHECK (editor.layout.firstTrack == 0);
 }
 
-TEST_CASE ("Phone sound controls and Module view fit the track and settings menus", "[native-ui][iphone][sound]")
+TEST_CASE ("Phone sound controls and Sound modules fit the track and settings menus", "[native-ui][iphone][sound]")
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
@@ -4354,11 +4392,14 @@ TEST_CASE ("Phone sound controls and Module view fit the track and settings menu
     auto& opener = phoneButton (editor, "Settings channel 1");
     opener.onClick();
     phoneButton (editor, "Sound mode").onClick();
-    auto& hat = phoneButton (editor, "Hat");
-    hat.onClick();
-    REQUIRE (editor.controller.state.playback.channels[0].sound.selected == 2);
-    auto* panel = dynamic_cast<SoundPanel*> (hat.getParentComponent());
+    auto& selector = phoneButton (editor, "Sound module");
+    CHECK (selector.getHeight() >= 42);
+    CHECK (editor.getComponentAt (editor.getLocalArea (&selector, selector.getLocalBounds()).getCentre()) == &selector);
+    auto* panel = dynamic_cast<SoundPanel*> (selector.getParentComponent());
     REQUIRE (panel != nullptr);
+    panel->selectModule (2);
+    CHECK (selector.getButtonText() == "Hat");
+    REQUIRE (editor.controller.state.playback.channels[0].sound.selected == 2);
     for (auto& dial : panel->dials)
     {
         CHECK (dial.getWidth() >= 42);
@@ -4372,7 +4413,7 @@ TEST_CASE ("Phone sound controls and Module view fit the track and settings menu
     capturePhone (editor, "phone-sound-settings");
     for (int track = 2; track <= 8; ++track)
         editor.controller.command ("channel_sound", { track, 0, track % 4 }, "Add module");
-    phoneButton (editor, "Module view").onClick();
+    phoneButton (editor, "Sound modules").onClick();
     auto& mute = phoneButton (editor, "Mute module track 1");
     auto& solo = phoneButton (editor, "Solo module track 1");
     auto& secondSolo = phoneButton (editor, "Solo module track 2");
@@ -4393,7 +4434,7 @@ TEST_CASE ("Phone sound controls and Module view fit the track and settings menu
     CHECK (editor.controller.soloedChannels().none());
     CHECK (editor.controller.state.playback.sourceChannelMutes[0][0]);
     mute.onClick();
-    auto* hit = editor.getComponentAt (40, 100);
+    auto* hit = editor.getComponentAt (juce::roundToInt (editor.layout.gridLeft()) + 40, 100);
     REQUIRE (hit != nullptr);
     auto* module = hit->findParentComponentOfClass<SoundPanel>();
     REQUIRE (module != nullptr);

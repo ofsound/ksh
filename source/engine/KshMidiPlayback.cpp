@@ -132,7 +132,7 @@ int rollNoteDurationMs (double intervalMs, int roll)
                                static_cast<int> (std::floor (subdivisionMs * kRollNoteDurationScale))));
 }
 
-Cell staticSourceCellForStep (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros, int source, int channel, int playbackStep)
+Cell staticSourceCellForStep (const PlaybackSnapshot& snapshot, int source, int channel, int playbackStep)
 {
     source = clampInt (source, 0, Constants::sourceCount - 1);
     channel = clampInt (channel, 0, Constants::maxChannels - 1);
@@ -149,7 +149,7 @@ Cell staticSourceCellForStep (const PlaybackSnapshot& snapshot, const PlaybackMa
     const auto& track = snapshot.sources[static_cast<size_t> (source)][static_cast<size_t> (channel)];
     const auto patternIndex = static_cast<size_t> (source);
     const auto trackIndex = static_cast<size_t> (channel);
-    Cell cell = macros.trackOff (patternIndex, trackIndex, snapshot.sourceChannelMutes[patternIndex][trackIndex])
+    Cell cell = snapshot.sourceChannelMutes[patternIndex][trackIndex]
                     ? defaultCell()
                     : cloneCell (track[static_cast<size_t> (sourceStep)]);
     if (cell.span > 1 && !rollSpanFits (track, range, sourceStep, cell.span))
@@ -384,25 +384,25 @@ bool MidiPlaybackRunner::regenerateWindowIfDue (const PlaybackSnapshot& snapshot
     return true;
 }
 
-Cell MidiPlaybackRunner::generatedCellForStep (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros, int channel, int playbackStep) const
+Cell MidiPlaybackRunner::generatedCellForStep (const PlaybackSnapshot& snapshot, int channel, int playbackStep) const
 {
     const int source = generatedSources[static_cast<size_t> (channel)][static_cast<size_t> (playbackStep)];
 
     if (source < 0 || source >= Constants::sourceCount)
         return defaultCell();
 
-    return staticSourceCellForStep (snapshot, macros, source, channel, playbackStep);
+    return staticSourceCellForStep (snapshot, source, channel, playbackStep);
 }
 
-std::pair<int, Cell> MidiPlaybackRunner::playbackCell (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros, int channel, int source, int globalStep) const
+std::pair<int, Cell> MidiPlaybackRunner::playbackCell (const PlaybackSnapshot& snapshot, int channel, int source, int globalStep) const
 {
     const auto position = playbackStepForChannel (snapshot, channel, globalStep, source, pageLoop);
     if (position.step < 0)
         return { position.step, {} };
     const auto cellAtStep = [&] (int step)
     {
-        auto cell = source >= 0 ? staticSourceCellForStep (snapshot, macros, source, channel, step)
-                                : generatedCellForStep (snapshot, macros, channel, step);
+        auto cell = source >= 0 ? staticSourceCellForStep (snapshot, source, channel, step)
+                                : generatedCellForStep (snapshot, channel, step);
         if (step + cell.span > position.loop.loopStart + position.loop.loopLength)
             cell.span = 1;
         return cell;
@@ -526,7 +526,7 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
     for (int channel = 0; channel < snapshot.channelCount; ++channel)
     {
         const auto& track = snapshot.channels[static_cast<size_t> (channel)];
-        const auto [playbackStep, cell] = playbackCell (snapshot, macros, channel, source, globalStep);
+        const auto [playbackStep, cell] = playbackCell (snapshot, channel, source, globalStep);
 
         if (! cell.enabled)
             continue;
@@ -705,7 +705,7 @@ void MidiPlaybackRunner::scheduleController (const PlaybackSnapshot& snapshot, c
             const int nextStep = globalStep + distance;
             if (source < 0 && mod (nextStep, snapshot.generatedStepCount) % std::max (1, snapshot.refreshSteps) == 0)
                 break;
-            const auto next = playbackCell (snapshot, macros, trackIndex, source, nextStep).second;
+            const auto next = playbackCell (snapshot, trackIndex, source, nextStep).second;
             if (!next.enabled || macros.isStepMuted (next.source, trackIndex, next.sourceStep))
                 continue;
             connect (next, 0, distance);
@@ -731,7 +731,7 @@ void MidiPlaybackRunner::renderControllers (const PlaybackSnapshot& snapshot, co
         const auto& cell = cells[static_cast<size_t> (point.step)];
         const auto loop = snapshot.sourceSettings[sourceIndex].loopRanges[trackIndex];
         return track.controller && track.ccNumber == point.number && track.ccChannel == point.channel
-            && !macros.trackOff (sourceIndex, trackIndex, snapshot.sourceChannelMutes[sourceIndex][trackIndex]) && cell.enabled && cell.roll == point.roll
+            && !snapshot.sourceChannelMutes[sourceIndex][trackIndex] && cell.enabled && cell.roll == point.roll
             && (point.span == 1 || (cell.span == point.span && rollSpanFits (cells, loop, point.step, point.span)))
             && (cell.roll == 1 ? cell.controllerValue() : cell.splitControllerValue (point.part)) == point.value;
     };
@@ -842,7 +842,7 @@ void MidiPlaybackRunner::collectPendingNoteOns (const PlaybackSnapshot& snapshot
             const int source = pending.hit.uiSource - 1;
             if ((macros.patternSource || snapshot.generationMode == GenerationMode::staticSource) && source != activeSource)
                 continue;
-            const auto anchor = staticSourceCellForStep (snapshot, macros, source, pending.hit.uiChannel - 1, pending.hit.uiSourceStep - 1);
+            const auto anchor = staticSourceCellForStep (snapshot, source, pending.hit.uiChannel - 1, pending.hit.uiSourceStep - 1);
             if (!anchor.enabled || anchor.sourceStep != pending.hit.uiSourceStep - 1 || anchor.span != pending.span)
                 continue;
         }
@@ -883,7 +883,7 @@ void MidiPlaybackRunner::collectAuditionNotes (int numSamples, double callbackTi
     }
 }
 
-void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot, int numSamples, juce::MidiBuffer& midi, TestKit::Block* testKit)
+void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot, int numSamples, juce::MidiBuffer& midi, SoundEngine::Block* soundEngine)
 {
     auto* const begin = blockAttacks.get();
     auto* const end = begin + blockAttackCount;
@@ -904,8 +904,8 @@ void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot
         if (juce::isPositiveAndBelow (attack->track, snapshot.channelCount)
             && snapshot.channels[static_cast<size_t> (attack->track)].sound.enabled)
         {
-            if (testKit != nullptr)
-                testKit->triggerSound (attack->track, attack->sampleOffset, attack->velocity);
+            if (soundEngine != nullptr)
+                soundEngine->triggerSound (attack->track, attack->sampleOffset, attack->velocity);
             continue;
         }
         const auto key = attack->key;
@@ -918,8 +918,6 @@ void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot
 
         midi.addEvent (juce::MidiMessage::noteOn (static_cast<int> (key / 128) + 1, static_cast<int> (key % 128), attack->velocity),
                        attack->sampleOffset);
-        if (testKit != nullptr)
-            testKit->trigger (attack->track, attack->sampleOffset, attack->velocity);
         deadline = onset + attack->durationSamples;
     }
 
@@ -954,7 +952,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
                                                      int firstPlaybackSample,
                                                      const PlaybackMacros* blockMacros,
                                                      PlaybackPageLoop requestedPageLoop,
-                                                     TestKit::Block* testKit)
+                                                     SoundEngine::Block* soundEngine)
 {
     const auto& macros = blockMacros != nullptr ? *blockMacros : static_cast<const PlaybackMacros&> (snapshot);
     const bool useStaticSource = macros.patternSource || snapshot.generationMode == GenerationMode::staticSource;
@@ -1062,7 +1060,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
             resetCycleCounters();
         }
         collectAuditionNotes (numSamples, callbackTimeMs);
-        renderAttacksAndGates (snapshot, numSamples, midiOut, testKit);
+        renderAttacksAndGates (snapshot, numSamples, midiOut, soundEngine);
         wasPlaying = false;
         lastEmittedGlobalStep = std::nullopt;
         lastScheduledGlobalStep.reset();
@@ -1242,7 +1240,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     }
 
     renderControllers (snapshot, macros, patternSelections, sourceAtBlockStart, numSamples, spanEndSample, midiOut);
-    renderAttacksAndGates (snapshot, numSamples, midiOut, testKit);
+    renderAttacksAndGates (snapshot, numSamples, midiOut, soundEngine);
     return result;
 }
 
