@@ -4373,7 +4373,26 @@ TEST_CASE ("Phone sound controls and Module view fit the track and settings menu
     for (int track = 2; track <= 8; ++track)
         editor.controller.command ("channel_sound", { track, 0, track % 4 }, "Add module");
     phoneButton (editor, "Module view").onClick();
+    auto& mute = phoneButton (editor, "Mute module track 1");
+    auto& solo = phoneButton (editor, "Solo module track 1");
+    auto& secondSolo = phoneButton (editor, "Solo module track 2");
+    for (auto* button : { &mute, &solo })
+    {
+        CHECK (button->getWidth() >= 42);
+        CHECK (button->getHeight() >= 42);
+        CHECK (editor.getComponentAt (editor.getLocalPoint (button, button->getLocalBounds().getCentre())) == button);
+    }
+    CHECK_FALSE (mute.getBounds().intersects (solo.getBounds()));
+    mute.onClick();
+    secondSolo.onClick();
     capturePhone (editor, "phone-modules");
+    solo.onClick();
+    CHECK (editor.controller.soloedChannels().count() == 2);
+    secondSolo.onClick();
+    solo.onClick();
+    CHECK (editor.controller.soloedChannels().none());
+    CHECK (editor.controller.state.playback.sourceChannelMutes[0][0]);
+    mute.onClick();
     auto* hit = editor.getComponentAt (40, 100);
     REQUIRE (hit != nullptr);
     auto* module = hit->findParentComponentOfClass<SoundPanel>();

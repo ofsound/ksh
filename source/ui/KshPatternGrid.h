@@ -64,6 +64,8 @@ namespace ksh::ui
         bool selectAllCells();
         void setMuteMode (bool);
         bool isMuteMode() const { return muteMode; }
+        PerformanceTrackMix moduleMix() const;
+        void toggleModuleMix (int channel, bool solo, bool extend);
 
     private:
         friend class GridViewport;

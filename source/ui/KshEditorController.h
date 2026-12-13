@@ -197,6 +197,8 @@ namespace ksh::ui
         void setSoloChannels (SoloChannels);
         SoloChannels soloedChannels() const;
         bool exitSolo();
+        PerformanceTrackMix trackMix() const;
+        void toggleMixMute (int channel);
         struct SplitCycleSelection
         {
             Location location;

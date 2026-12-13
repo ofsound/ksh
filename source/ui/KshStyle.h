@@ -678,6 +678,7 @@ namespace ksh::ui
         }
 
     public:
+        bool flipScrollwheelDirection = true;
         LookAndFeel() { refreshPalette(); }
         juce::MouseCursor getMouseCursorFor (juce::Component& component) override
         {
@@ -1724,6 +1725,12 @@ namespace ksh::ui
     // devices send many small deltas, so accumulate them and ignore momentum.
     struct WheelSteps
     {
+        static bool flipped (const juce::Component& control)
+        {
+            const auto* look = dynamic_cast<const LookAndFeel*> (&control.getLookAndFeel());
+            return look == nullptr || look->flipScrollwheelDirection;
+        }
+
         static bool vertical (const juce::MouseWheelDetails& wheel)
         {
             return std::abs (wheel.deltaY) > std::max (0.00001f, std::abs (wheel.deltaX));
@@ -1733,15 +1740,16 @@ namespace ksh::ui
         {
             if (wheel.isInertial || !vertical (wheel) || event.mods.isAnyMouseButtonDown())
                 return 0;
+            const float delta = flipped (*event.eventComponent) ? -wheel.deltaY : wheel.deltaY;
             const int increment = event.mods.isCommandDown() ? coarse : 1;
             if (!wheel.isSmooth)
-                return wheel.deltaY > 0 ? increment : -increment;
+                return delta > 0 ? increment : -increment;
             const auto now = juce::Time::getMillisecondCounterHiRes();
-            if (target != lastTarget || now - lastTime > 250.0 || remainder * wheel.deltaY < 0)
+            if (target != lastTarget || now - lastTime > 250.0 || remainder * delta < 0)
                 remainder = 0;
             lastTarget = target;
             lastTime = now;
-            remainder += wheel.deltaY * 10.0f;
+            remainder += delta * 10.0f;
             const auto steps = static_cast<int> (remainder);
             remainder -= static_cast<float> (steps);
             return juce::jlimit (-5, 5, steps) * increment;
@@ -1750,6 +1758,21 @@ namespace ksh::ui
         double lastTime = 0;
         float remainder = 0;
         int lastTarget = 0;
+    };
+
+    class ValueSlider final : public juce::Slider
+    {
+    public:
+        using juce::Slider::Slider;
+
+        void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+        {
+            // Slider already accounts for the system's natural scrolling flag.
+            auto adjusted = wheel;
+            if (WheelSteps::flipped (*this))
+                adjusted.isReversed = !wheel.isReversed;
+            juce::Slider::mouseWheelMove (event, adjusted);
+        }
     };
 
     class GestureButton : public juce::TextButton

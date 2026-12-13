@@ -2071,20 +2071,20 @@ TEST_CASE ("Wheel edits follow the hovered step and group consecutive ticks", "[
     tick (hit);
     tick (hit);
     tick (hit, 0, true);
-    CHECK (controller.cell (hit).velocity == 82);
+    CHECK (controller.cell (hit).velocity == 78);
     controller.finishWheelEdit();
     controller.undo();
     CHECK (controller.cell (hit).velocity == 80);
     tick (split);
-    CHECK (controller.cell (split).splitVelocities[1] == 71);
+    CHECK (controller.cell (split).splitVelocities[1] == 69);
     CHECK (controller.cell (split).velocity == 70);
     controller.layer = Layer::chance;
     grid.sync();
     tick (hit, juce::ModifierKeys::commandModifier);
-    CHECK (controller.cell (hit).probability == 65);
+    CHECK (controller.cell (hit).probability == 55);
     grid.setMuteMode (true);
     tick (hit);
-    CHECK (controller.cell (hit).probability == 65);
+    CHECK (controller.cell (hit).probability == 55);
 }
 
 TEST_CASE ("Mute Mode gestures change playback without editing the pattern", "[native-ui][mute-mode]")
@@ -6752,17 +6752,74 @@ TEST_CASE ("Nudged cell shapes and hit tests move with their timing", "[native-u
     }
 }
 
+TEST_CASE ("Flip scrollwheel direction defaults on and persists across editors", "[native-ui][wheel]")
+{
+    juce::TemporaryFile settings (".settings");
+    PluginProcessor processor;
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 3, 1, 80 }));
+    for (const bool reopened : { false, true })
+    {
+        auto preferences = std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {});
+        NativeEditor editor (processor, preferences);
+        editor.setSize (Layout::fullWidth, Layout::fullHeight);
+        juce::TextButton* toggle = nullptr;
+        for (auto* child : editor.getChildren())
+            if (child->getTitle() == "Flip scrollwheel direction")
+                toggle = dynamic_cast<juce::TextButton*> (child);
+        REQUIRE (toggle != nullptr);
+        CHECK (toggle->getToggleState() == !reopened);
+        auto* grid = findPatternGrid (editor);
+        REQUIRE (grid != nullptr);
+        const Location hit { 0, 2 };
+        const auto checkDirection = [&] (int sign)
+        {
+            CAPTURE (sign, reopened);
+            juce::MouseWheelDetails wheel {};
+            wheel.deltaY = 0.1f;
+            const auto point = grid->cellBounds (hit).getCentre();
+            const int before = editor.controller.cell (hit).velocity;
+            grid->mouseWheelMove (gridEvent (*grid, point, point, 0), wheel);
+            CHECK (editor.controller.cell (hit).velocity == before + sign);
+            editor.controller.finishWheelEdit();
+            for (bool reversed : { false, true })
+            {
+                ValueSlider slider;
+                editor.addChildComponent (slider);
+                slider.setRange (0, 100, 1);
+                slider.setValue (50, juce::dontSendNotification);
+                wheel.isReversed = reversed;
+                slider.mouseWheelMove (gridEvent (slider, {}, {}, 0), wheel);
+                CHECK ((slider.getValue() - 50) * (reversed ? -sign : sign) > 0);
+            }
+            WheelSteps smooth;
+            wheel.isSmooth = true;
+            wheel.deltaY = 0.06f;
+            const auto event = gridEvent (*grid, point, point, 0);
+            CHECK (smooth.read (event, wheel) == 0);
+            CHECK (smooth.read (event, wheel) == sign);
+        };
+        checkDirection (reopened ? 1 : -1);
+        if (!reopened)
+        {
+            toggle->onClick();
+            CHECK_FALSE (toggle->getToggleState());
+            checkDirection (1);
+        }
+    }
+}
+
 TEST_CASE ("Scroll wheel ticks on a value control make one undo step and one host gesture", "[native-ui]")
 {
     PluginProcessor processor;
-    NativeEditor editor (processor);
+    juce::TemporaryFile settings (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {}));
     GestureCounter gestures;
     gestures.parameterIndex = processor.getValueTreeState().getParameter ("swing")->getParameterIndex();
     processor.addListener (&gestures);
     auto* swing = findValueControl (editor, "Amount");
     REQUIRE (swing != nullptr);
 
-    scroll (*swing, 5);
+    scroll (*swing, -5);
     CHECK (swing->isWheelGestureActive());
     CHECK (processor.engineStateSnapshot().swing == 5);
     CHECK (gestures.begins == 1);
@@ -6785,12 +6842,13 @@ TEST_CASE ("Scroll wheel ticks on a value control make one undo step and one hos
 TEST_CASE ("A new edit closes an idle scroll gesture instead of joining it", "[native-ui]")
 {
     PluginProcessor processor;
-    NativeEditor editor (processor);
+    juce::TemporaryFile settings (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {}));
     auto& controller = editor.controller;
     auto* swing = findValueControl (editor, "Amount");
     REQUIRE (swing != nullptr);
 
-    scroll (*swing, 2);
+    scroll (*swing, -2);
     REQUIRE (swing->isWheelGestureActive());
     controller.begin ("Toggle cell");
     CHECK_FALSE (swing->isWheelGestureActive());
@@ -6805,7 +6863,7 @@ TEST_CASE ("A new edit closes an idle scroll gesture instead of joining it", "[n
     controller.undo();
     CHECK (processor.engineStateSnapshot().swing == 0);
 
-    scroll (*swing, 3);
+    scroll (*swing, -3);
     controller.cancel();
     CHECK_FALSE (swing->isWheelGestureActive());
     CHECK (processor.engineStateSnapshot().swing == 3);
@@ -7639,6 +7697,9 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         const auto buttonBounds = windowContent.getLocalArea (settingsButton, settingsButton->getLocalBounds()).toFloat();
         CHECK (panelBounds.getBottom() <= buttonBounds.getY());
         CHECK (findSettingsItem ("Show tooltips") != nullptr);
+        auto* wheelDirection = findSettingsItem ("Flip scrollwheel direction");
+        REQUIRE (wheelDirection != nullptr);
+        CHECK (wheelDirection->getCurrentState().isChecked());
         CHECK (findSettingsItem ("Reverse track order") != nullptr);
         auto* muteMode = findSettingsItem ("Mute Mode");
         REQUIRE (muteMode != nullptr);
@@ -8526,7 +8587,46 @@ TEST_CASE ("Sound chooser remembers patches and Module view follows assignments"
     module->buttons[2].onClick();
     CHECK (juce::roundToInt (module->dials[0].getValue()) == 5);
     CHECK (editor.controller.state.playback.channels[0].sound.current().sampleIndex == 7);
+    auto* mute = chooserButton (*last, "Mute module track 16");
+    auto* solo = chooserButton (*last, "Solo module track 16");
+    auto* firstSolo = chooserButton (*bank, "Solo module track 1");
+    REQUIRE (mute != nullptr);
+    REQUIRE (solo != nullptr);
+    REQUIRE (firstSolo != nullptr);
+    CHECK (mute->getY() >= fader->getBottom());
+    CHECK (solo->getY() == mute->getY());
+    CHECK (mute->getRight() <= solo->getX());
+    CHECK (last->getLocalBounds().contains (solo->getBounds()));
+    mute->onClick();
+    CHECK (mute->getToggleState());
+    CHECK (editor.controller.state.playback.sourceChannelMutes[0][15]);
+    firstSolo->onClick();
+    CHECK (firstSolo->getToggleState());
+    CHECK_FALSE (solo->getToggleState());
+    CHECK (mute->getToggleState());
     capture ("modules");
+    mute->onClick();
+    CHECK_FALSE (mute->getToggleState());
+    CHECK (firstSolo->getToggleState());
+    CHECK (editor.controller.state.playback.sourceChannelMutes[0][15]);
+    firstSolo->onClick();
+    CHECK_FALSE (editor.controller.state.playback.sourceChannelMutes[0][15]);
+    solo->onClick();
+    CHECK (solo->getToggleState());
+    CHECK (editor.controller.state.playback.sourceChannelMutes[0][0]);
+    solo->onClick();
+    CHECK_FALSE (editor.controller.state.playback.sourceChannelMutes[0][0]);
+
+    const auto saved = editor.controller.state.playback.sourceChannelMutes;
+    grid->setMuteMode (true);
+    mute->onClick();
+    firstSolo->onClick();
+    CHECK (grid->moduleMix().muted[15]);
+    CHECK (grid->moduleMix().solo[0]);
+    CHECK (editor.controller.state.playback.sourceChannelMutes == saved);
+    grid->setMuteMode (false);
+    CHECK_FALSE (mute->getToggleState());
+    CHECK_FALSE (firstSolo->getToggleState());
     CHECK (editor.controller.state.playback.channels[15].sound.balance == -40);
     CHECK (editor.controller.state.playback.channels[15].sound.level == 25);
 }

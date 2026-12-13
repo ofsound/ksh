@@ -87,10 +87,10 @@ namespace ksh::ui
         uint64_t colorPresetRequest = 0;
         FooterHelp footerHelp { *this };
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
+        juce::TextButton flipScrollwheel { "Flip scrollwheel direction" };
         juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
-        ModuleView moduleView { controller };
         juce::TextButton moduleButton { "Module view" };
         juce::TextButton useTestKit { "Use test kit" };
         juce::TextButton modifierToggle { "Shift/Option shortcuts" };
@@ -114,10 +114,11 @@ namespace ksh::ui
         double lastMidiActivityMs = 0.0;
         PatternGrid grid;
         GridViewport gridViewport { grid };
+        ModuleView moduleView { controller, grid };
         bool toggleGridZoom();
         void syncGridZoomButton();
-        juce::Slider compactTracks { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
-        juce::Slider trackZoom { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+        ValueSlider compactTracks { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+        ValueSlider trackZoom { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
         struct TrackScrollLookAndFeel final : juce::LookAndFeel_V4
         {
             int artworkInset = 0, artworkWidth = Layout::trackScrollWidth;
@@ -252,7 +253,7 @@ namespace ksh::ui
             bool dragging = false;
         };
         std::optional<TempoScrub> tempoScrub;
-        juce::Slider tempoFader { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+        ValueSlider tempoFader { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
         juce::TextEditor tempoInput;
         juce::TextButton tempoDown { juce::String::fromUTF8 ("−") }, tempoUp { "+" };
         juce::TextButton tapTempo { "Tap" };
@@ -272,7 +273,7 @@ namespace ksh::ui
         void layoutStepPagerPopup();
         bool tempoOpen = false;
         juce::TextButton gridLengthButton, gridLengthDown { juce::String::fromUTF8 ("−") }, gridLengthUp { "+" };
-        juce::Slider gridLengthSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxAbove };
+        ValueSlider gridLengthSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxAbove };
         int gridLengthSource = -1;
         uint64_t gridLengthEpoch = 0;
         void setGridLengthOpen (bool);

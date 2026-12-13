@@ -2543,6 +2543,30 @@ namespace ksh::ui
         }
     }
 
+    PerformanceTrackMix PatternGrid::moduleMix() const
+    {
+        const int source = controller.source();
+        return muteMode && source >= 0 && performanceMutes.documentEpoch == controller.state.documentEpoch
+                   ? performanceMutes.mix[static_cast<size_t> (source)] : controller.trackMix();
+    }
+
+    void PatternGrid::toggleModuleMix (int channel, bool solo, bool extend)
+    {
+        controller.finishWheelEdit();
+        controller.refresh();
+        const int source = controller.source();
+        if (source < 0 || !juce::isPositiveAndBelow (channel, controller.state.playback.channelCount)
+            || !controller.state.playback.channels[static_cast<size_t> (channel)].sound.enabled)
+            return;
+        if (muteMode)
+            applyLiveSweep ({ juce::Desktop::getInstance().getMainMouseSource(), source, channel,
+                              solo ? LiveControl::solo : LiveControl::mute, moduleMix(), extend, false }, channel);
+        else if (solo)
+            controller.toggleSolo (channel, extend);
+        else
+            controller.toggleMixMute (channel);
+    }
+
     void PatternGrid::publishMix (int source, const PerformanceTrackMix& mix)
     {
         if (!muteMode || source != controller.source() || source < 0

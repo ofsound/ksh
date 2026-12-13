@@ -57,6 +57,8 @@ namespace ksh::ui
             return base.withLightness (lightness + available * static_cast<float> (shade) / 200.0f);
         }
 
+        constexpr auto flipScrollwheelPreference = "flipScrollwheelDirection";
+
         std::shared_ptr<juce::PropertiesFile> sharedUiPreferences()
         {
             static std::weak_ptr<juce::PropertiesFile> shared;
@@ -426,6 +428,17 @@ namespace ksh::ui
             sync();
         };
         addChildComponent (trackOrder);
+        addChildComponent (flipScrollwheel);
+        flipScrollwheel.setTitle (flipScrollwheel.getButtonText());
+        flipScrollwheel.setToggleable (true);
+        flipScrollwheel.onClick = [this]
+        {
+            controller.finishWheelEdit();
+            ValueControl::endPendingWheelGesture();
+            uiPreferences->setValue (flipScrollwheelPreference, !look.flipScrollwheelDirection);
+            uiPreferences->saveIfNeeded();
+            sync();
+        };
         addChildComponent (transparentInspector);
         transparentInspector.setTitle (transparentInspector.getButtonText());
         transparentInspector.setToggleable (true);
@@ -1468,6 +1481,8 @@ namespace ksh::ui
         }
        #endif
         layout.settingsInHeader = fullTabletPlugin;
+        look.flipScrollwheelDirection = uiPreferences->getBoolValue (flipScrollwheelPreference, true);
+        flipScrollwheel.setToggleState (look.flipScrollwheelDirection, juce::dontSendNotification);
         const bool inspectorTransparent = uiPreferences->getBoolValue (transparentInspectorProperty, false);
         layout.transparentInspector = inspectorTransparent;
         transparentInspector.setToggleState (inspectorTransparent, juce::dontSendNotification);
@@ -2551,6 +2566,8 @@ namespace ksh::ui
             if (first == nullptr)
                 first = item;
         };
+        if (!layout.touchTracks)
+            addToggle (&NativeEditor::flipScrollwheel, flipScrollwheel.getTitle(), look.flipScrollwheelDirection);
         addToggle (&NativeEditor::trackOrder, trackOrder.getTitle(), layout.reverseTracks);
         addToggle (&NativeEditor::cellDisplay, cellDisplay.getTitle(), !controller.graphicalCellValues);
         addToggle (&NativeEditor::transparentInspector, transparentInspector.getTitle(), transparentInspector.getToggleState());
@@ -2848,6 +2865,7 @@ namespace ksh::ui
         if (broadcaster == uiPreferences.get())
         {
             if (uiPreferences->getBoolValue (show16TracksPreference, false) != show16Tracks.getToggleState()
+                || uiPreferences->getBoolValue (flipScrollwheelPreference, true) != look.flipScrollwheelDirection
                 || uiPreferences->getBoolValue (transparentInspectorProperty, false) != transparentInspector.getToggleState())
                 sync();
             return;

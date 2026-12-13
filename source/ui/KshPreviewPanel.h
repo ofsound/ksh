@@ -74,8 +74,8 @@ namespace ksh::ui
     private:
         EditorController& controller;
         PatternGenerator generator { controller };
-        juce::Slider density { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
-        juce::Slider chaos { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+        ValueSlider density { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+        ValueSlider chaos { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
         juce::Slider* activeFader = nullptr;
         std::array<juce::TextButton, drumGrooves.size()> grooveButtons;
         bool wideMode = false;

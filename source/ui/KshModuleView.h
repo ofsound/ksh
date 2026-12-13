@@ -1,6 +1,6 @@
 #pragma once
 #include "KshSoundControls.h"
-#include "KshEditorController.h"
+#include "KshPatternGrid.h"
 
 namespace ksh::ui
 {
@@ -9,6 +9,7 @@ namespace ksh::ui
         struct Strip final : juce::Component
         {
             SoundDial level, pan;
+            TrackPlaybackButton mute { "M" }, solo { "S" };
             juce::String title;
             std::unique_ptr<SoundPanel> panel;
             std::array<float, 2> levels {};
@@ -35,6 +36,19 @@ namespace ksh::ui
                     return;
                 panel->setBounds (body);
                 auto mix = panel->mixBounds().translated (body.getX(), body.getY());
+                // Short displays put the mixer beside the sound controls.
+                constexpr int buttonSize = 44;
+                const bool stacked = mix.getWidth() < 2 * buttonSize;
+                auto buttons = mix.removeFromBottom ((stacked ? 2 : 1) * buttonSize + 4).withTrimmedBottom (4);
+                if (stacked)
+                    mute.setBounds (buttons.removeFromTop (buttonSize));
+                else
+                {
+                    buttons = buttons.withSizeKeepingCentre (2 * buttonSize + 4, buttonSize);
+                    mute.setBounds (buttons.removeFromLeft (buttonSize));
+                    buttons.removeFromLeft (4);
+                }
+                solo.setBounds (buttons);
                 pan.setBounds (mix.removeFromTop (juce::jlimit (84, 120, mix.getHeight() / 3)));
                 level.setBounds (mix);
             }
@@ -63,6 +77,7 @@ namespace ksh::ui
         };
 
         EditorController& controller;
+        PatternGrid& grid;
         std::array<Strip, Constants::maxChannels> strips;
         juce::Component bank;
         juce::Viewport viewport;
@@ -103,7 +118,7 @@ namespace ksh::ui
         }
 
     public:
-        explicit ModuleView (EditorController& editor) : controller (editor)
+        ModuleView (EditorController& editor, PatternGrid& patternGrid) : controller (editor), grid (patternGrid)
         {
             setAlwaysOnTop (true);
             setWantsKeyboardFocus (true);
@@ -133,6 +148,20 @@ namespace ksh::ui
                         controller.command ("channel_sound", { i + 1, static_cast<int> (d->control), juce::roundToInt (d->getValue()) }, "Adjust mix");
                     };
                 }
+                for (auto* button : { &strip.mute, &strip.solo })
+                {
+                    const bool solo = button == &strip.solo;
+                    const int channel = static_cast<int> (i);
+                    strip.addAndMakeVisible (button);
+                    button->setTitle (juce::String (solo ? "Solo" : "Mute") + " module track " + juce::String (channel + 1));
+                    button->setToggleable (true);
+                    button->setMouseCursor (juce::MouseCursor::PointingHandCursor);
+                    button->onClick = [this, solo, channel]
+                    {
+                        const bool extend = grid.layout.touchTracks || juce::ModifierKeys::getCurrentModifiers().isShiftDown();
+                        grid.toggleModuleMix (channel, solo, extend);
+                    };
+                }
             }
         }
 
@@ -155,6 +184,7 @@ namespace ksh::ui
         void sync()
         {
             const auto& state = controller.state.playback;
+            const auto mix = grid.moduleMix();
             count = 0;
             for (size_t i = 0; i < strips.size(); ++i)
             {
@@ -165,6 +195,13 @@ namespace ksh::ui
                 if (!strip.isVisible())
                     continue;
                 ++count;
+                strip.mute.setEnabled (controller.source() >= 0);
+                strip.solo.setEnabled (controller.source() >= 0);
+                strip.mute.setToggleState (mix.muted[i], juce::dontSendNotification);
+                strip.solo.setToggleState (mix.solo[i], juce::dontSendNotification);
+                strip.mute.setTooltip ("Toggle mute. Solo temporarily overrides mutes.");
+                strip.solo.setTooltip (grid.layout.touchTracks ? "Tap to add or remove this track from solo."
+                                                              : "Solo this track. Shift-click to add or remove tracks.");
                 strip.title = juce::String (static_cast<int> (i + 1)) + "  " + sound.name();
                 strip.pan.accent = strip.level.accent = Palette::channel (static_cast<int> (i), controller.drumColors);
                 if (!strip.panel)

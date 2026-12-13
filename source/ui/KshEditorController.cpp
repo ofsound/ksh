@@ -705,6 +705,31 @@ namespace ksh::ui
         return soloChannels;
     }
 
+    PerformanceTrackMix EditorController::trackMix() const
+    {
+        PerformanceTrackMix mix;
+        if (source() < 0)
+            return mix;
+        mix.solo = soloedChannels();
+        const auto& mutes = mix.solo.any() ? soloRestore : state.playback.sourceChannelMutes[static_cast<size_t> (source())];
+        for (size_t i = 0; i < mutes.size(); ++i)
+            mix.muted[i] = mutes[i];
+        return mix;
+    }
+
+    void EditorController::toggleMixMute (int ch)
+    {
+        if (!juce::isPositiveAndBelow (ch, state.playback.channelCount))
+            return;
+        if (soloedChannels().none())
+            return toggleMute (ch);
+
+        // Keep the solo group intact. Its release restores the edited mute mix.
+        auto& muted = soloRestore[static_cast<size_t> (ch)];
+        muted = !muted;
+        notify();
+    }
+
     bool EditorController::exitSolo()
     {
         if (soloedChannels().none())

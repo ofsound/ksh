@@ -11,9 +11,9 @@ KSH by ofsound is a MIDI step sequencer for macOS, iPad, and landscape iPhone. I
 
 ## Live controls
 
-- Open **Module view** in Settings for vertical instrument controls, pan, volume, output meters and note activity.
+- Open **Module view** in Settings for vertical instrument controls, pan, volume, output meters and note activity. Below each fader, **M** mutes and **S** solos the track. Shift-click **S** to change the solo group on desktop. On touch, tap **S** to add or remove a track. Mute changes made during solo take effect when solo ends.
 - Double-click or double-tap a velocity edge or split divider to open manual drawing. The track expands vertically while step timing stays aligned. Drag across hits to set velocity or CC values, then tap outside the enlarged track to restore the previous view. The drawing session is one undo step.
-- Scroll over an active step or split hit to adjust velocity, CC value or probability. In Chance, scroll over the cycle strip to adjust length. Hold Command for larger increments. Smooth scrolling navigates when the grid is zoomed or has more tracks offscreen.
+- Scroll over an active step or split hit to adjust velocity, CC value or probability. In Chance, scroll over the cycle strip to adjust length. Hold Command for larger increments. **Settings → Flip scrollwheel direction** is on by default. Turn it off to restore the previous direction for value edits. Smooth scrolling navigates when the grid is zoomed or has more tracks offscreen.
 - In the full editor, choose **Mute Mode** in Settings. Tap a step or drag a rectangle to mute or restore hits. On/Off temporarily changes track power. **M** toggles a mute and **S** solos one track. Shift-click **S** to add or remove a track. Solo overrides M until released. Power and individual step mutes still apply.
 - Drag vertically in any of the three columns to extend the range. Drag back to shrink it or press Escape to cancel. Shift-drag **M** to invert each mute. Command-click a column button to reset that column. Each pattern keeps its own temporary changes until you leave Mute Mode.
 
