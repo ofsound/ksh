@@ -1394,14 +1394,12 @@ namespace ksh::ui
                 }
                 else if (icon == "modules")
                 {
-                    for (float x : { 4.0f, 12.0f, 20.0f })
+                    for (const float y : { 6.75f, 17.25f })
                     {
-                        const float y = x < 8 ? 8.0f : x < 16 ? 16.0f : 11.0f;
-                        path.startNewSubPath (x, 2);
-                        path.lineTo (x, y - 2);
-                        path.addRoundedRectangle (x - 2.5f, y - 2, 5, 4, 1);
-                        path.startNewSubPath (x, y + 2);
-                        path.lineTo (x, 22);
+                        path.addRoundedRectangle (1.5f, y - 3.5f, 21.0f, 7.0f, 1.6f);
+                        g.fillRoundedRectangle (4.0f, y - 0.9f, 4.5f, 1.8f, 0.65f);
+                        for (const float x : { 12.0f, 15.75f, 19.5f })
+                            g.fillEllipse (x - 1.1f, y - 1.1f, 2.2f, 2.2f);
                     }
                 }
                 else if (icon == "gear")
@@ -1743,6 +1741,34 @@ namespace ksh::ui
         static bool vertical (const juce::MouseWheelDetails& wheel)
         {
             return std::abs (wheel.deltaY) > std::max (0.00001f, std::abs (wheel.deltaX));
+        }
+
+        // JUCE delivers precise macOS scroll distances in units of 512 points.
+        // Accumulate sub-steps for fine motion and accelerate longer swipes.
+        int readContinuous (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel, int range, int target = 0)
+        {
+            if (wheel.isInertial || !vertical (wheel) || event.mods.isAnyMouseButtonDown())
+                return 0;
+            const float delta = flipped (*event.eventComponent) ? -wheel.deltaY : wheel.deltaY;
+            const bool coarse = event.mods.isCommandDown();
+            if (!wheel.isSmooth)
+            {
+                remainder = 0;
+                const int tick = std::max (1, juce::roundToInt (range * (coarse ? 0.05f : 0.03f)));
+                return delta > 0 ? tick : -tick;
+            }
+            const auto now = juce::Time::getMillisecondCounterHiRes();
+            if (target != lastTarget || now - lastTime > 250.0 || remainder * delta < 0)
+                remainder = 0;
+            lastTarget = target;
+            lastTime = now;
+            const float speed = 1.25f + std::min (1.75f, std::abs (delta) * 42.0f);
+            const float step = delta * speed * static_cast<float> (range) * (coarse ? 2.0f : 1.0f);
+            const float limit = std::max (1.0f, range * 0.18f);
+            remainder += std::clamp (step, -limit, limit);
+            const int whole = static_cast<int> (remainder);
+            remainder -= static_cast<float> (whole);
+            return whole;
         }
 
         int read (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel, int coarse = 5, int target = 0)

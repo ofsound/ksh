@@ -150,6 +150,16 @@ double clampStandaloneTempoBpm (double bpm)
     return std::clamp (bpm, 20.0, 300.0);
 }
 
+void assignStarterKit (ksh::KickSnareHatEngine& engine)
+{
+    for (int track = 0; track < 8; ++track)
+    {
+        engine.setChannelSound (track, ksh::TrackSound::module, std::min (track, 3));
+        if (track >= 3)
+            engine.setChannelSound (track, ksh::TrackSound::sample, track - 3);
+    }
+}
+
 nlohmann::json makeDefaultPersistenceState()
 {
     const auto defaults = std::make_unique<ksh::DocumentState>();
@@ -230,6 +240,8 @@ PluginProcessor::PluginProcessor()
     for (size_t track = 0; track < hostTrackMuteParameters.size(); ++track)
         hostTrackMuteParameters[track] = static_cast<juce::AudioParameterBool*> (parameters.getParameter (trackMuteParameterID (static_cast<int> (track))));
     initializeDefaultPattern();
+    if (wrapperType != wrapperType_Undefined && hasSoundOutput())
+        assignStarterKit (engine);
     syncMacroParametersFromEngineLocked();
     addMacroParameterListeners();
     publishPlaybackSnapshot();
@@ -2412,6 +2424,8 @@ void PluginProcessor::resetProject()
             const auto resetOk = engine.deserializeForPersistence (makeDefaultPersistenceState());
             if (resetOk && lockedScale)
                 engine.setScaleMapping (*lockedScale);
+            else if (resetOk && wrapperType != wrapperType_Undefined && hasSoundOutput())
+                assignStarterKit (engine);
         }
         catch (...)
         {

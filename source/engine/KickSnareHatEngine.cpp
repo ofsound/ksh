@@ -1430,7 +1430,7 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
         if (! entries->is_array())
             return false;
         for (const auto& entry : *entries)
-            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30)))
+            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30 || entry.size() == 31)))
                 || ! std::all_of (entry.begin(), entry.end(), [] (const auto& value) { return value.is_number_integer(); }))
                 return false;
     }
@@ -1632,7 +1632,8 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                 sound.set (TrackSound::sample, entry[8 + 3 * i].get<int>());
                 sound.set (TrackSound::filter, entry[9 + 3 * i].get<int>());
                 sound.set (TrackSound::drive, entry[10 + 3 * i].get<int>());
-                if (entry.size() == 30)
+                // A 31st field in earlier builds stored the retired delay feedback preset.
+                if (entry.size() >= 30)
                 {
                     sound.set (TrackSound::tune, entry[22 + 2 * i].get<int>());
                     sound.set (TrackSound::decay, entry[23 + 2 * i].get<int>());

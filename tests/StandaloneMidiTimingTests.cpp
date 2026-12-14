@@ -235,6 +235,8 @@ TEST_CASE ("Standalone transport stop reaches the timestamped output and restart
     CapturingMidiOutput output;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor plugin;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (plugin.dispatchUiEngineCommand ("channel_cc", { 1, 0, 1, 1 }));
     plugin.setRateAndBufferSizeDetails (48000, 256);
     plugin.prepareToPlay (48000, 256);
     plugin.setStandaloneMidiOutput (&output);
@@ -282,6 +284,8 @@ TEST_CASE ("Standalone sync launches MIDI and the metronome in the same block", 
     CapturingMidiOutput output;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor plugin;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (plugin.dispatchUiEngineCommand ("channel_cc", { 1, 0, 1, 1 }));
     plugin.setRateAndBufferSizeDetails (48000, 256);
     plugin.prepareToPlay (48000, 256);
     plugin.setStandaloneSync (&clock);

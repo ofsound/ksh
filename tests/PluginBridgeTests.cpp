@@ -224,6 +224,8 @@ TEST_CASE ("Jam captures and plays back a polyphonic phrase across all sixteen p
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    for (int track = 1; track <= 8; ++track)
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { track, 0, 1, 1 }));
     REQUIRE (processor.dispatchUiEngineCommand ("channels", { 4 }));
     REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 69 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 2, 2, 3, 1, 77 }));
@@ -1996,6 +1998,7 @@ TEST_CASE ("Standalone metronome clicks at quarter notes across audio callbacks"
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 1, 0, 1, 1 }));
     CHECK_FALSE (processor.isMidiEffect());
     processor.setStandaloneTempoBpm (120.0);
     processor.prepareToPlay (48000.0, blockSize);
@@ -2140,6 +2143,8 @@ TEST_CASE ("Standalone MIDI Thru is opt-in while playback and input recording st
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    for (int track = 1; track <= 2; ++track)
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { track, 0, 1, 1 }));
     REQUIRE_FALSE (processor.isStandaloneMidiThruEnabled());
     REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 38 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 97 }));
@@ -2349,6 +2354,18 @@ TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "
         CHECK (wet.getMagnitude (0, 0, lag) == 0.0f);
         CHECK (wet.getMagnitude (0, lag, 6000) == Catch::Approx (dry.getMagnitude (0, 0, 6000)));
     }
+    sound.set (S::decay, 0);
+    for (int amount : { 10, 50, 100 })
+    {
+        sound.set (S::delay, amount);
+        const auto repeats = render (120);
+        const auto peak = shortHit.getMagnitude (0, 0, 1000);
+        const auto first = repeats.getMagnitude (0, 12000, 1000);
+        CHECK (first == Catch::Approx (peak * amount / 100.0f));
+        const auto feedback = repeats.getMagnitude (0, 24000, 1000) / first;
+        CHECK (feedback == Catch::Approx (amount == 10 ? 0.056 : amount == 50 ? 0.30 : 0.65));
+    }
+    sound.set (S::decay, 100);
     sound.set (S::delay, 0);
     for (const auto id : { S::reverb, S::filter, S::drive })
     {

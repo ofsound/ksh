@@ -257,6 +257,25 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
         return false;
     }
 
+    if (selector == "channel_sound_group")
+    {
+        // Validate the whole gesture before publishing one snapshot for all tracks.
+        if (!args.is_array() || args.empty() || args.size() > Constants::maxChannels * 9u)
+            return false;
+        for (const auto& edit : args)
+        {
+            if (!edit.is_array() || edit.size() != 3
+                || !std::all_of (edit.begin(), edit.end(), [] (const auto& v) { return v.is_number_integer(); })
+                || edit[0] < 1 || edit[0] > engine.getChannelCount()
+                || edit[1] < static_cast<int> (TrackSound::sample) || edit[1] > static_cast<int> (TrackSound::decay)
+                || !engine.channelAt (edit[0].get<int>() - 1).sound.enabled)
+                return false;
+        }
+        for (const auto& edit : args)
+            engine.setChannelSound (edit[0].get<int>() - 1, edit[1].get<int>(), edit[2].get<int>());
+        return true;
+    }
+
     if (selector == "channel_sound")
     {
         if (!args.is_array() || args.size() != 3)

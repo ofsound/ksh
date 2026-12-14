@@ -2849,6 +2849,8 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC track through the note chooser
                                                        : juce::AudioProcessor::wrapperType_AudioUnitv3);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    for (int track : { 1, 2 })
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { track, 0, 1, 1 }));
     NativeEditor editor (processor);
     editor.layout.touchTracks = true;
     editor.setCompactViewport (true, 814, 390, phone);
@@ -3212,7 +3214,7 @@ TEST_CASE ("Holding Select on iPad copies steps and sweeps the solo group", "[na
     }
 }
 
-TEST_CASE ("Touch track V opens freehand drawing for just that track", "[native-ui][iphone][velocity-draw]")
+TEST_CASE ("Touch track pencil opens freehand drawing for just that track", "[native-ui][iphone][velocity-draw]")
 {
     const bool phone = GENERATE (false, true);
     juce::TemporaryFile settings (".settings");
@@ -3230,7 +3232,14 @@ TEST_CASE ("Touch track V opens freehand drawing for just that track", "[native-
     editor.sync();
     auto& draw = phoneButton (editor, "Draw velocity track 2");
     CHECK (editor.getComponentAt (editor.getLocalArea (&draw, draw.getLocalBounds()).getCentre()) == &draw);
+    capturePhone (editor, phone ? "phone-pencil" : "ipad-pencil");
     draw.onClick();
+    capturePhone (editor, phone ? "phone-velocity" : "ipad-velocity");
+    CHECK_FALSE (draw.isVisible());
+    auto& header = phone ? static_cast<juce::Component&> (grid.trackSettingsButton (0)) : grid.trackNoteInput (0);
+    REQUIRE (header.isVisible());
+    const auto headerPoint = header.getBounds().toFloat().getCentre();
+    CHECK (grid.getComponentAt (headerPoint.toInt()) == &grid);
     const auto bounds = grid.velocityDrawingBounds();
     REQUIRE_FALSE (bounds.isEmpty());
     const auto from = grid.cellBounds ({ 1, 0 }).getCentre().withY (bounds.getCentreY());
@@ -3238,7 +3247,16 @@ TEST_CASE ("Touch track V opens freehand drawing for just that track", "[native-
     grid.mouseDown (phoneEvent (grid, from, from));
     grid.mouseDrag (phoneEvent (grid, to, from));
     grid.mouseUp (phoneEvent (grid, to, from, 0));
+    grid.mouseDown (phoneEvent (grid, headerPoint, headerPoint));
+    grid.mouseUp (phoneEvent (grid, headerPoint, headerPoint, 0));
+    REQUIRE_FALSE (grid.velocityDrawingBounds().isEmpty());
+    grid.mouseDown (phoneEvent (grid, from, from));
+    grid.mouseDrag (phoneEvent (grid, to, from));
+    grid.mouseUp (phoneEvent (grid, to, from, 0));
     grid.finishVelocityDrawing();
+    CHECK (grid.getComponentAt (headerPoint.toInt()) != &grid);
+    CHECK (editor.controller.cell ({ 0, 0 }).velocity < 10);
+    editor.controller.undo();
     CHECK (editor.controller.cell ({ 1, 0 }).velocity < 10);
     CHECK (editor.controller.cell ({ 0, 0 }).velocity == 90);
     editor.controller.undo();
@@ -4384,7 +4402,12 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
-    NativeEditor editor (processor);
+    juce::TemporaryFile settings (".settings");
+    juce::PropertiesFile::Options options;
+    options.millisecondsBeforeSaving = -1;
+    auto prefs = std::make_shared<juce::PropertiesFile> (settings.getFile(), options);
+    prefs->setValue ("verticalModules", true);
+    NativeEditor editor (processor, prefs);
     editor.layout.touchTracks = true;
     editor.setCompactViewport (true, 814, 390, true);
     editor.setSize (814, 390);
@@ -4455,4 +4478,56 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
         CHECK (dial.getHeight() >= 42);
         CHECK (editor.getComponentAt (editor.getLocalPoint (&dial, dial.getLocalBounds().getCentre())) == &dial);
     }
+}
+
+TEST_CASE ("New audio projects start with eight sounds and follow grid order", "[native-ui][sound][starter-kit]")
+{
+    using AP = juce::AudioProcessor;
+    const auto wrapper = GENERATE (AP::wrapperType_Standalone, AP::wrapperType_AudioUnitv3, AP::wrapperType_VST3);
+    AP::setTypeOfNextNewPlugin (wrapper);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    const bool audio = wrapper != AP::wrapperType_AudioUnitv3;
+    const auto checkKit = [&]
+    {
+        const auto document = processor.editorDocument();
+        for (size_t i = 0; i < document.settings.channels.size(); ++i)
+        {
+            const auto& sound = document.settings.channels[i].sound;
+            CHECK (sound.enabled == (audio && i < 8));
+            if (sound.enabled)
+            {
+                CHECK (sound.selected == std::min (static_cast<int> (i), 3));
+                CHECK (sound.current().sampleIndex == std::max (0, static_cast<int> (i) - 3));
+            }
+        }
+        CHECK_FALSE (processor.isDocumentModified());
+    };
+    checkKit();
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 1, 0, 1, 1 }));
+    juce::MemoryBlock saved;
+    processor.getStateInformation (saved);
+    processor.resetProject();
+    checkKit();
+    if (wrapper == AP::wrapperType_Standalone)
+    {
+        juce::TemporaryFile settings (".settings");
+        auto prefs = std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {});
+        NativeEditor editor (processor, prefs);
+        editor.setCompactViewport (true, 814, 390, true);
+        editor.setSize (814, 390);
+        editor.setVisible (true);
+        phoneButton (editor, "Open menu").onClick();
+        phoneButton (editor, "Settings").onClick();
+        phoneButton (editor, "Sound modules").onClick();
+        auto& first = phoneButton (editor, "Mute module track 1");
+        auto& last = phoneButton (editor, "Mute module track 8");
+        CHECK (editor.getLocalPoint (&first, juce::Point<int> {}).y < editor.getLocalPoint (&last, juce::Point<int> {}).y);
+        capturePhone (editor, "starter-kit");
+        editor.layout.reverseTracks = true;
+        editor.sync();
+        CHECK (editor.getLocalPoint (&first, juce::Point<int> {}).y > editor.getLocalPoint (&last, juce::Point<int> {}).y);
+    }
+    processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    CHECK_FALSE (processor.editorDocument().settings.channels[0].sound.enabled);
 }

@@ -88,6 +88,7 @@ namespace ksh::ui
         FooterHelp footerHelp { *this };
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
         juce::TextButton flipScrollwheel { "Flip scrollwheel direction" };
+        juce::TextButton verticalModules { "500 Series (vertical modules)" };
         juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };

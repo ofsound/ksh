@@ -57,6 +57,7 @@ namespace ksh::ui
             return base.withLightness (lightness + available * static_cast<float> (shade) / 200.0f);
         }
 
+        constexpr auto verticalModulesPreference = "verticalModules";
         constexpr auto flipScrollwheelPreference = "flipScrollwheelDirection";
 
         std::shared_ptr<juce::PropertiesFile> sharedUiPreferences()
@@ -439,6 +440,15 @@ namespace ksh::ui
             uiPreferences->saveIfNeeded();
             sync();
         };
+        addChildComponent (verticalModules);
+        verticalModules.setTitle (verticalModules.getButtonText());
+        verticalModules.setToggleable (true);
+        verticalModules.onClick = [this]
+        {
+            uiPreferences->setValue (verticalModulesPreference, !verticalModules.getToggleState());
+            uiPreferences->saveIfNeeded();
+            sync();
+        };
         addChildComponent (transparentInspector);
         transparentInspector.setTitle (transparentInspector.getButtonText());
         transparentInspector.setToggleable (true);
@@ -589,7 +599,7 @@ namespace ksh::ui
             controller.command ("channel_sound", { noteChooserChannel + 1, control, value }, "Change sound");
             noteChooserOriginal = controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)];
             noteChooser.setTrackOutput (noteChooserOriginal);
-            if (control == TrackSound::sample || control == TrackSound::module)
+            if (control == TrackSound::module)
                 (void) controller.processor.auditionTrackFromUi (noteChooserChannel);
         };
         grid.noteChooserRequested = [this] (int ch, juce::Component& input) { showNoteChooser (ch, input); };
@@ -1456,8 +1466,9 @@ namespace ksh::ui
         if (syncing)
             return;
         syncing = true;
-        if (moduleView.isVisible())
-            moduleView.sync();
+        const bool vertical = uiPreferences->getBoolValue (verticalModulesPreference, false);
+        verticalModules.setToggleState (vertical, juce::dontSendNotification);
+        moduleView.setHorizontal (!vertical);
         const bool touch = layout.usesTouchInspector();
         controller.keyboardModifiersEnabled = !touch && uiPreferences->getBoolValue ("keyboardModifiersEnabled", true);
         if (!controller.keyboardModifiersEnabled)
@@ -1604,6 +1615,8 @@ namespace ksh::ui
                 button->setVisible (false);
         layout.firstTrack = juce::jlimit (0, layout.maxFirstTrack(), layout.firstTrack);
         gridViewport.setLayout (layout);
+        if (moduleView.isVisible())
+            moduleView.sync();
         compactTracks.setValue (preferredCompactTracks, juce::dontSendNotification);
         trackZoom.setRange (4, juce::jmax (5, layout.channels), 1);
         trackZoom.setEnabled (layout.channels > 4);
@@ -2603,6 +2616,7 @@ namespace ksh::ui
         addToggle (&NativeEditor::trackOrder, trackOrder.getTitle(), layout.reverseTracks);
         addToggle (&NativeEditor::cellDisplay, cellDisplay.getTitle(), !controller.graphicalCellValues);
         addToggle (&NativeEditor::transparentInspector, transparentInspector.getTitle(), transparentInspector.getToggleState());
+        addToggle (&NativeEditor::verticalModules, verticalModules.getTitle(), verticalModules.getToggleState());
         addItem (tracks, show16Tracks.getTitle(), show16Tracks.getToggleState());
        #if JUCE_MAC
         if (tallModeAvailable())
@@ -2878,6 +2892,7 @@ namespace ksh::ui
         {
             if (uiPreferences->getBoolValue (show16TracksPreference, false) != show16Tracks.getToggleState()
                 || uiPreferences->getBoolValue (flipScrollwheelPreference, true) != look.flipScrollwheelDirection
+                || uiPreferences->getBoolValue (verticalModulesPreference, false) != verticalModules.getToggleState()
                 || uiPreferences->getBoolValue (transparentInspectorProperty, false) != transparentInspector.getToggleState())
                 sync();
             return;

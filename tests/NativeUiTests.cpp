@@ -2071,12 +2071,12 @@ TEST_CASE ("Wheel edits follow the hovered step and group consecutive ticks", "[
     tick (hit);
     tick (hit);
     tick (hit, 0, true);
-    CHECK (controller.cell (hit).velocity == 74);
+    CHECK (controller.cell (hit).velocity == 72);
     controller.finishWheelEdit();
     controller.undo();
     CHECK (controller.cell (hit).velocity == 80);
     tick (split);
-    CHECK (controller.cell (split).splitVelocities[1] == 67);
+    CHECK (controller.cell (split).splitVelocities[1] == 66);
     CHECK (controller.cell (split).velocity == 70);
     controller.layer = Layer::chance;
     grid.sync();
@@ -2153,6 +2153,8 @@ TEST_CASE ("Mute Mode gestures change playback without editing the pattern", "[n
     };
     auto& mute = live ("Mute track 1");
     auto& solo = live ("Solo track 1");
+    CHECK (solo.getX() - mute.getRight() == 2);
+    CHECK (solo.getWidth() <= Layout::touchTarget + 2);
     tap (mute);
     CHECK (play() == std::vector { 93 });
     tap (solo);
@@ -3492,7 +3494,9 @@ TEST_CASE ("Freeform velocity drawing edits only active steps on the focused tra
     };
     // At 64 steps the bars are too narrow for text even when values are enabled.
     CHECK (labelVisible (drawing.withX (startCell.getX()).withWidth (startCell.getWidth()).toNearestInt()) == (stepCount == 16));
-    CHECK (labelVisible (drawing.withX (0).withWidth (drawing.getX() - 16).toNearestInt()));
+    CHECK_FALSE (labelVisible (drawing.withX (0).withWidth (drawing.getX() - 16).toNearestInt()));
+    CHECK (grid.trackNoteInput (0).isVisible());
+    CHECK (grid.trackNoteInput (7).isVisible());
     controller.graphicalCellValues = true;
     grid.sync();
     const auto directory = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
@@ -6808,7 +6812,7 @@ TEST_CASE ("Flip scrollwheel direction defaults on and persists across editors",
             const auto point = grid->cellBounds (hit).getCentre();
             const int before = editor.controller.cell (hit).velocity;
             grid->mouseWheelMove (gridEvent (*grid, point, point, 0), wheel);
-            CHECK (editor.controller.cell (hit).velocity == before + 3 * sign);
+            CHECK (editor.controller.cell (hit).velocity == before + 4 * sign);
             editor.controller.finishWheelEdit();
             for (bool reversed : { false, true })
             {
@@ -7793,7 +7797,7 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         REQUIRE_FALSE (popupCompletionPending());
         CHECK (audioSettingsOpens == (standalone ? 1 : 0));
     }
-    REQUIRE (footer.size() == (standalone ? 4 : 2));
+    REQUIRE (footer.size() == (standalone ? 5 : 2));
     std::sort (footer.begin(), footer.end(), [] (auto* a, auto* b) { return a->getX() < b->getX(); });
     CHECK (footerArtworkBounds (footer.back()->getBounds().toFloat()).toNearestInt().getRight() == editor.getWidth() - Layout::outerGutter);
     for (size_t i = 1; i < footer.size(); ++i)
@@ -8504,8 +8508,23 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     processor.showStandaloneMidiOutputMenu = [] (juce::Component&) {};
-    NativeEditor editor (processor);
+    juce::TemporaryFile settings (".settings");
+    juce::PropertiesFile::Options options;
+    options.millisecondsBeforeSaving = -1;
+    const auto preferences = std::make_shared<juce::PropertiesFile> (settings.getFile(), options);
+    preferences->setValue ("horizontalModules", false); // Old settings must still start in horizontal mode.
+    for (int track = 1; track <= 8; ++track)
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { track, 0, 1, 1 }));
+    NativeEditor editor (processor, preferences);
     editor.setVisible (true);
+    juce::TextButton* verticalModules = nullptr;
+    for (auto* child : editor.getChildren())
+        if (child->getTitle() == "500 Series (vertical modules)")
+            verticalModules = dynamic_cast<juce::TextButton*> (child);
+    REQUIRE (verticalModules != nullptr);
+    CHECK_FALSE (verticalModules->getToggleState());
+    verticalModules->onClick();
+    CHECK (preferences->getBoolValue ("verticalModules"));
     CHECK (chooserButton (editor, "Sound modules") == nullptr);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     auto* grid = findPatternGrid (editor);
@@ -8562,11 +8581,23 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (juce::roundToInt (panel.dials[0].getValue()) == 7);
     REQUIRE (panel.dials[4].chooseType);
     REQUIRE (panel.dials[5].chooseType);
+    REQUIRE (panel.dials[6].chooseType);
+    CHECK (panel.dials[6].effectType == 3);
+    panel.dials[6].chooseType (2);
+    CHECK (editor.controller.state.playback.channels[0].sound.sync == 2);
+    REQUIRE (panel.dials.size() == 9);
+    CHECK (panel.dials[8].getSliderStyle() == juce::Slider::RotaryVerticalDrag);
+    panel.dials[7].setValue (-35, juce::sendNotificationSync);
+    panel.dials[8].setValue (65, juce::sendNotificationSync);
+    CHECK (editor.controller.state.playback.channels[0].sound.balance == -35);
+    CHECK (editor.controller.state.playback.channels[0].sound.level == 65);
     panel.dials[4].chooseType (2);
     panel.dials[5].chooseType (1);
     CHECK (editor.controller.state.playback.channels[0].sound.driveMode == 2);
     CHECK (editor.controller.state.playback.channels[0].sound.reverbMode == 1);
     capture ("sound");
+    panel.dials[7].setValue (0, juce::sendNotificationSync);
+    panel.dials[8].setValue (80, juce::sendNotificationSync);
     REQUIRE (editor.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)));
     CHECK (processor.isStandaloneTransportPlaying());
     REQUIRE (chooser->isVisible());
@@ -8673,11 +8704,177 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (module->moduleSelector.getHeight() >= Layout::touchTarget);
     CHECK (mute->getHeight() >= Layout::touchTarget);
     CHECK (solo->getWidth() >= Layout::touchTarget);
+    const auto checkPopupColours = [&]
+    {
+        const auto accent = Palette::channel (15, editor.controller.drumColors);
+        CHECK (popupAccent (&module->moduleSelector) == accent);
+        for (const auto& dial : module->dials)
+            if (dial.chooseType)
+                CHECK (popupAccent (&dial) == accent);
+    };
+    checkPopupColours();
     capture ("ipad-rack");
+    CHECK (verticalModules->getToggleState());
+    verticalModules->onClick();
+    CHECK_FALSE (preferences->getBoolValue ("verticalModules"));
+    CHECK (last->getBottom() == bank->getHeight());
+    CHECK (bank->getHeight() <= viewport->getHeight());
+    CHECK (last->getY() == 7 * last->getHeight());
+    editor.layout.reverseTracks = true;
+    editor.sync();
+    CHECK (last->getY() == 0);
+    auto* preview = dynamic_cast<TrackTriggerButton*> (chooserButton (*last, "Play module track 16"));
+    REQUIRE (preview != nullptr);
+    CHECK (last->getComponentAt (1, 1) == preview);
+    CHECK (last->getComponentAt (mute->getX() - 1, last->getHeight() - 1) == preview);
+    CHECK (last->getComponentAt (mute->getBounds().getCentre()) == mute);
+    int played = -1;
+    auto trigger = grid->trackTriggered;
+    grid->trackTriggered = [&] (int track) { played = track; };
+    preview->mouseDown (gridEvent (*preview, { 4, 4 }, { 4, 4 }, juce::ModifierKeys::leftButtonModifier));
+    CHECK (played == 15);
+    preview->mouseUp (gridEvent (*preview, { 4, 4 }, { 4, 4 }, 0));
+    grid->trackTriggered = trigger;
+    CHECK (bank->getChildComponent (0)->getBottom() == bank->getHeight());
+    editor.layout.reverseTracks = false;
+    editor.sync();
+    CHECK (last->getWidth() == viewport->getWidth());
+    int right = module->moduleSelector.getRight();
+    for (const auto& dial : module->dials)
+    {
+        CHECK (dial.getX() >= right);
+        CHECK (dial.getWidth() >= Layout::touchTarget);
+        CHECK (dial.getHeight() >= Layout::touchTarget);
+        CHECK (dial.getY() == module->dials.front().getY());
+        right = dial.getRight();
+    }
+    CHECK (module->getRight() <= pan->getX());
+    CHECK (module->dials.size() == 7);
+    CHECK (module->dials[3].getName() == "Filter");
+    auto& amount = module->dials[6];
+    REQUIRE (amount.effectNames().size() == TrackSound::divisions.size());
+    amount.chooseType (5);
+    CHECK (editor.controller.state.playback.channels[15].sound.sync == 5);
+    juce::MouseWheelDetails scroll {};
+    scroll.isSmooth = true;
+    scroll.deltaY = WheelSteps::flipped (amount) ? -0.01f : 0.01f;
+    const auto wheelEvent = gridEvent (amount, {}, {}, 0);
+    amount.mouseWheelMove (wheelEvent, scroll);
+    CHECK (editor.controller.state.playback.channels[15].sound.echo == 1);
+    scroll.deltaY *= 4;
+    amount.mouseWheelMove (wheelEvent, scroll);
+    const auto fastAmount = editor.controller.state.playback.channels[15].sound.echo;
+    CHECK (fastAmount > 5);
+    scroll.isInertial = true;
+    amount.mouseWheelMove (wheelEvent, scroll);
+    CHECK (editor.controller.state.playback.channels[15].sound.echo == fastAmount);
+    editor.controller.finishWheelEdit();
+    editor.controller.undo();
+    CHECK (editor.controller.state.playback.channels[15].sound.echo == 0);
+    CHECK (pan->getRight() <= fader->getX());
+    CHECK (fader->getSliderStyle() == juce::Slider::RotaryVerticalDrag);
+    CHECK (solo->getRight() <= module->getX());
+    CHECK (mute->getRight() <= solo->getX());
+    CHECK (mute->getToggleState());
+    checkPopupColours();
+    capture ("horizontal-modules");
+    auto* selectControls = dynamic_cast<GestureButton*> (chooserButton (*moduleView, "Select module controls"));
+    REQUIRE (selectControls != nullptr);
+    auto* firstPanel = dynamic_cast<SoundPanel*> (bank->getChildComponent (0)->getChildComponent (0));
+    REQUIRE (firstPanel != nullptr);
+    auto& driver = firstPanel->dials[4];
+    auto& other = module->dials[4];
+    auto centreInBank = [bank] (SoundDial& dial) { return bank->getLocalPoint (&dial, dial.getLocalBounds().getCentre()).toFloat(); };
+    const auto selectGesture = [&] (SoundDial& from, SoundDial& to, int clicks = 1)
+    {
+        const auto start = centreInBank (from);
+        const auto end = centreInBank (to);
+        auto* layer = bank->getComponentAt (start.toInt());
+        REQUIRE (layer != nullptr);
+        REQUIRE (layer != &from);
+        const int left = juce::ModifierKeys::leftButtonModifier;
+        layer->mouseDown (gridEvent (*layer, start, start, left, false, clicks));
+        if (start != end)
+            layer->mouseDrag (gridEvent (*layer, end, start, left, true));
+        layer->mouseUp (gridEvent (*layer, end, start, 0, start != end, clicks));
+    };
+    selectControls->onClick();
+    selectGesture (driver, other);
+    selectGesture (other, other);
+    selectGesture (*pan, *pan);
+    selectGesture (module->dials[1], module->dials[1]);
+    selectControls->onClick();
+    CHECK (bank->getComponentAt (centreInBank (driver).toInt()) == &driver);
+    auto* deselect = chooserButton (*moduleView, "Deselect module controls");
+    REQUIRE (deselect != nullptr);
+    REQUIRE (deselect->isVisible());
+    const auto releaseInRack = [&] (juce::Component& target, bool dragged = false)
+    {
+        const juce::Point<float> start { 5, 5 };
+        moduleView->mouseUp (gridEvent (target, dragged ? start.translated (0, 40) : start, start, 0, dragged).getEventRelativeTo (moduleView));
+    };
+    releaseInRack (driver);
+    releaseInRack (*bank, true);
+    releaseInRack (viewport->getVerticalScrollBar());
+    REQUIRE (deselect->isVisible());
+    capture ("module-selection");
+    driver.onDragStart();
+    driver.setValue (90, juce::sendNotificationSync);
+    CHECK (juce::roundToInt (pan->getValue()) == 100);
+    driver.setValue (25, juce::sendNotificationSync);
+    CHECK (juce::roundToInt (pan->getValue()) == 10);
+    CHECK (juce::roundToInt (module->dials[1].getValue()) == 12);
+    CHECK (juce::roundToInt (other.getValue()) == 0);
+    CHECK (editor.controller.state.playback.channels[1].sound.current().saturation == 25);
+    CHECK (editor.controller.state.playback.channels[1].sound.room == 0);
+    driver.onDragEnd();
+    editor.controller.undo();
+    CHECK (juce::roundToInt (driver.getValue()) == 0);
+    CHECK (juce::roundToInt (pan->getValue()) == -40);
+    CHECK (juce::roundToInt (module->dials[1].getValue()) == 0);
+    CHECK (editor.controller.state.playback.channels[1].sound.current().saturation == 0);
+    CHECK (moduleView->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    REQUIRE (moduleView->isVisible());
+    CHECK_FALSE (deselect->isVisible());
+    for (auto* outside : { bank, static_cast<juce::Component*> (&other), static_cast<juce::Component*> (moduleView) })
+    {
+        selectControls->onClick();
+        selectGesture (driver, other);
+        selectGesture (other, other);
+        selectControls->onClick();
+        REQUIRE (deselect->isVisible());
+        releaseInRack (*outside);
+        CHECK_FALSE (deselect->isVisible());
+    }
+    selectControls->onClick();
+    selectGesture (driver, other);
+    deselect->onClick();
+    CHECK_FALSE (selectControls->getToggleState());
+    CHECK_FALSE (deselect->isVisible());
+
     editor.controller.command ("channel_sound", { 8, 0, 0 }, "Add ninth module");
     moduleView->sync();
+    CHECK (viewport->getVerticalScrollBar().isVisible());
+    CHECK_FALSE (viewport->getHorizontalScrollBar().isVisible());
+    viewport->setViewPosition (0, bank->getHeight());
+    CHECK (viewport->getViewArea().contains (last->getBounds()));
+    verticalModules->onClick();
+    CHECK (fader->getSliderStyle() == juce::Slider::LinearVertical);
+    CHECK (juce::roundToInt (fader->getValue()) == 25);
     CHECK (bank->getChildComponent (7)->getRight() == viewport->getWidth());
     CHECK (last->getX() == viewport->getWidth());
+    const auto pressSelect = gridEvent (*selectControls, { 10, 10 }, { 10, 10 }, juce::ModifierKeys::leftButtonModifier);
+    selectControls->mouseDown (pressSelect);
+    selectGesture (driver, driver);
+    selectGesture (driver, driver, 2);
+    selectControls->mouseUp (pressSelect);
+    CHECK_FALSE (selectControls->getToggleState());
+    driver.setValue (35, juce::sendNotificationSync);
+    CHECK (juce::roundToInt (other.getValue()) == 35);
+    CHECK (juce::roundToInt (module->dials[5].getValue()) == 0);
+    driver.chooseType (1);
+    CHECK (editor.controller.state.playback.channels[15].sound.driveMode == 1);
+    CHECK (moduleView->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK (viewport->getHorizontalScrollBar().isVisible());
     editor.layout.touchTracks = false;
     editor.sync();

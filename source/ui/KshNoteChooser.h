@@ -158,7 +158,7 @@ namespace ksh::ui
         std::function<void()> onDismiss;
         juce::TextButton clearTrack { "Clear Track" };
         ClearFlash clearFlash { clearTrack };
-        SoundPanel soundPanel;
+        SoundPanel soundPanel { SoundPanel::Mode::singleTrack };
         bool audioAvailable = false;
         juce::Component::SafePointer<juce::Component> mixerToggle;
         void setAccent (juce::Colour colour)

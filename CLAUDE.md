@@ -63,6 +63,10 @@ The processor has no theme mode, pattern-view scale, or editor-resize callback. 
 
 Preserve strict `v:1` projects, host parameter IDs, audio-thread isolation, gesture cancellation, and external-recording conflict checks. See `docs/ui-sync.md` and `docs/native-ui-migration-plan.md`.
 
+## Screenshot review
+
+When an attached macOS screenshot arrives as a filename without visible pixels, try opening that exact screenshot with `view_image` at `$HOME/Desktop/<attached filename>` before asking for a re-upload. Preserve the filename's Unicode spacing, including the narrow space before AM or PM. Only open the named screenshot, without listing the Desktop.
+
 ## Agent workflow (rebuild every time)
 
 After any change to `source/`, `tests/`, `assets/`, `CMakeLists.txt`, or CMake modules (see `.cursor/rules/rebuild-after-changes.mdc`):

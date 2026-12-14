@@ -914,8 +914,8 @@ namespace ksh::ui
                 const bool group = !zoomEditing && controller.selected.count() > 1 && controller.selected.test (static_cast<size_t> (location.key()));
                 const int part = controller.splitCount (location) > 1 && (!group || cycle) ? splitIndexAt (location, event.position.x) : -1;
                 const int wheelTarget = location.key() * (Constants::maxRoll + 1) + part + 1;
-                const int delta = wheelSteps.read (event, wheel, cycle ? 1 : 5, wheelTarget)
-                                * (cycle || event.mods.isCommandDown() ? 1 : 3);
+                const int delta = cycle ? wheelSteps.read (event, wheel, 1, wheelTarget)
+                                        : wheelSteps.readContinuous (event, wheel, layer == Layer::chance ? 100 : 127, wheelTarget);
                 if (delta == 0)
                     return;
                 const auto label = cycle ? "Cycle length" : layer == Layer::chance ? "Step probability"
@@ -1515,14 +1515,19 @@ namespace ksh::ui
         {
             auto& r = tracks[static_cast<size_t> (ch)];
             const auto& channel = p.channels[static_cast<size_t> (ch)];
-            const bool visible = layout.channelVisible (ch) && drag != Drag::velocityDraw;
+            const bool visible = layout.channelVisible (ch);
+            // Route header taps to the grid so they switch tracks without editing the controls.
+            const bool drawing = drag == Drag::velocityDraw;
+            for (auto* control : std::array<juce::Component*, 5> { &r.label, &r.note, &r.more, &r.direction, &r.mute })
+                control->setInterceptsMouseClicks (!drawing, !drawing);
             for (auto* button : std::array<juce::TextButton*, 3> { &r.clear, &r.direction, &r.mute })
             {
-                button->setVisible (visible && !muteMode && (!layout.phoneTrackControls || button != &r.direction)
+                button->setVisible (visible && !muteMode && (button != &r.clear || !drawing)
+                                    && (!layout.phoneTrackControls || button != &r.direction)
                                     && (!layout.usesTouchInspector() || button != &r.clear));
                 button->setEnabled (!muteMode && controller.source() >= 0);
             }
-            r.draw.setVisible (visible && layout.usesTouchInspector() && !muteMode);
+            r.draw.setVisible (visible && layout.usesTouchInspector() && !muteMode && !drawing);
             r.draw.setEnabled (controller.source() >= 0);
             r.label.setVisible (visible);
             r.label.setEnabled (!muteMode && (p.deviceActive || channel.controller));
@@ -1695,6 +1700,8 @@ namespace ksh::ui
                 controls.removeFromLeft (gap);
             }
             auto live = r.note.getBounds().getUnion (r.mute.getBounds());
+            const int pairWidth = 2 * (Layout::touchTarget + 2) + gap;
+            live = live.withSizeKeepingCentre (std::min (live.getWidth(), pairWidth), height);
             r.liveMute.setBounds (live.removeFromLeft ((live.getWidth() - gap) / 2));
             r.liveSolo.setBounds (live.withTrimmedLeft (gap));
             r.note.valueFontSize = 16;
@@ -2275,8 +2282,10 @@ namespace ksh::ui
         const bool cc = controller.isControllerTrack (anchor.channel);
         const auto loop = controller.loop (anchor.channel);
         const float scale = 1.0f / juce::jmax (1.0f, getTransform().mat00);
+        const auto& row = tracks[static_cast<size_t> (anchor.channel)];
+        const auto header = row.label.getBounds().getUnion (row.mute.getBounds()).toFloat().reduced (1);
         g.setColour (Palette::shell.withAlpha (0.85f));
-        g.fillRect (getLocalBounds().toFloat().withTop (layout.cellsY()));
+        g.fillRect (getLocalBounds().toFloat().withTop (layout.cellsY()).withLeft (zoomEditing ? 0.0f : header.getRight() + 2));
         g.setColour (Palette::shell);
         g.fillRoundedRectangle (track.expanded (4 * scale), 6 * scale);
         g.setColour (accent);
@@ -2284,12 +2293,10 @@ namespace ksh::ui
 
         if (!zoomEditing)
         {
-            const auto sidebar = track.withX (5).withWidth (track.getX() - 16);
-            const auto centre = sidebar.getCentreY();
-            text (g, "Track " + juce::String (anchor.channel + 1), sidebar.withY (centre - 29).withHeight (22), 17, accent, true);
-            text (g, cc ? "CC" : "Velocity", sidebar.withY (centre - 5).withHeight (30), layout.compact ? 19 : 24, Palette::text, true);
-            if (showValues && velocityDrawPoint && track.contains (*velocityDrawPoint))
-                text (g, juce::String (velocityAtY (velocityDrawPoint->y)), sidebar.withY (centre + 25).withHeight (32), 23, Palette::text, true);
+            g.setColour (accent.withAlpha (0.22f));
+            g.drawRoundedRectangle (header.reduced (1), 6, 4);
+            g.setColour (accent);
+            g.drawRoundedRectangle (header, 6, 1.5f);
         }
 
         // Keep the original horizontal timing, including swing, nudge, splits and spans.
@@ -2341,11 +2348,6 @@ namespace ksh::ui
                           inside ? accent.contrasting() : Palette::text, true);
                 }
             }
-        }
-        if (velocityDrawPoint && track.contains (*velocityDrawPoint))
-        {
-            g.setColour (Palette::text.withAlpha (0.8f));
-            g.fillRect (track.getX(), velocityDrawPoint->y, track.getWidth(), scale);
         }
     }
 
@@ -2748,6 +2750,17 @@ namespace ksh::ui
         if (drag == Drag::velocityDraw)
         {
             mouseMove (e);
+            if (!zoomEditing && !popup && e.mods.isLeftButtonDown() && e.position.x < layout.gridLeft())
+            {
+                const int channel = layout.channelAtY (e.position.y);
+                if (channel >= 0 && channel != anchor.channel && layout.channelVisible (channel)
+                    && e.position.x < tracks[static_cast<size_t> (channel)].mute.getRight())
+                {
+                    finishVelocityDrawing();
+                    beginVelocityDrawing (channel);
+                    return;
+                }
+            }
             const bool touchExit = touch && velocityDrawTouchTap && e.getNumberOfClicks() >= 2;
             if (!e.mods.isLeftButtonDown() || popup || touchExit || !velocityDrawingBounds().contains (e.position))
                 finishVelocityDrawing();

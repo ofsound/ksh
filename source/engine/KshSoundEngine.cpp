@@ -101,6 +101,7 @@ void SoundEngine::prepare (double sampleRate)
         for (size_t tap = 0; tap < times.size(); ++tap)
             strip.taps[tap] = static_cast<size_t> (sampleRate * times[tap]);
         strip.reflections.resize (strip.taps.back() + 1);
+        strip.delayAmount.reset (sampleRate, 0.015);
         strip.delay.resize (static_cast<size_t> (std::ceil (3.0 * sampleRate)) + 1);
         juce::Reverb::Parameters params;
         params.dryLevel = 0;
@@ -228,6 +229,10 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
     const float pan = static_cast<float> (sound.balance) * 0.01f;
     const float wet = static_cast<float> (sound.room) * 0.01f;
     const float send = static_cast<float> (sound.echo) * 0.01f;
+    if (written == 0)
+        delayAmount.setCurrentAndTargetValue (send);
+    else
+        delayAmount.setTargetValue (send);
     const auto lag = static_cast<size_t> (std::max (1.0, std::round (rate * 60.0 / std::clamp (bpm, 20.0, 300.0)
                                                    * TrackSound::beats[static_cast<size_t> (sound.sync)])));
     std::array<float, 256> dry, room;
@@ -276,13 +281,18 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         for (size_t i = 0; i < static_cast<size_t> (count); ++i)
         {
             auto& x = dry[i];
-            const float echo = sound.echo == 0 || written < lag ? 0.0f : delay[(written - lag) % delay.size()];
-            if (sound.echo != 0)
-                delay[written++ % delay.size()] = x * send + echo * 0.32f;
+            room[i] = x * wet;
+            const float amount = delayAmount.getNextValue();
+            if (amount > 0.0f)
+            {
+                // Keep the first repeat proportional. The tail opens up toward the top of the dial.
+                const float feedback = amount * (0.55f + 0.10f * amount);
+                const float echo = written < lag ? 0.0f : delay[(written - lag) % delay.size()];
+                delay[written++ % delay.size()] = x + echo * feedback;
+                x += amount * echo;
+            }
             else
                 written = 0;
-            room[i] = x * wet;
-            x += echo;
         }
         const int mode = sound.room > 0 ? sound.reverbMode : -1;
         if (mode != activeVerb)

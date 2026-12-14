@@ -143,7 +143,27 @@ namespace ksh::ui
         std::array<AccessibleCell, Constants::cellsPerPattern> accessibleCells;
         struct Track
         {
-            juce::TextButton draw { "V" }, clear { juce::String::fromUTF8 ("×") };
+            struct DrawButton final : juce::TextButton
+            {
+                void paintButton (juce::Graphics& g, bool hover, bool down) override
+                {
+                    const float size = std::min (18.0f, getHeight() * 0.62f);
+                    const auto box = getLocalBounds().toFloat().withSizeKeepingCentre (size, size);
+                    juce::Path pencil;
+                    pencil.startNewSubPath (1, 17);
+                    pencil.lineTo (2, 12);
+                    pencil.lineTo (13, 1);
+                    pencil.lineTo (17, 5);
+                    pencil.lineTo (6, 16);
+                    pencil.closeSubPath();
+                    pencil.startNewSubPath (10, 4);
+                    pencil.lineTo (14, 8);
+                    pencil.scaleToFit (box.getX(), box.getY(), size, size, true);
+                    g.setColour (down ? Palette::accent : hover ? Palette::text : Palette::muted);
+                    g.strokePath (pencil, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+            } draw;
+            juce::TextButton clear { juce::String::fromUTF8 ("×") };
             TrackPlaybackButton liveMute { "M" }, liveSolo { "S" };
             TrackPlaybackButton direction { "Direction" }, mute { juce::String::fromUTF8 ("⏻") };
             TrackTriggerButton label;

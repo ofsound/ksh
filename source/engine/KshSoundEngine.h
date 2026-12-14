@@ -70,6 +70,7 @@ private:
         std::array<size_t, 5> taps {};
         int module = -1;
         std::vector<float> delay;
+        juce::SmoothedValue<float> delayAmount;
         juce::Reverb verb;
         void reset();
         void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&);
