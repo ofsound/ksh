@@ -79,6 +79,9 @@ namespace ksh::ui
             visit (target.swingSubdivisionIndex, a.swingSubdivisionIndex, b.swingSubdivisionIndex);
             visit (target.velocityHumanize, a.velocityHumanize, b.velocityHumanize);
             visit (target.timingHumanize, a.timingHumanize, b.timingHumanize);
+            visit (target.melodic.enabled, a.melodic.enabled, b.melodic.enabled);
+            for (size_t i = 0; i < MelodicPatch::count; ++i)
+                visit (target.melodic.patch.values[i], a.melodic.patch.values[i], b.melodic.patch.values[i]);
             visit (target.deviceActive, a.deviceActive, b.deviceActive);
             for (size_t ch = 0; ch < target.channels.size(); ++ch)
             {
@@ -308,9 +311,10 @@ namespace ksh::ui
         rebaseExternal();
         const auto& before = documents->before;
         const auto& lastOwn = documents->lastOwn;
-        if (before != lastOwn)
+        auto mix = std::exchange (moduleMixChange, std::nullopt);
+        if (before != lastOwn || (mix && mix->before != mix->after))
         {
-            Entry entry { before.settings, lastOwn.settings, {}, gestureLabel, {} };
+            Entry entry { before.settings, lastOwn.settings, {}, gestureLabel, {}, mix };
             for (int index = 0; index < cellCount; ++index)
             {
                 const auto& from = cellAt (before, index);
@@ -366,6 +370,8 @@ namespace ksh::ui
         for (const auto& change : entry.cells)
             visitCell (cellAt (current, change.index), redoing ? change.before : change.after, redoing ? change.after : change.before, mergeField);
         applyDocument (current);
+        if (entry.mix)
+            restoreSolo (entry.mix->source, redoing ? entry.mix->after : entry.mix->before);
         if (std::abs (current.settings.tempo - previousTempo) > 0.01)
             processor.setStandaloneTempoBpm (current.settings.tempo);
     }
@@ -386,7 +392,10 @@ namespace ksh::ui
             processor.copyEditorDocument (current);
             visitDocument (current, documents->lastOwn, documents->before, mergeField);
             applyDocument (current);
+            if (moduleMixChange)
+                restoreSolo (moduleMixChange->source, moduleMixChange->before);
         }
+        moduleMixChange.reset();
         transaction = false;
         finishParameter();
         refresh();
@@ -398,6 +407,7 @@ namespace ksh::ui
         pending.clear();
         transaction = false;
         finishParameter();
+        moduleMixChange.reset();
         undoEntries.clear();
         redoEntries.clear();
         recordingEntry = {};
@@ -719,16 +729,33 @@ namespace ksh::ui
         return mix;
     }
 
-    void EditorController::toggleMixMute (int ch)
+    void EditorController::restoreSolo (int pattern, const PerformanceTrackMix& mix)
     {
-        if (!juce::isPositiveAndBelow (ch, state.playback.channelCount))
-            return;
-        if (soloedChannels().none())
-            return toggleMute (ch);
+        soloSource = pattern;
+        soloChannels = mix.solo;
+        for (size_t i = 0; i < soloRestore.size(); ++i)
+            soloRestore[i] = mix.muted[i];
+    }
 
-        // Keep the solo group intact. Its release restores the edited mute mix.
-        auto& muted = soloRestore[static_cast<size_t> (ch)];
-        muted = !muted;
+    void EditorController::applyModuleMix (const PerformanceTrackMix& mix)
+    {
+        const int pattern = source();
+        if (!transaction || pattern < 0 || (moduleMixChange && moduleMixChange->source != pattern))
+            return;
+        if (!moduleMixChange)
+            moduleMixChange = MixChange { pattern, trackMix(), mix };
+        moduleMixChange->after = mix;
+        // Only write changed outputs. While solo is active, mute edits affect its restore state.
+        for (int ch = 0; ch < state.playback.channelCount; ++ch)
+        {
+            const auto i = static_cast<size_t> (ch);
+            if (!transaction || pattern != source() || epoch != processor.getUiBridge().getDocumentEpoch())
+                return;
+            if (state.playback.sourceChannelMutes[static_cast<size_t> (pattern)][i] != mix.suppressed (i))
+                command ("source_channel_mute", { pattern + 1, ch + 1, mix.suppressed (i) });
+        }
+        if (transaction && pattern == source())
+            restoreSolo (pattern, mix);
         notify();
     }
 

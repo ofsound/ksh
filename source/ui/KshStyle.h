@@ -1903,7 +1903,8 @@ namespace ksh::ui
             {
                 if (lit)
                 {
-                    g.setColour (getButtonText() == "M" ? juce::Colour (0xffff826e) : juce::Colour (0xffffce58));
+                    g.setColour (isColourSpecified (buttonOnColourId) ? findColour (buttonOnColourId)
+                                  : getButtonText() == "M" ? juce::Colour (0xffff826e) : juce::Colour (0xffffce58));
                     g.fillRoundedRectangle (face.reduced (2.0f), 4.0f);
                 }
                 ksh::ui::text (g, getButtonText(), face, juce::jmin (20.0f, face.getHeight() * 0.6f),

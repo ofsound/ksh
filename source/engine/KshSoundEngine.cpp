@@ -8,6 +8,7 @@ namespace ksh
 void SoundEngine::prepare (double sampleRate)
 {
     reset();
+    rackGain.reset (sampleRate, 0.005);
     masterGain.reset (sampleRate, 0.01);
     masterGain.setCurrentAndTargetValue (static_cast<float> (getMasterLevel()) / 80.0f);
     if (juce::exactlyEqual (sampleRate, preparedSampleRate))
@@ -108,6 +109,7 @@ void SoundEngine::prepare (double sampleRate)
         params.wetLevel = 0.4f;
         strip.verb.setParameters (params);
         strip.verb.setSampleRate (sampleRate);
+        strip.ladder.prepare (sampleRate, 1);
     }
     preparedSampleRate = sampleRate;
 }
@@ -137,6 +139,7 @@ void SoundEngine::Strip::reset()
     module = -1;
     activeVerb = -1;
     reflectionCursor = 0;
+    ladder.clear();
     verb.reset();
 }
 
@@ -194,6 +197,14 @@ SoundEngine::Activity SoundEngine::takeActivity (size_t track)
     return result;
 }
 
+void SoundEngine::Block::finishTracks (bool soloMelodic)
+{
+    mixUntil (output.getNumSamples());
+    synth.rackGain.setTargetValue (soloMelodic ? 0.0f : 1.0f);
+    if (soloMelodic || synth.rackGain.isSmoothing())
+        synth.rackGain.applyGain (output, output.getNumSamples());
+}
+
 void SoundEngine::Block::finish()
 {
     mixUntil (output.getNumSamples());
@@ -221,7 +232,9 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
                              double rate, double bpm, Activity& activity)
 {
     const auto& patch = sound.current();
-    const float tone = static_cast<float> (patch.tone) * 0.01f;
+    const bool useLadder = ladder.configure (sound.filterMode, patch.tone, rate);
+    const int classicTone = useLadder ? 0 : patch.tone;
+    const float tone = static_cast<float> (classicTone) * 0.01f;
     const double cutoff = tone < 0 ? 20000.0 * std::pow (0.003, -tone) : 25.0 * std::pow (600.0, tone);
     const float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / rate));
     const float drive = static_cast<float> (patch.saturation) * 0.1f;
@@ -249,7 +262,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
             for (size_t i = 0; i < static_cast<size_t> (count); ++i)
             {
                 const auto index = static_cast<size_t> (hit.cursor);
-                if (hit.envelope <= 0 || (index >= hit.sample->size() && (patch.tone == 0 || std::abs (hit.low) < 1.0e-7f)))
+                if (hit.envelope <= 0 || (index >= hit.sample->size() && (classicTone == 0 || std::abs (hit.low) < 1.0e-7f)))
                 {
                     hit.sample = nullptr;
                     break;
@@ -264,8 +277,8 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
                     hit.cursor += hit.speed;
                 }
                 hit.low += alpha * (value - hit.low);
-                if (patch.tone != 0)
-                    value = patch.tone < 0 ? hit.low : value - hit.low;
+                if (classicTone != 0)
+                    value = classicTone < 0 ? hit.low : value - hit.low;
                 if (patch.saturation > 0)
                 {
                     const float x = value * (1.0f + drive);
@@ -281,6 +294,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         for (size_t i = 0; i < static_cast<size_t> (count); ++i)
         {
             auto& x = dry[i];
+            if (useLadder) x = ladder.mono (x);
             room[i] = x * wet;
             const float amount = delayAmount.getNextValue();
             if (amount > 0.0f)

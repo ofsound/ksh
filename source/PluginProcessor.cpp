@@ -635,7 +635,10 @@ void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     metronomeClickSample = juce::roundToInt (recordingSampleRate * 0.018);
     midiPlayback.prepare (recordingSampleRate);
     if (hasSoundOutput())
+    {
         soundEngine.prepare (recordingSampleRate);
+        melodicSynth.prepare (recordingSampleRate);
+    }
     recordingClockHistory.fill ({});
     recordingClockHistoryIndex = 0;
     linkRecordingStartMs = 0.0;
@@ -658,6 +661,7 @@ void PluginProcessor::releaseResources()
         standaloneMidiOutput->stop();
     midiPlayback.resetForAudioDeviceRestart();
     soundEngine.reset();
+    melodicSynth.reset();
 }
 
 void PluginProcessor::setStandaloneMidiOutput (ksh::StandaloneMidiOutput* output)
@@ -1057,7 +1061,10 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         midiPlayback.reset (false);
         // A transport launch can overlap live pad hits, especially at the Jam boundary.
         if (playbackReset)
+        {
             soundEngine.reset();
+            melodicSynth.reset();
+        }
     }
 
     if (stopAllNotes)
@@ -1074,7 +1081,10 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (buffer.getNumChannels() > 0)
         soundBlock.emplace (soundEngine, buffer, *snapshot, bpm);
     else
+    {
         soundEngine.reset();
+        melodicSynth.reset();
+    }
     const auto playback = midiPlayback.processBlock (*snapshot,
                                                      ppqPosition,
                                                      bpm,
@@ -1088,7 +1098,15 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                                                      playbackPageLoop.load (std::memory_order_relaxed),
                                                      soundBlock ? &*soundBlock : nullptr);
     if (soundBlock)
+    {
+        const bool renderSynth = hasSoundOutput() && macros.deviceActive;
+        soundBlock->finishTracks (renderSynth && snapshot->melodic.enabled && isMelodicSolo());
+        if (renderSynth)
+            melodicSynth.render (buffer, snapshot->melodic, midiOut, midiMessages, forwardInput, bpm);
+        else
+            melodicSynth.reset();
         soundBlock->finish();
+    }
     if (standalone)
         renderStandaloneMetronome (buffer, ppqPosition, bpm, isPlaying, standaloneReset, sync.firstPlaybackSample);
 
@@ -1139,6 +1157,7 @@ void PluginProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, ju
 {
     buffer.clear();
     soundEngine.reset();
+    melodicSynth.reset();
     metronomeClickSample = juce::roundToInt (recordingSampleRate * 0.018);
     applyStandaloneMidiThru (midiMessages);
     midiPlayback.suspend (midiMessages);

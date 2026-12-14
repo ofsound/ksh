@@ -4,7 +4,7 @@ namespace ksh::ui
 {
     namespace
     {
-        constexpr auto favoritePreference = "favoriteProjectPaths";
+
         constexpr int previewPadding = 12, previewHeadingHeight = 16;
         constexpr int metadataLabelHeight = 24, metadataLabelGap = 6;
         constexpr float identityTextSize = 20.0f, descriptionTextSize = 18.0f;
@@ -196,16 +196,17 @@ namespace ksh::ui
         paintFavoriteHiHat (g, bounds.getCentre(), 34.0f, getToggleState(), enabled ? 1.0f : 0.45f);
     }
 
-    ProjectBrowser::ProjectBrowser (juce::PropertiesFile& prefs, PluginProcessor& projectProcessor)
-        : preferences (prefs), processor (projectProcessor)
+    ProjectBrowser::ProjectBrowser (juce::PropertiesFile& prefs, PluginProcessor& projectProcessor, bool melodicPresets)
+        : presets (melodicPresets), favoritePreference (presets ? "favoriteMelodicPaths" : "favoriteProjectPaths"),
+          preferences (prefs), processor (projectProcessor)
     {
-        setTitle ("Project browser");
+        setTitle (presets ? "Melodic presets" : "Project browser");
         setAlwaysOnTop (true);
         setWantsKeyboardFocus (true);
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         addAndMakeVisible (list);
         list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
-        list.setTitle ("Projects and folders");
+        list.setTitle (presets ? "Presets and folders" : "Projects and folders");
         addChildComponent (restore);
         restore.getProperties().set ("insetProjectArtwork", true);
         restore.setTooltip ("Recover the last replaced project as an unsaved copy");
@@ -235,9 +236,9 @@ namespace ksh::ui
             field->setInputRestrictions (160);
             field->onEscapeKey = [this] { dismiss(); };
         }
-        name.setTitle ("Project name");
-        author.setTitle ("Project author");
-        description.setTitle ("Project description");
+        name.setTitle (presets ? "Preset name" : "Project name");
+        author.setTitle (presets ? "Preset author" : "Project author");
+        description.setTitle (presets ? "Preset description" : "Project description");
         folderName.setTitle ("Folder name");
         for (auto* field : { &name, &author, &description, &folderName })
             field->setTextToShowWhenEmpty (field->getTitle(), Palette::faint);
@@ -258,7 +259,7 @@ namespace ksh::ui
             field->setJustification (juce::Justification::centredLeft);
         }
         addChildComponent (previewDescription);
-        previewDescription.setTitle ("Project description");
+        previewDescription.setTitle (presets ? "Preset description" : "Project description");
         previewDescription.setReadOnly (true);
         previewDescription.setCaretVisible (false);
         previewDescription.setPopupMenuEnabled (false);
@@ -345,7 +346,7 @@ namespace ksh::ui
             const auto value = name.getText().trim();
             if (!validComponentName (value))
             {
-                showStatus ("Enter a project name without slashes or other file path characters.");
+                showStatus (presets ? "Enter a valid preset name." : "Enter a project name without slashes or other file path characters.");
                 if (isShowing()) name.grabKeyboardFocus();
                 return;
             }
@@ -386,7 +387,7 @@ namespace ksh::ui
         documentEpoch = processor.getUiBridge().getDocumentEpoch();
         saveFavorite.reset();
         const bool hasCloud = locations.chooseCloudFolder || locations.cloudFolder != juce::File();
-        home.setButtonText (hasCloud ? "Local Projects" : "Projects");
+        home.setButtonText (presets ? (hasCloud ? "Local Presets" : "Presets") : (hasCloud ? "Local Projects" : "Projects"));
         cloud.setVisible (hasCloud);
         cloud.setTooltip (locations.chooseCloudFolder ? "Choose a folder in iCloud Drive" : "Show the shared KSH folder in iCloud Drive");
         import.setTooltip ("Open a project from Files, including iCloud Drive");
@@ -481,7 +482,7 @@ namespace ksh::ui
             text (g, showingFavorites() ? "No favorites yet" : "This folder is empty",
                   message.removeFromTop (23.0f), 16, Palette::text, true);
             if (showingFavorites())
-                text (g, "Favorite a project to find it here.", message, 13, Palette::muted);
+                text (g, presets ? "Favorite a preset to find it here." : "Favorite a project to find it here.", message, 13, Palette::muted);
         }
         if (saving)
         {
@@ -801,10 +802,10 @@ namespace ksh::ui
         previewTimer.stopTimer();
         preview.reset();
         previewDescription.setVisible (false);
-        previewMessage = "Project details are unavailable.";
+        previewMessage = "Details are unavailable.";
         if (readDetails && file != juce::File())
         {
-            previewMessage = juce::String::fromUTF8 (u8"Loading project details…");
+            previewMessage = juce::String::fromUTF8 (u8"Loading details…");
             previewTimer.startTimer (120);
         }
         if (!saving)
@@ -822,7 +823,7 @@ namespace ksh::ui
             if (safe == nullptr || request != safe->previewRequest)
                 return;
             safe->preview = std::move (details);
-            safe->previewMessage = "Project details are unavailable.";
+            safe->previewMessage = "Details are unavailable.";
             if (safe->preview)
             {
                 const auto& text = safe->preview->description;
@@ -878,7 +879,7 @@ namespace ksh::ui
                 && (location.place == Place::local || location.place == Place::cloud);
             const auto scales = managedLibrary ? location.root.getChildFile ("Scales") : juce::File();
             for (const auto& directory : location.folder.findChildFiles (juce::File::findDirectories | juce::File::ignoreHiddenFiles, false))
-                if (!directory.isSymbolicLink() && directory != scales) entries.push_back ({ directory, true, {} });
+                if (!directory.isSymbolicLink() && directory != scales && !(managedLibrary && directory == location.root.getChildFile ("Melodic"))) entries.push_back ({ directory, true, {} });
             if (listProjects)
                 for (const auto& file : listProjects (location.folder))
                     entries.push_back ({ file, false, {} });
@@ -1098,7 +1099,7 @@ namespace ksh::ui
         constexpr int openItem = 1, favoriteItem = 2, enclosingItem = 3;
         juce::PopupMenu menu;
         menu.setLookAndFeel (&getLookAndFeel());
-        if (entry->folder || !saving) menu.addItem (openItem, entry->folder ? "Open Folder" : "Open Project");
+        if (entry->folder || !saving) menu.addItem (openItem, entry->folder ? "Open Folder" : presets ? "Open Preset" : "Open Project");
         if (!entry->folder && !saving)
             menu.addItem (favoriteItem, favoritePaths.contains (entry->path.getFullPathName()) ? "Remove from Favorites" : "Add to Favorites");
         if (showingFavorites()) menu.addItem (enclosingItem, "Go to Enclosing Folder");
@@ -1170,7 +1171,7 @@ namespace ksh::ui
             breadcrumbs[i]->setEnabled (!busy);
         import.setVisible (!saving && static_cast<bool> (onImportExternal));
         import.setEnabled (!busy);
-        restore.setVisible (saving && processor.canRestorePreviousProject());
+        restore.setVisible (!presets && saving && processor.canRestorePreviousProject());
         restore.setEnabled (!busy);
        #if JUCE_IOS
         share.setVisible (saving && static_cast<bool> (onShare));
@@ -1255,7 +1256,8 @@ namespace ksh::ui
         const auto value = name.getText().trim();
         if (!validComponentName (value) || location.folder == juce::File())
             return {};
-        return location.folder.getChildFile (value.endsWithIgnoreCase (".kshproject") ? value : value + ".kshproject");
+        const auto suffix = presets ? ".kshmelodic" : ".kshproject";
+        return location.folder.getChildFile (value.endsWithIgnoreCase (suffix) ? value : value + suffix);
     }
 
     void ProjectBrowser::setFavorite (const juce::File& path, bool enabled)

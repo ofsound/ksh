@@ -2559,21 +2559,12 @@ namespace ksh::ui
                    ? performanceMutes.mix[static_cast<size_t> (source)] : controller.trackMix();
     }
 
-    void PatternGrid::toggleModuleMix (int channel, bool solo, bool extend)
+    void PatternGrid::setModuleMix (const PerformanceTrackMix& mix)
     {
-        controller.finishWheelEdit();
-        controller.refresh();
-        const int source = controller.source();
-        if (source < 0 || !juce::isPositiveAndBelow (channel, controller.state.playback.channelCount)
-            || !controller.state.playback.channels[static_cast<size_t> (channel)].sound.enabled)
-            return;
         if (muteMode)
-            applyLiveSweep ({ juce::Desktop::getInstance().getMainMouseSource(), source, channel,
-                              solo ? LiveControl::solo : LiveControl::mute, moduleMix(), extend, false }, channel);
-        else if (solo)
-            controller.toggleSolo (channel, extend);
+            publishMix (controller.source(), mix);
         else
-            controller.toggleMixMute (channel);
+            controller.applyModuleMix (mix);
     }
 
     void PatternGrid::publishMix (int source, const PerformanceTrackMix& mix)
@@ -2593,31 +2584,37 @@ namespace ksh::ui
     void PatternGrid::applyLiveSweep (const LiveSweep& sweep, int last)
     {
         // Recompute from the press so reversing a sweep restores every crossed track.
-        auto mix = sweep.before;
-        const auto anchorIndex = static_cast<size_t> (sweep.anchor);
         PerformanceTrackMix::Mask range;
         for (int ch = std::min (last, sweep.anchor); ch <= std::max (last, sweep.anchor); ++ch)
             range.set (static_cast<size_t> (ch));
-        if (sweep.control == LiveControl::mute)
+        publishMix (sweep.source, sweptMix (sweep.before, range, sweep.anchor,
+                                             sweep.control == LiveControl::solo, sweep.shift, sweep.clear));
+    }
+
+    PerformanceTrackMix PatternGrid::sweptMix (PerformanceTrackMix mix, PerformanceTrackMix::Mask range,
+                                               int anchor, bool solo, bool extend, bool clear)
+    {
+        const auto anchorIndex = static_cast<size_t> (anchor);
+        if (!solo)
         {
-            if (sweep.clear)
+            if (clear)
                 mix.muted.reset();
-            else if (sweep.shift)
+            else if (extend)
                 mix.muted ^= range;
             else if (mix.muted[anchorIndex])
                 mix.muted &= ~range;
             else
                 mix.muted |= range;
         }
-        else if (sweep.clear || (!sweep.shift && last == sweep.anchor && mix.solo == range))
+        else if (clear || (!extend && range.count() == 1 && mix.solo == range))
             mix.solo.reset();
-        else if (!sweep.shift)
+        else if (!extend)
             mix.solo = range;
         else if (mix.solo[anchorIndex])
             mix.solo &= ~range;
         else
             mix.solo |= range;
-        publishMix (sweep.source, mix);
+        return mix;
     }
 
     void PatternGrid::setMuteMode (bool enabled)

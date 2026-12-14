@@ -223,6 +223,16 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
         return true;
     }
 
+    if (selector == "melodic")
+    {
+        if (const auto settings = MelodicSettings::parse (args))
+        {
+            engine.setMelodic (*settings);
+            return true;
+        }
+        return false;
+    }
+
     if (selector == "channel_label")
     {
         engine.setChannelLabel (zeroBased (argInt (args, 0, 1)), joinArgsFrom (args, 1));
@@ -267,7 +277,7 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
             if (!edit.is_array() || edit.size() != 3
                 || !std::all_of (edit.begin(), edit.end(), [] (const auto& v) { return v.is_number_integer(); })
                 || edit[0] < 1 || edit[0] > engine.getChannelCount()
-                || edit[1] < static_cast<int> (TrackSound::sample) || edit[1] > static_cast<int> (TrackSound::decay)
+                || edit[1] < static_cast<int> (TrackSound::sample) || edit[1] > static_cast<int> (TrackSound::filterType)
                 || !engine.channelAt (edit[0].get<int>() - 1).sound.enabled)
                 return false;
         }

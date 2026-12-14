@@ -8,6 +8,7 @@
 #include "RealtimeMailbox.h"
 #include "engine/KickSnareHatEngine.h"
 #include "engine/KshJam.h"
+#include "engine/KshMelodicSynth.h"
 #include "engine/KshMidiPlayback.h"
 #include "engine/KshPatternRecording.h"
 
@@ -129,6 +130,9 @@ public:
     bool hasStandaloneTransport() const;
     ksh::SoundEngine::Activity takeSoundActivity (size_t track) { return soundEngine.takeActivity (track); }
     auto takeMasterPeaks() { return soundEngine.takeActivity (ksh::Constants::maxChannels).peaks; }
+    void setMelodicSolo (bool solo) { melodicSolo.store (solo); }
+    bool isMelodicSolo() const { return melodicSolo.load(); }
+    void setMelodicKeys (uint32_t mask) { melodicSynth.keyboard.store (mask); }
     int getMasterLevel() const { return soundEngine.getMasterLevel(); }
     void setMasterLevel (int level) { soundEngine.setMasterLevel (level); }
     [[nodiscard]] bool hasSoundOutput() const;
@@ -330,6 +334,8 @@ private:
     ksh::KickSnareHatEngine engine;
     ksh::MidiPlaybackRunner midiPlayback;
     ksh::SoundEngine soundEngine;
+    std::atomic<bool> melodicSolo { false };
+    ksh::MelodicSynth melodicSynth;
     static_assert (std::atomic<ksh::PlaybackPageLoop>::is_always_lock_free);
     std::atomic<ksh::PlaybackPageLoop> playbackPageLoop {};
 

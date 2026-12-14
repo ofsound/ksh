@@ -1,0 +1,46 @@
+#pragma once
+#include "KshProjectBrowser.h"
+#include "KshSoundControls.h"
+#include "../platform/KshMelodicPreset.h"
+
+namespace ksh::ui
+{
+class MelodicView final : public juce::Component
+{
+public:
+    MelodicView (EditorController&, juce::PropertiesFile&);
+    ~MelodicView() override;
+    void open();
+    void sync();
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    void visibilityChanged() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    bool browsing() const { return browser.isVisible(); }
+    std::function<void()> togglePlay;
+
+private:
+    EditorController& controller;
+    ProjectBrowser browser;
+    juce::TextButton power { "Melodic" }, play { "Play" }, undo, redo, presets, load { "Load" }, save { "Save" }, done { "Done" };
+    juce::TextButton solo { "Solo" };
+    std::array<juce::TextButton, 4> pitchButtons;
+    std::array<juce::Rectangle<int>, 2> pitchLabels;
+    std::array<SoundDial, 12> dials;
+    juce::Rectangle<float> spectrum;
+    std::array<juce::Rectangle<float>, 24> keyboard;
+    std::map<int, int> touches;
+    std::optional<int> xyPointer;
+    juce::File current, lastFolder;
+    MelodicPreset selected;
+    uint64_t epoch = 0;
+    void apply (MelodicSettings, const juce::String&);
+    void factoryMenu();
+    void browse (bool);
+    void updateKeys();
+    void releaseKeys();
+};
+}

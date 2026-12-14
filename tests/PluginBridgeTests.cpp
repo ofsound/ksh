@@ -2271,6 +2271,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     set (1, S::tune, -12);
     set (1, S::decay, 37);
     set (1, S::filter, -40);
+    set (1, S::filterType, 2);
     set (1, S::drive, 15);
     set (1, S::reverb, 33);
     set (1, S::reverbType, 2);
@@ -2293,6 +2294,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK (restored.sound.patches[3] == S::Patch { 9, -40, 15, -12, 37 });
     CHECK (restored.sound.room == 33);
     CHECK (restored.sound.reverbMode == 2);
+    CHECK (restored.sound.filterMode == 2);
     CHECK (restored.sound.driveMode == 1);
     CHECK (restored.sound.echo == 40);
     CHECK (restored.sound.sync == 4);
@@ -2435,4 +2437,218 @@ TEST_CASE ("Jam launches the first module hit while the previous pad rings out",
     processor.processBlock (audio, midi);
     CHECK (audio.getMagnitude (0, frames) == 0.0f);
     CHECK_FALSE (processor.takeSoundActivity (0).noteOn);
+}
+
+TEST_CASE ("Melodic plays generated VST3 notes without consuming MIDI", "[melodic][sound]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    REQUIRE (processor.hasSoundOutput());
+    FixedPlayHead head;
+    processor.setPlayHead (&head);
+    processor.prepareToPlay (48000, 512);
+    for (int track = 1; track <= 2; ++track)
+    {
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { track, 0, 1, 1 }));
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { track, 60 + track }));
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, track, 1, 1, 100, 100, 1 }));
+    }
+    const auto original = processor.enginePersistenceState();
+    REQUIRE_FALSE (original.contains ("melodic"));
+    ksh::MelodicSettings settings { true, {} };
+    settings.patch.values[0] = 87;
+    REQUIRE (processor.dispatchUiEngineCommand ("melodic", settings.json()));
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    processor.processBlock (audio, midi);
+    CHECK (containsNoteOn (midi, 61));
+    CHECK (containsNoteOn (midi, 62));
+    CHECK (audio.getMagnitude (0, 512) > 0.001f);
+    const auto project = processor.enginePersistenceState();
+    REQUIRE (project.at ("melodic") == settings.json());
+    auto bad = project;
+    bad["melodic"]["patch"][0] = 101;
+    CHECK_FALSE (processor.applyPersistenceFromUi (bad));
+    REQUIRE (processor.applyPersistenceFromUi (original));
+    CHECK_FALSE (processor.enginePersistenceState().contains ("melodic"));
+    REQUIRE (processor.applyPersistenceFromUi (project));
+    CHECK (processor.enginePersistenceState().at ("melodic") == settings.json());
+    processor.setPlayHead (nullptr);
+}
+
+TEST_CASE ("Melodic plays live while stopped with MIDI thru off and respects event offsets", "[melodic][sound]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    processor.prepareToPlay (48000, 512);
+    processor.setStandaloneMidiThru (false);
+    ksh::MelodicSettings settings { true, {} };
+    REQUIRE (processor.dispatchUiEngineCommand ("melodic", settings.json()));
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 64, 1.0f), 200);
+    processor.processBlock (audio, midi);
+    CHECK_FALSE (containsNoteOn (midi, 64));
+    CHECK (audio.getMagnitude (0, 200) < 1.0e-7f);
+    CHECK (audio.getMagnitude (200, 312) > 0.001f);
+    settings.enabled = false;
+    REQUIRE (processor.dispatchUiEngineCommand ("melodic", settings.json()));
+    midi.clear();
+    processor.processBlock (audio, midi);
+    CHECK (audio.getMagnitude (0, 512) < 1.0e-7f);
+}
+
+TEST_CASE ("Melodic separates held live notes from generated gates and CC tracks", "[melodic][sound]")
+{
+    ksh::MelodicSynth synth;
+    synth.prepare (48000);
+    ksh::MelodicSettings settings { true, {} };
+    settings.patch.values[ksh::MelodicPatch::release] = 0;
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer live, out;
+    live.addEvent (juce::MidiMessage::noteOn (1, 4, 1.0f), 0);
+    live.addEvent (juce::MidiMessage::noteOn (1, 65, 1.0f), 0);
+    out.addEvent (juce::MidiMessage::noteOn (1, 65, 1.0f), 0);
+    out.addEvent (juce::MidiMessage::noteOn (1, 65, 1.0f), 0);
+    out.addEvent (juce::MidiMessage::noteOff (1, 65), 60);
+    out.addEvent (juce::MidiMessage::allSoundOff (1), 100);
+    audio.clear();
+    synth.render (audio, settings, out, live, true);
+    CHECK (audio.getMagnitude (250, 250) > 0.001f);
+    live.clear();
+    live.addEvent (juce::MidiMessage::noteOff (1, 65), 0);
+    audio.clear();
+    synth.render (audio, settings, live, live, true);
+    CHECK (audio.getMagnitude (250, 250) < 1.0e-7f);
+}
+
+TEST_CASE ("Melodic stays bounded through a full voice bank and repeated XY changes", "[melodic][sound]")
+{
+    ksh::MelodicSynth synth;
+    synth.prepare (44100);
+    ksh::MelodicSettings settings { true, {} };
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer live, out;
+    for (int note = 20; note < 68; ++note)
+        out.addEvent (juce::MidiMessage::noteOn (1, note, 1.0f), note);
+    for (int block = 0; block < 16; ++block)
+    {
+        settings.patch.values[ksh::MelodicPatch::tilt] = (block % 2) * 100;
+        settings.patch.values[ksh::MelodicPatch::focus] = ((block / 2) % 2) * 100;
+        audio.clear();
+        synth.render (audio, settings, out, live, false);
+        out.clear();
+        REQUIRE (audio.getMagnitude (0, 512) > 0.001f);
+        for (int ch = 0; ch < 2; ++ch)
+            CHECK (std::all_of (audio.getReadPointer (ch), audio.getReadPointer (ch) + 512,
+                                [] (float sample) { return std::isfinite (sample) && std::abs (sample) <= 1; }));
+    }
+}
+
+TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", "[melodic][sound]")
+{
+    using P = ksh::MelodicPatch;
+    ksh::MelodicSettings settings { true, {} };
+    auto legacy = settings.json();
+    auto& values = legacy["patch"];
+    while (values.size() > P::octaveShift)
+        values.erase (values.size() - 1);
+    CHECK (ksh::MelodicSettings::parse (legacy) == settings);
+    auto& p = settings.patch.values;
+    p[P::octaveShift] = -2;
+    p[P::semitones] = 7;
+    p[P::filter] = -35;
+    p[P::release] = 0;
+    CHECK (ksh::MelodicSettings::parse (settings.json()) == settings);
+    p[P::semitones] = 13;
+    CHECK_FALSE (ksh::MelodicSettings::parse (settings.json()));
+    p[P::semitones] = 7;
+    ksh::MelodicSynth synth;
+    synth.prepare (48000);
+    juce::MidiBuffer notes, live;
+    notes.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    notes.addEvent (juce::MidiMessage::noteOff (1, 60), 1000);
+    juce::AudioBuffer<float> audio (2, 14000);
+    const auto render = [&]
+    {
+        synth.reset();
+        audio.clear();
+        synth.render (audio, settings, notes, live, false, 120);
+    };
+    render();
+    CHECK (audio.getMagnitude (0, 240) > 0.001f);
+    CHECK (audio.getMagnitude (2000, 12000) < 1.0e-6f);
+    p[P::delay] = 70;
+    render();
+    CHECK (audio.getMagnitude (2000, 10000) < 1.0e-6f);
+    CHECK (audio.getMagnitude (12000, 1000) > 0.001f);
+    p[P::delay] = 0;
+    p[P::reverb] = 70;
+    render();
+    CHECK (audio.getMagnitude (2000, 10000) > 0.0001f);
+}
+
+TEST_CASE ("Solo Melodic silences rack audio while generated notes still play", "[melodic][sound]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    FixedPlayHead head;
+    processor.setPlayHead (&head);
+    processor.prepareToPlay (48000, 1024);
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_sound", { 1, ksh::TrackSound::module, 0 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 2, 0, 1, 1 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 60 }));
+    for (int track : { 1, 2 })
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, track, 1, 1, 100, 100, 1 }));
+    ksh::MelodicSettings settings { true, {} };
+    settings.patch.values[ksh::MelodicPatch::width] = 0;
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_sound", { 1, ksh::TrackSound::pan, -100 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("melodic", settings.json()));
+    const auto before = processor.enginePersistenceState();
+    processor.setMelodicSolo (true);
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> audio (2, 1024);
+    processor.processBlock (audio, midi);
+    CHECK (containsNoteOn (midi, 60));
+    CHECK (audio.getMagnitude (1, 256, 768) > 0.001f);
+    audio.addFrom (0, 0, audio, 1, 0, 1024, -1.0f);
+    CHECK (audio.getMagnitude (0, 256, 768) < 1.0e-6f);
+    CHECK (processor.enginePersistenceState() == before);
+    processor.setMelodicSolo (false);
+    midi.clear();
+    processor.processBlock (audio, midi);
+    audio.addFrom (0, 0, audio, 1, 0, 1024, -1.0f);
+    CHECK (audio.getMagnitude (0, 256, 768) > 0.001f);
+    processor.setPlayHead (nullptr);
+}
+
+TEST_CASE ("Both ladder slopes reject the opposite frequency band on either side of zero", "[sound][melodic]")
+{
+    ksh::Ladder ladder;
+    ladder.prepare (48000, 2);
+    const auto response = [&] (int style, int tone, double hz)
+    {
+        ladder.clear();
+        REQUIRE (ladder.configure (style, tone, 48000));
+        float peak = 0;
+        for (int n = 0; n < 4096; ++n)
+        {
+            const auto input = static_cast<float> (0.1 * std::sin (juce::MathConstants<double>::twoPi * hz * n / 48000));
+            std::array<float, 2> frame { input, input };
+            ladder.stereo (frame);
+            if (n >= 2048) peak = std::max (peak, std::abs (frame[0]));
+        }
+        return peak;
+    };
+    for (int style : { 1, 2 })
+    {
+        CHECK (response (style, -50, 100) > 5 * response (style, -50, 8000));
+        CHECK (response (style, 50, 8000) > 5 * response (style, 50, 100));
+        CHECK_FALSE (ladder.configure (style, 0, 48000));
+    }
+    CHECK (response (2, -50, 8000) < response (1, -50, 8000));
+    CHECK (response (2, 50, 100) < response (1, 50, 100));
 }

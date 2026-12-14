@@ -3808,7 +3808,9 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (processor.isStandaloneMetronomeEnabled());
     const auto& moduleView = phoneButton (editor, "Sound modules");
     CHECK (moduleView.getY() > metronome.getBottom());
-    CHECK (moduleView.getWidth() == phoneButton (editor, "Recording timing options").getWidth());
+    const auto& melodic = phoneButton (editor, "Melodic");
+    CHECK (moduleView.getRight() <= melodic.getX());
+    CHECK (melodic.getRight() == phoneButton (editor, "Recording timing options").getRight());
     CHECK (moduleView.getBottom() <= phoneButton (editor, "Recording timing options").getY());
     for (auto* child : editor.getChildren())
         if (child->getTitle() == "Switch accent")
@@ -4429,6 +4431,9 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
         CHECK (dial.getHeight() >= 42);
         CHECK (editor.getComponentAt (editor.getLocalPoint (&dial, dial.getLocalBounds().getCentre())) == &dial);
     }
+    // Show both directions and a neutral pan in the dial captures.
+    panel->dials[1].setValue (-12, juce::sendNotificationSync);
+    panel->dials[3].setValue (65, juce::sendNotificationSync);
     capturePhone (editor, "phone-sound");
     opener.onClick();
     phoneButton (editor, "Open menu").onClick();
@@ -4457,27 +4462,29 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     CHECK (editor.controller.soloedChannels().none());
     CHECK (editor.controller.state.playback.sourceChannelMutes[0][0]);
     mute.onClick();
-    auto* hit = editor.getComponentAt (juce::roundToInt (editor.layout.gridLeft()) + 40, 100);
-    REQUIRE (hit != nullptr);
-    auto* module = hit->findParentComponentOfClass<SoundPanel>();
+    auto* module = dynamic_cast<SoundPanel*> (mute.getParentComponent()->getChildComponent (0));
     REQUIRE (module != nullptr);
-    REQUIRE (module->vertical);
+    REQUIRE (module->dials.front().getRight() <= module->dials.back().getX());
+    auto* viewport = module->findParentComponentOfClass<juce::Viewport>();
+    REQUIRE (viewport != nullptr);
+    REQUIRE (viewport->getVerticalScrollBar().isVisible());
+    const auto checkDial = [&] (const SoundDial& dial)
+    {
+        CHECK (dial.getWidth() >= 42);
+        CHECK (dial.getHeight() >= 42);
+        const auto centre = viewport->getViewedComponent()->getLocalPoint (&dial, dial.getLocalBounds().getCentre());
+        viewport->setViewPosition (0, centre.y - viewport->getViewHeight() / 2);
+        CHECK (editor.getComponentAt (editor.getLocalPoint (&dial, dial.getLocalBounds().getCentre())) == &dial);
+    };
     for (const auto* child : module->getParentComponent()->getChildren())
         if (const auto* dial = dynamic_cast<const SoundDial*> (child))
-        {
-            CHECK (dial->getWidth() >= 42);
-            CHECK (dial->getHeight() >= 42);
-            CHECK (editor.getComponentAt (editor.getLocalPoint (dial, dial->getLocalBounds().getCentre())) == dial);
-        }
+            checkDial (*dial);
     module->dials[0].setValue (3, juce::sendNotificationSync);
     editor.setSize (812, 390);
     REQUIRE (module->findParentComponentOfClass<ModuleView>()->isVisible());
     CHECK (editor.controller.state.playback.channels[0].sound.current().sampleIndex == 3);
-    for (auto& dial : module->dials)
-    {
-        CHECK (dial.getHeight() >= 42);
-        CHECK (editor.getComponentAt (editor.getLocalPoint (&dial, dial.getLocalBounds().getCentre())) == &dial);
-    }
+    for (const auto& dial : module->dials)
+        checkDial (dial);
 }
 
 TEST_CASE ("New audio projects start with eight sounds and follow grid order", "[native-ui][sound][starter-kit]")

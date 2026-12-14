@@ -1,4 +1,5 @@
 #pragma once
+#include "KshLadder.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -32,6 +33,7 @@ public:
     public:
         Block (SoundEngine&, juce::AudioBuffer<float>&, const PlaybackSnapshot&, double bpm);
         void triggerSound (int track, int sampleOffset, int velocity);
+        void finishTracks (bool soloMelodic);
         void finish();
 
     private:
@@ -52,6 +54,7 @@ private:
     };
     std::array<Meter, Constants::maxChannels + 1> meters {};
     std::atomic<int> masterLevel { 80 };
+    juce::SmoothedValue<float> rackGain { 1.0f };
     juce::SmoothedValue<float> masterGain { 1.0f };
     struct Strip
     {
@@ -71,6 +74,7 @@ private:
         int module = -1;
         std::vector<float> delay;
         juce::SmoothedValue<float> delayAmount;
+        Ladder ladder;
         juce::Reverb verb;
         void reset();
         void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&);

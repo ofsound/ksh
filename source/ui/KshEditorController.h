@@ -198,7 +198,7 @@ namespace ksh::ui
         SoloChannels soloedChannels() const;
         bool exitSolo();
         PerformanceTrackMix trackMix() const;
-        void toggleMixMute (int channel);
+        void applyModuleMix (const PerformanceTrackMix&);
         struct SplitCycleSelection
         {
             Location location;
@@ -226,12 +226,20 @@ namespace ksh::ui
             Cell before, after;
         };
         // Settings are small enough to keep whole; cells keep only what the gesture changed.
+        struct MixChange
+        {
+            int source;
+            PerformanceTrackMix before, after;
+        };
+        std::optional<MixChange> moduleMixChange;
+        void restoreSolo (int pattern, const PerformanceTrackMix&);
         struct Entry
         {
             DocumentSettings before, after;
             std::vector<CellChange> cells;
             juce::String label;
             std::function<void (bool redoing)> applyUiEdit;
+            std::optional<MixChange> mix {};
         };
         std::vector<Entry> undoEntries, redoEntries;
         Entry recordingEntry;

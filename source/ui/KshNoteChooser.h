@@ -159,6 +159,12 @@ namespace ksh::ui
         juce::TextButton clearTrack { "Clear Track" };
         ClearFlash clearFlash { clearTrack };
         SoundPanel soundPanel { SoundPanel::Mode::singleTrack };
+        void updateSoundActivity (bool hit, double now)
+        {
+            if (soundPulse.update (sound.enabled && hit, now))
+                repaint (panel.expanded (4));
+        }
+
         bool audioAvailable = false;
         juce::Component::SafePointer<juce::Component> mixerToggle;
         void setAccent (juce::Colour colour)
@@ -224,6 +230,7 @@ namespace ksh::ui
         {
             cancelControllerGestures();
             clearFlash.cancel();
+            soundPulse = {};
             returnFocus = input;
             setDescription ("Editing track " + trackName + ". Up and Down switch tracks.");
             setTrackOutput (track);
@@ -387,6 +394,13 @@ namespace ksh::ui
             const auto r = panel.toFloat();
             if (!menuPage)
                 paintPopupPanel (g, panelOutline, accent, panelGlow);
+            if (sound.enabled && soundPulse.intensity > 0)
+            {
+                if (menuPage)
+                    soundPulse.paint (g, popupPanelOutline (soundPanel.getBounds().toFloat().reduced (2), 9.0f), accent);
+                else
+                    soundPulse.paint (g, panelOutline, accent);
+            }
             if (controllerMode || sound.enabled)
                 return;
             const auto noteName = juce::MidiMessage::getMidiNoteName (candidate, true, true, 4);
@@ -502,6 +516,7 @@ namespace ksh::ui
         TrackSound sound;
         ValueControl ccNumber, ccChannel;
         bool controllerMode = false;
+        SoundHitPulse soundPulse;
         bool menuPage = false;
         juce::Rectangle<float> gridCells, gridDimmingBounds;
         juce::Rectangle<int> panel, modeBounds;

@@ -65,7 +65,9 @@ namespace ksh::ui
         void setMuteMode (bool);
         bool isMuteMode() const { return muteMode; }
         PerformanceTrackMix moduleMix() const;
-        void toggleModuleMix (int channel, bool solo, bool extend);
+        void setModuleMix (const PerformanceTrackMix&);
+        static PerformanceTrackMix sweptMix (PerformanceTrackMix, PerformanceTrackMix::Mask range,
+                                             int anchor, bool solo, bool extend, bool clear = false);
 
     private:
         friend class GridViewport;

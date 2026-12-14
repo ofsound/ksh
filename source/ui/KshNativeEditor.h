@@ -8,6 +8,7 @@
 #include "KshCompactPatternPicker.h"
 #include "KshScaleInspector.h"
 #include "KshModuleView.h"
+#include "KshMelodicView.h"
 namespace ksh::ui
 {
     class NativeEditor : public juce::Component, private juce::Timer, private juce::ChangeListener,
@@ -88,7 +89,6 @@ namespace ksh::ui
         FooterHelp footerHelp { *this };
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
         juce::TextButton flipScrollwheel { "Flip scrollwheel direction" };
-        juce::TextButton verticalModules { "500 Series (vertical modules)" };
         juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
@@ -116,6 +116,8 @@ namespace ksh::ui
         PatternGrid grid;
         GridViewport gridViewport { grid };
         ModuleView moduleView { controller, grid };
+        MelodicView melodicView { controller, *uiPreferences };
+        juce::TextButton melodicButton { "Melodic" };
         bool toggleGridZoom();
         void syncGridZoomButton();
         ValueSlider compactTracks { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };

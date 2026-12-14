@@ -532,6 +532,7 @@ namespace ksh::ui
         styleMenuButton (show16Tracks, phoneMenu::grid);
         styleMenuButton (lockScale, phoneMenu::lock);
         styleMenuButton (moduleButton, phoneMenu::values);
+        styleMenuButton (melodicButton, phoneMenu::values);
         styleMenuButton (compactAccent, phoneMenu::palette);
         styleMenuButton (metronomeOptions, phoneMenu::metronome, "Metronome sound");
         styleMenuButton (midiOutput, phoneMenu::midi, "MIDI");
@@ -590,7 +591,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &show16Tracks, &lockScale, &moduleButton, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &show16Tracks, &lockScale, &moduleButton, &melodicButton, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -1179,6 +1180,8 @@ namespace ksh::ui
             }
             if (moduleView.isVisible())
                 visible.push_back (&moduleView);
+            if (melodicView.isVisible())
+                visible.push_back (&melodicView);
             if (projectBrowser.isVisible())
                 visible.push_back (&projectBrowser);
             if (noteChooser.isVisible())
@@ -1549,7 +1552,10 @@ namespace ksh::ui
                 place (recordOptions, 580, 292, 206, 44);
                 place (colorPresets, 28, 342, 208, 44);
                 if (controller.processor.hasSoundOutput())
+                {
                     place (moduleButton, 255, 342, 306, 44);
+                    place (melodicButton, 580, 342, 206, 44);
+                }
                 if (layout.standalone && (controller.processor.showStandaloneMidiOutputMenu || controller.processor.standaloneMidiMenuItems))
                     place (midiOutput, 255, 292, 300, 44);
                 break;
@@ -1650,7 +1656,7 @@ namespace ksh::ui
                     place (metronomeOptions, metronomeLine.withTrimmedLeft (8));
                 }
                 if (controller.processor.hasSoundOutput())
-                    place (moduleButton, leftControls.withHeight (buttonHeight));
+                    placeLine (leftControls.withHeight (buttonHeight), { &moduleButton, &melodicButton });
                 place (recordOptions, menu.left.reduced (14).removeFromBottom (buttonHeight));
 
                 placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &compactTracks, &trackZoom });

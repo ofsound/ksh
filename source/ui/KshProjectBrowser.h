@@ -24,7 +24,7 @@ namespace ksh::ui
             bool separateLibraryFolders = false;
         };
 
-        ProjectBrowser (juce::PropertiesFile&, PluginProcessor&);
+        ProjectBrowser (juce::PropertiesFile&, PluginProcessor&, bool melodicPresets = false);
         ~ProjectBrowser() override;
         void open (juce::File root, juce::File current, std::optional<Details>, ListProjects, Submit,
                    std::function<void()> importExternal = {}, bool confirmOpen = false, ReadDetails = {}, juce::File lastFolder = {},
@@ -134,6 +134,8 @@ namespace ksh::ui
         void layoutPreview();
         static void drawGlyph (juce::Graphics&, Glyph, juce::Rectangle<float>, juce::Colour);
 
+        const bool presets;
+        const char* favoritePreference;
         juce::PropertiesFile& preferences;
         PluginProcessor& processor;
         ListProjects listProjects;

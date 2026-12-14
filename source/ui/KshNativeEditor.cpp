@@ -57,7 +57,6 @@ namespace ksh::ui
             return base.withLightness (lightness + available * static_cast<float> (shade) / 200.0f);
         }
 
-        constexpr auto verticalModulesPreference = "verticalModules";
         constexpr auto flipScrollwheelPreference = "flipScrollwheelDirection";
 
         std::shared_ptr<juce::PropertiesFile> sharedUiPreferences()
@@ -440,15 +439,6 @@ namespace ksh::ui
             uiPreferences->saveIfNeeded();
             sync();
         };
-        addChildComponent (verticalModules);
-        verticalModules.setTitle (verticalModules.getButtonText());
-        verticalModules.setToggleable (true);
-        verticalModules.onClick = [this]
-        {
-            uiPreferences->setValue (verticalModulesPreference, !verticalModules.getToggleState());
-            uiPreferences->saveIfNeeded();
-            sync();
-        };
         addChildComponent (transparentInspector);
         transparentInspector.setTitle (transparentInspector.getButtonText());
         transparentInspector.setToggleable (true);
@@ -478,6 +468,22 @@ namespace ksh::ui
             target.setScaleLocked (!target.isScaleLocked());
             lockScale.setToggleState (target.isScaleLocked(), juce::dontSendNotification);
         };
+        addChildComponent (melodicView);
+        addChildComponent (melodicButton);
+        melodicButton.setTitle ("Melodic");
+        melodicButton.onClick = [this]
+        {
+            if (!controller.processor.hasSoundOutput()) return;
+            if (layout.compact) showPanel (Panel::none);
+            noteChooser.dismiss();
+            melodicView.open();
+        };
+        melodicView.togglePlay = [this]
+        {
+            controller.command ("standalone_transport_playing", { !controller.processor.isStandaloneTransportPlaying() });
+            melodicView.sync();
+        };
+        moduleView.melodic.onClick = melodicButton.onClick;
         addChildComponent (moduleView);
         addChildComponent (moduleToggle);
         moduleToggle.setTitle ("Sound modules");
@@ -1296,6 +1302,7 @@ namespace ksh::ui
             panel = Panel::channel;
         }
         moduleView.setVisible (false);
+        controller.processor.takeSoundActivity (static_cast<size_t> (ch));
         noteChooserChannel = ch;
         noteChooserOriginal = channel;
         noteChooserEpoch = controller.processor.getUiBridge().getDocumentEpoch();
@@ -1466,9 +1473,6 @@ namespace ksh::ui
         if (syncing)
             return;
         syncing = true;
-        const bool vertical = uiPreferences->getBoolValue (verticalModulesPreference, false);
-        verticalModules.setToggleState (vertical, juce::dontSendNotification);
-        moduleView.setHorizontal (!vertical);
         const bool touch = layout.usesTouchInspector();
         controller.keyboardModifiersEnabled = !touch && uiPreferences->getBoolValue ("keyboardModifiersEnabled", true);
         if (!controller.keyboardModifiersEnabled)
@@ -1601,7 +1605,7 @@ namespace ksh::ui
         midiOutput.setVisible (layout.standalone && controller.processor.showStandaloneMidiOutputMenu && !layout.compact);
         settings.setVisible (!layout.compact);
         const bool hasModules = controller.processor.hasSoundOutput()
-            && std::any_of (p.channels.begin(), p.channels.begin() + p.channelCount, [] (const auto& track) { return track.sound.enabled; });
+            && (p.melodic.enabled || std::any_of (p.channels.begin(), p.channels.begin() + p.channelCount, [] (const auto& track) { return track.sound.enabled; }));
         const bool showModules = layout.hasFooter() && hasModules;
         const bool modulesChanged = showModules != moduleToggle.isVisible();
         moduleToggle.setVisible (showModules);
@@ -1617,6 +1621,8 @@ namespace ksh::ui
         gridViewport.setLayout (layout);
         if (moduleView.isVisible())
             moduleView.sync();
+        if (melodicView.isVisible())
+            melodicView.sync();
         compactTracks.setValue (preferredCompactTracks, juce::dontSendNotification);
         trackZoom.setRange (4, juce::jmax (5, layout.channels), 1);
         trackZoom.setEnabled (layout.channels > 4);
@@ -1790,6 +1796,7 @@ namespace ksh::ui
     }
     void NativeEditor::resized()
     {
+        melodicView.setBounds (getLocalBounds());
         moduleView.setBounds (getLocalBounds().withTrimmedBottom (layout.hasFooter() ? Layout::footerHeight : 0));
         laidOut = { layout, getLocalBounds() };
         preview.setImmediateCycleTaps (layout.compact || layout.touchTracks);
@@ -2139,6 +2146,7 @@ namespace ksh::ui
             if (event.originalComponent == getParentComponent()) projectBrowser.dismiss();
             return;
         }
+        if (melodicView.isVisible()) return;
         if (tempoOpen && event.originalComponent != this && !isParentOf (event.originalComponent))
         {
             setTempoOpen (false);
@@ -2267,6 +2275,8 @@ namespace ksh::ui
         optionTapStarted.reset();
         if (handleJamStopKey (key))
             return true;
+        if (melodicView.isVisible() && melodicView.browsing())
+            return melodicView.keyPressed (key);
         if (projectBrowser.isVisible())
             return projectBrowser.keyPressed (key);
         if (patternPicker.isVisible())
@@ -2286,6 +2296,8 @@ namespace ksh::ui
                 controller.undo();
             return true;
         }
+        if (melodicView.isVisible() && !(layout.standalone && key == juce::KeyPress::spaceKey))
+            return melodicView.keyPressed (key);
         if (noteChooser.isVisible() && !(layout.standalone && key == juce::KeyPress::spaceKey))
             return noteChooser.keyPressed (key);
         if (layout.standalone && !key.getModifiers().isAnyModifierKeyDown() && (key.isKeyCode ('Z') || key.isKeyCode ('z')))
@@ -2574,7 +2586,7 @@ namespace ksh::ui
 
     void NativeEditor::settingsMenu()
     {
-        enum Item { keepOpen = 1, tracks, tall, wide, zen, audioMidi };
+        enum Item { keepOpen = 1, tracks, tall, wide, zen, audioMidi, melodic };
         juce::PopupMenu menu;
         menu.setLookAndFeel (&look);
         const juce::Component::SafePointer<NativeEditor> safe (this);
@@ -2616,7 +2628,6 @@ namespace ksh::ui
         addToggle (&NativeEditor::trackOrder, trackOrder.getTitle(), layout.reverseTracks);
         addToggle (&NativeEditor::cellDisplay, cellDisplay.getTitle(), !controller.graphicalCellValues);
         addToggle (&NativeEditor::transparentInspector, transparentInspector.getTitle(), transparentInspector.getToggleState());
-        addToggle (&NativeEditor::verticalModules, verticalModules.getTitle(), verticalModules.getToggleState());
         addItem (tracks, show16Tracks.getTitle(), show16Tracks.getToggleState());
        #if JUCE_MAC
         if (tallModeAvailable())
@@ -2631,6 +2642,8 @@ namespace ksh::ui
         menu.addSeparator();
         addToggle (&NativeEditor::dc, dc.getTitle(), controller.drumColors);
         menu.addSubMenu ("Colors", colorPresetMenu());
+        if (controller.processor.hasSoundOutput())
+            addItem (melodic, "Melodic", controller.state.playback.melodic.enabled);
         menu.addSeparator();
         addToggle (&NativeEditor::lockScale, lockScale.getTitle(), controller.processor.isScaleLocked());
         juce::PopupMenu recording;
@@ -2645,6 +2658,11 @@ namespace ksh::ui
         {
             if (safe == nullptr)
                 return;
+            if (result == melodic)
+            {
+                safe->melodicButton.onClick();
+                return;
+            }
             if (result == tracks)
             {
                 safe->show16Tracks.onClick();
@@ -2892,7 +2910,6 @@ namespace ksh::ui
         {
             if (uiPreferences->getBoolValue (show16TracksPreference, false) != show16Tracks.getToggleState()
                 || uiPreferences->getBoolValue (flipScrollwheelPreference, true) != look.flipScrollwheelDirection
-                || uiPreferences->getBoolValue (verticalModulesPreference, false) != verticalModules.getToggleState()
                 || uiPreferences->getBoolValue (transparentInspectorProperty, false) != transparentInspector.getToggleState())
                 sync();
             return;
@@ -2938,7 +2955,7 @@ namespace ksh::ui
         // A focused control can consume these keys before they bubble to the editor.
         juce::Component* target = nullptr;
         const bool soundControl = layout.standalone && focused != nullptr
-            && (moduleView.isParentOf (focused) || noteChooser.isParentOf (focused) || focused == &moduleToggle);
+            && (melodicView.isParentOf (focused) || moduleView.isParentOf (focused) || noteChooser.isParentOf (focused) || focused == &moduleToggle);
         if (jamTarget || jamPlayback != JamPlayback::stopped || heldJamStopKey || soundControl)
         {
             auto* root = getTopLevelComponent();
@@ -2983,7 +3000,7 @@ namespace ksh::ui
         if (handleJamStopKey (key))
             return true;
         return layout.standalone && key == juce::KeyPress::spaceKey
-            && (noteChooser.isVisible() || moduleView.isVisible()) && keyPressed (key);
+            && (noteChooser.isVisible() || moduleView.isVisible() || melodicView.isVisible()) && keyPressed (key);
     }
 
     bool NativeEditor::keyStateChanged (bool down, juce::Component*)
@@ -3395,6 +3412,11 @@ namespace ksh::ui
         // or an additional frame of delay between the processor and editor timers.
         controller.processor.emitPendingNoteHitsForUi();
         moduleView.updateActivity();
+        if (noteChooser.isVisible() && !moduleView.isVisible() && juce::isPositiveAndBelow (noteChooserChannel, Constants::maxChannels))
+        {
+            const auto activity = controller.processor.takeSoundActivity (static_cast<size_t> (noteChooserChannel));
+            noteChooser.updateSoundActivity (activity.noteOn, juce::Time::getMillisecondCounterHiRes());
+        }
         controller.poll();
         updateStepFollow();
         if (stepPager.isVisible())

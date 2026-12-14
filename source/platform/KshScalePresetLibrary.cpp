@@ -1,3 +1,4 @@
+#include "KshMelodicPreset.h"
 #include "KshScalePresetLibrary.h"
 
 #if JUCE_IOS || JUCE_MAC
@@ -224,5 +225,68 @@ namespace ksh
             return coordinatePresetAccess (file, false, read);
        #endif
         return read (file);
+    }
+}
+
+namespace ksh
+{
+    juce::Array<juce::File> MelodicPreset::files (const juce::File& folder)
+    {
+        return presetFiles (folder, "*.kshmelodic");
+    }
+
+    juce::Result MelodicPreset::read (const juce::File& file, [[maybe_unused]] bool cloud)
+    {
+        if (!file.hasFileExtension (".kshmelodic") || file.isSymbolicLink())
+            return juce::Result::fail ("Choose a KSH Melodic preset.");
+        const auto load = [this] (const juce::File& source)
+        {
+            const auto data = readPresetDocument (source);
+            const auto invalid = juce::Result::fail ("Invalid or unsupported Melodic preset.");
+            if (!data.is_object() || !data.contains ("format") || data["format"] != "ksh-melodic"
+                || !data.contains ("v") || !data["v"].is_number_integer() || data["v"] != 1 || !data.contains ("patch"))
+                return invalid;
+            const auto sound = MelodicPatch::parse (data["patch"]);
+            if (!sound)
+                return invalid;
+            for (const auto* field : { "name", "author", "description", "created", "modified" })
+                if (!data.contains (field) || !data[field].is_string())
+                    return invalid;
+            const auto field = [&] (const char* key) { return juce::String::fromUTF8 (data[key].get_ref<const std::string&>().c_str()); };
+            *this = { *sound, field ("name"), field ("author"), field ("description"), field ("created"), field ("modified") };
+            return juce::Result::ok();
+        };
+       #if JUCE_MAC || JUCE_IOS
+        if (cloud) return coordinatePresetAccess (file, false, load);
+       #endif
+        return load (file);
+    }
+
+    juce::Result MelodicPreset::write (const juce::File& file, bool replace, [[maybe_unused]] bool cloud) const
+    {
+        if (!file.hasFileExtension (".kshmelodic") || file.isSymbolicLink() || name.trim().isEmpty())
+            return juce::Result::fail ("Choose a valid Melodic preset name.");
+        const nlohmann::json document {
+            { "format", "ksh-melodic" }, { "v", 1 }, { "patch", patch.values },
+            { "name", name.toStdString() }, { "author", author.toStdString() }, { "description", description.toStdString() },
+            { "created", created.toStdString() }, { "modified", modified.toStdString() }
+        };
+        const auto data = document.dump();
+        if (data.size() > maximumBytes)
+            return juce::Result::fail ("Shorten the preset description.");
+        if (auto result = file.getParentDirectory().createDirectory(); result.failed())
+            return result;
+        const auto save = [&] (const juce::File& target)
+        {
+            if (!replace || !target.exists())
+                return publishPreset (target, data, "Melodic");
+            if (!target.isSymbolicLink() && target.replaceWithData (data.data(), data.size()))
+                return juce::Result::ok();
+            return juce::Result::fail ("Unable to update this preset.");
+        };
+       #if JUCE_MAC || JUCE_IOS
+        if (cloud) return coordinatePresetAccess (file, true, save);
+       #endif
+        return save (file);
     }
 }

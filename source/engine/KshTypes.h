@@ -260,7 +260,8 @@ inline bool Cell::unconditional() const
 
 struct TrackSound
 {
-    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay };
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType };
+    static constexpr std::array filterNames { "Classic", "Ladder 12 dB", "Ladder 24 dB" };
     static constexpr std::array driveNames { "Soft clip", "Hard clip", "Foldback" };
     static constexpr std::array reverbNames { "Room", "Hall", "Early reflections" };
     static constexpr std::array names { "Kick", "Snare", "Hat", "FX" };
@@ -279,7 +280,7 @@ struct TrackSound
     int selected = 0;
     std::array<Patch, 4> patches {};
     int room = 0, echo = 0, sync = 3, level = 80, balance = 0;
-    int driveMode = 0, reverbMode = 0;
+    int driveMode = 0, reverbMode = 0, filterMode = 0;
     bool operator== (const TrackSound&) const = default;
     const Patch& current() const { return patches[static_cast<size_t> (selected)]; }
     const char* shortName() const
@@ -304,6 +305,7 @@ struct TrackSound
             case delay: echo = std::clamp (value, 0, 100); break;
             case division: sync = std::clamp (value, 0, 5); break;
             case volume: level = std::clamp (value, 0, 100); break;
+            case filterType: filterMode = std::clamp (value, 0, 2); break;
             case driveType: driveMode = std::clamp (value, 0, 2); break;
             case reverbType: reverbMode = std::clamp (value, 0, 2); break;
             case pan: balance = std::clamp (value, -100, 100); break;
