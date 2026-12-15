@@ -531,6 +531,7 @@ namespace ksh::ui
         styleMenuButton (trackOrder, phoneMenu::tracks);
         styleMenuButton (show16Tracks, phoneMenu::grid);
         styleMenuButton (lockScale, phoneMenu::lock);
+        styleMenuButton (compactMutes, phoneMenu::grid);
         styleMenuButton (moduleButton, phoneMenu::values);
         styleMenuButton (melodicButton, phoneMenu::values);
         styleMenuButton (compactAccent, phoneMenu::palette);
@@ -569,6 +570,7 @@ namespace ksh::ui
         setTempoOpen (false);
         setGridLengthOpen (false);
         preview.setCompact (compact, usePhoneLayout, onPhone);
+        muteModeButton.setTitle (compact ? "Exit Mute Mode" : "Mute Mode");
         velocityLayer.setButtonText (compact ? "Vel" : "Velocity");
         const std::array<juce::String, 6> compactLabels { "New", "Open", "Save", "Previous project", "Next project", "Save as" };
         const std::array<juce::String, 6> desktopLabels { "NEW", "LOAD", "SAVE", juce::String::fromUTF8 ("◀"), juce::String::fromUTF8 ("▶"), "SAVE AS" };
@@ -591,7 +593,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &show16Tracks, &lockScale, &moduleButton, &melodicButton, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &show16Tracks, &lockScale, &compactMutes, &moduleButton, &melodicButton, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -712,6 +714,11 @@ namespace ksh::ui
         confirmPatternClear = false;
         channelClearFlash.cancel();
         setTempoOpen (false);
+        if (next != Panel::none)
+        {
+            melodicView.setVisible (false);
+            moduleView.setVisible (false);
+        }
         panel = next;
         if (panel == Panel::generate)
         {
@@ -1198,8 +1205,10 @@ namespace ksh::ui
                 visible.push_back (&patternPicker);
             if (trackColourPopup != nullptr && trackColourPopup->isVisible())
                 visible.push_back (trackColourPopup.get());
+            // An attached dropdown owns its visibility while a press is captured.
             for (auto* child : getChildren())
-                child->setVisible (std::find (visible.begin(), visible.end(), child) != visible.end());
+                if (dynamic_cast<ChoiceList*> (child) == nullptr)
+                    child->setVisible (std::find (visible.begin(), visible.end(), child) != visible.end());
             syncNoteChooserGrid();
             if (tempoOpen)
                 tempoOverlay.toFront (false);
@@ -1243,6 +1252,8 @@ namespace ksh::ui
         }
         const bool phoneChooser = !projectDialog && showingPhoneNoteChooser();
         const bool trackSettings = showingPhoneChannelSettings();
+        auto& zoomSlot = moduleView.isVisible() ? moduleToggle : zoomSelection;
+        juce::TextButton& selectionSlot = grid.isMuteMode() ? muteModeButton : selectMode;
         const bool gridHeader = projectDialog || phoneChooser || trackSettings || panel == Panel::none || panel == Panel::generate;
         const bool patternOpen = !projectDialog && phonePatternPanel();
         const bool menuOpen = !projectDialog && phone && !patternOpen && panel >= Panel::project && panel <= Panel::midi;
@@ -1292,8 +1303,8 @@ namespace ksh::ui
                 { compactPattern, railWidth != 0 ? 0 : 66 },
                 { velocityLayer, 46 },
                 { chanceLayer, 54, false },
-                { selectMode, 54, false },
-                { zoomSelection, buttonWidth, false },
+                { selectionSlot, 54, false },
+                { zoomSlot, buttonWidth, false },
                 { page, groupedHeader ? 0 : 34 },
                 { undoButton, 38 },
                 { redoButton, 38, false },
@@ -1362,14 +1373,14 @@ namespace ksh::ui
                 place (compactPattern, 6, toolbarY, 104, toolbarHeight);
                 place (velocityLayer, 114, toolbarY, 45, toolbarHeight);
                 place (chanceLayer, 159, toolbarY, 49, toolbarHeight);
-                place (selectMode, 208, toolbarY, 45, toolbarHeight);
+                place (selectionSlot, 208, toolbarY, 45, toolbarHeight);
                 if (controller.selected.any() || controller.shiftDown ({}))
                 {
                     place (deselect, 253, toolbarY, 34, toolbarHeight);
                     if (controller.selected.any() && !layout.usesTouchInspector())
                         place (duplicate, 287, toolbarY, 34, toolbarHeight);
                 }
-                place (zoomSelection, 321, toolbarY, 34, toolbarHeight);
+                place (zoomSlot, 321, toolbarY, 34, toolbarHeight);
                 if (multiplePages)
                     place (page, 355, toolbarY, 34, toolbarHeight);
                 place (undoButton, 389, toolbarY, 28, toolbarHeight);
@@ -1548,6 +1559,7 @@ namespace ksh::ui
                 place (compactTracks, 255, 224, 150, 44);
                 place (trackZoom, 418, 224, 150, 44);
                 place (lockScale, 580, 224, 180, 44);
+                place (compactMutes, 28, 180, 208, 42);
                 place (transparentInspector, 28, 292, 208, 44);
                 place (recordOptions, 580, 292, 206, 44);
                 place (colorPresets, 28, 342, 208, 44);
@@ -1648,7 +1660,7 @@ namespace ksh::ui
             case Panel::view:
             {
                 const auto firstLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
-                place (lockScale, firstLine);
+                placeLine (firstLine, { &lockScale, &compactMutes });
                 if (layout.standalone)
                 {
                     auto metronomeLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);

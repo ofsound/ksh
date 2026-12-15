@@ -22,7 +22,7 @@ public:
         reset();
     }
 
-    bool configure (int style, int tone, double rate)
+    bool configure (int style, int tone, double rate, float resonanceValue = 0.22f)
     {
         if (style == 0 || tone == 0)
         {
@@ -31,6 +31,7 @@ public:
         }
         const double amount = tone * 0.01;
         const double cutoff = tone < 0 ? 20000 * std::pow (0.003, -amount) : 25 * std::pow (600.0, amount);
+        setResonance (resonanceValue);
         setCutoffFrequencyHz (static_cast<float> (std::min (cutoff, rate * 0.45)));
         setMode (style == 1 ? (tone < 0 ? Mode::LPF12 : Mode::HPF12)
                             : (tone < 0 ? Mode::LPF24 : Mode::HPF24));

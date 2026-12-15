@@ -1,0 +1,128 @@
+#pragma once
+#include "KshStyle.h"
+
+namespace ksh::ui
+{
+    // The initiating press stays captured by the button. Listen there as well
+    // as on the list, so a quick sweep and a second tap use the same hit test.
+    class ChoiceList final : public juce::Component
+    {
+    public:
+        explicit ChoiceList (juce::TextButton& source) : anchor (source)
+        {
+            setVisible (false);
+            setAlwaysOnTop (true);
+            setWantsKeyboardFocus (true);
+            anchor.setTriggeredOnMouseDown (true);
+            anchor.setViewportIgnoreDragFlag (true);
+            anchor.addMouseListener (this, false);
+        }
+        ~ChoiceList() override { anchor.removeMouseListener (this); }
+
+        void open (juce::StringArray items, int current, std::function<void (int)> select)
+        {
+            if (isVisible()) { close(); return; }
+            auto* root = anchor.getTopLevelComponent();
+            if (root == &anchor || items.isEmpty() || anchor.getHeight() == 0) return;
+            choices = std::move (items);
+            selected = current;
+            highlighted = -1;
+            onSelect = std::move (select);
+            setBounds (root->getLocalBounds());
+            const auto source = root->getLocalArea (&anchor, anchor.getLocalBounds());
+            const auto scale = static_cast<float> (source.getHeight()) / static_cast<float> (anchor.getHeight());
+            const int target = juce::roundToInt (42 * scale);
+            const int below = getHeight() - source.getBottom();
+            const bool up = below < target * choices.size() && source.getY() > below;
+            rowHeight = std::max (1, std::min (target, (up ? source.getY() : below) / choices.size()));
+            const int height = rowHeight * choices.size();
+            list = { source.getX(), up ? source.getY() - height : source.getBottom(), source.getWidth(), height };
+            anchor.setToggleState (true, juce::dontSendNotification);
+            root->addAndMakeVisible (*this);
+            toFront (true);
+        }
+
+        void close()
+        {
+            setVisible (false);
+            anchor.setToggleState (false, juce::dontSendNotification);
+            if (auto* parent = getParentComponent()) parent->removeChildComponent (this);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto accent = popupAccent (&anchor);
+            g.setColour (Palette::surface);
+            g.fillRect (list);
+            auto rows = list.toFloat();
+            for (int i = 0; i < choices.size(); ++i)
+            {
+                const auto row = rows.removeFromTop (static_cast<float> (rowHeight));
+                g.setColour (i == highlighted ? accent.withAlpha (0.28f) : i == selected ? accent.withAlpha (0.11f) : Palette::surface);
+                g.fillRect (row);
+                g.setColour (Palette::border);
+                g.drawLine (row.getX(), row.getY(), row.getRight(), row.getY());
+                if (i == selected)
+                {
+                    g.setColour (accent);
+                    g.fillRect (row.withWidth (3));
+                }
+                text (g, choices[i], row.reduced (10, 0), static_cast<float> (rowHeight) * 0.43f,
+                      i == selected ? accent : Palette::text, true, juce::Justification::centredLeft);
+            }
+            g.setColour (accent.withAlpha (0.65f));
+            g.drawRect (list);
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.eventComponent == this && index (e) < 0) close();
+        }
+        void mouseMove (const juce::MouseEvent& e) override { mouseDrag (e); }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (!isVisible()) return;
+            highlighted = index (e);
+            repaint (list);
+        }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (!isVisible()) return;
+            const int item = index (e);
+            if (item >= 0) choose (item);
+            else if (e.eventComponent == this || e.getDistanceFromDragStart() > 5) close();
+        }
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            if (key == juce::KeyPress::escapeKey) close();
+            else if (key == juce::KeyPress::returnKey) choose (highlighted >= 0 ? highlighted : selected);
+            else if (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey)
+            {
+                highlighted = std::clamp ((highlighted < 0 ? selected : highlighted) + (key == juce::KeyPress::upKey ? -1 : 1), 0, choices.size() - 1);
+                repaint (list);
+            }
+            else return false;
+            return true;
+        }
+    private:
+        juce::TextButton& anchor;
+        juce::StringArray choices;
+        std::function<void (int)> onSelect;
+        juce::Rectangle<int> list;
+        int selected = -1, highlighted = -1, rowHeight = 42;
+
+        int index (const juce::MouseEvent& e) const
+        {
+            const auto point = getLocalPoint (e.eventComponent, e.getPosition());
+            return list.contains (point) ? (point.y - list.getY()) / rowHeight : -1;
+        }
+        void choose (int item)
+        {
+            bool valid = anchor.getTopLevelComponent() == getParentComponent();
+            for (auto* component = static_cast<juce::Component*> (&anchor); component != nullptr; component = component->getParentComponent())
+                valid = valid && component->isVisible();
+            close();
+            if (item >= 0 && valid) onSelect (item);
+        }
+    };
+}

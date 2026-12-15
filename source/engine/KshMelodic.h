@@ -9,10 +9,25 @@ namespace ksh
 {
 struct MelodicPatch
 {
-    enum Control : size_t { tilt, focus, resonance, harmonics, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, count };
+    enum Control : size_t { tilt, focus, resonance, harmonics, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, count };
     // Normalised integer controls keep project equality and undo exact.
     std::array<int, count> values { 40, 62, 85, 56, 4, 43, 36, 41, 65, 14, 72 };
     bool operator== (const MelodicPatch&) const = default;
+    float seconds (Control stage) const
+    {
+        const float x = static_cast<float> (values[stage]) * 0.01f;
+        const float maximum = stage == attack ? 3 : stage == decay ? 4 : 6;
+        return (stage == attack ? 0.0005f : 0.002f) + maximum * x * x * x;
+    }
+
+    // Positive slopes lift the curve above its straight line. The same
+    // bounded rational curve drives the display and each voice.
+    static float curve (float x, int slope)
+    {
+        const float bend = static_cast<float> (slope) * 0.008f;
+        return x * (1 + bend) / (1 + bend * (2 * x - 1));
+    }
+
     double spectrumDb (double octave) const
     {
         return (values[tilt] - 50) * 0.12 * octave
@@ -20,13 +35,13 @@ struct MelodicPatch
     }
     static std::optional<MelodicPatch> parse (const nlohmann::json& data)
     {
-        if (!data.is_array() || (data.size() != count && data.size() != filterType && data.size() != octaveShift))
+        if (!data.is_array() || (data.size() != count && data.size() != attackSlope && data.size() != filterType && data.size() != octaveShift))
             return {};
         MelodicPatch patch;
         for (size_t i = 0; i < data.size(); ++i)
         {
             const int limit = i == octaveShift ? 3 : i == semitones ? 12 : i == filterType ? 2 : 100;
-            const int minimum = i == octaveShift || i == semitones || i == filter ? -limit : 0;
+            const int minimum = i == octaveShift || i == semitones || i == filter || i >= attackSlope ? -limit : 0;
             if (!data[i].is_number_integer() || data[i] < minimum || data[i] > limit)
                 return {};
             patch.values[i] = data[i].get<int>();

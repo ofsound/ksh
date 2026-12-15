@@ -2272,6 +2272,8 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     set (1, S::decay, 37);
     set (1, S::filter, -40);
     set (1, S::filterType, 2);
+    set (1, S::resonance, 4);
+    set (1, S::decaySlope, 3);
     set (1, S::drive, 15);
     set (1, S::reverb, 33);
     set (1, S::reverbType, 2);
@@ -2295,6 +2297,8 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK (restored.sound.room == 33);
     CHECK (restored.sound.reverbMode == 2);
     CHECK (restored.sound.filterMode == 2);
+    CHECK (restored.sound.slope == 3);
+    CHECK (restored.sound.resonanceAmount == 4);
     CHECK (restored.sound.driveMode == 1);
     CHECK (restored.sound.echo == 40);
     CHECK (restored.sound.sync == 4);
@@ -2547,12 +2551,46 @@ TEST_CASE ("Melodic stays bounded through a full voice bank and repeated XY chan
     }
 }
 
+TEST_CASE ("Melodic slopes shape each stage without changing its duration", "[melodic][sound]")
+{
+    using P = ksh::MelodicPatch;
+    ksh::MelodicSettings settings { true, {} };
+    auto& p = settings.patch.values;
+    p[P::attack] = p[P::decay] = p[P::release] = 20;
+    p[P::sustain] = 40;
+    ksh::MelodicSynth synth;
+    synth.prepare (48000);
+    juce::MidiBuffer notes, live;
+    notes.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    notes.addEvent (juce::MidiMessage::noteOff (1, 60), 3600);
+    juce::AudioBuffer<float> audio (2, 7200);
+    for (auto [slope, start] : { std::pair { P::attackSlope, 450 }, std::pair { P::decaySlope, 1850 }, std::pair { P::releaseSlope, 4650 } })
+    {
+        const auto render = [&] (int amount)
+        {
+            synth.reset();
+            audio.clear();
+            p[slope] = amount;
+            synth.render (audio, settings, notes, live, false);
+            CHECK (audio.getMagnitude (6200, 1000) < 1.0e-6f);
+            return audio.getRMSLevel (0, start, 320);
+        };
+        const auto low = render (-85);
+        const auto high = render (85);
+        CHECK (high > low * 1.2f);
+        p[slope] = 0;
+    }
+}
+
 TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", "[melodic][sound]")
 {
     using P = ksh::MelodicPatch;
     ksh::MelodicSettings settings { true, {} };
     auto legacy = settings.json();
     auto& values = legacy["patch"];
+    while (values.size() > P::attackSlope)
+        values.erase (values.size() - 1);
+    CHECK (ksh::MelodicSettings::parse (legacy) == settings);
     while (values.size() > P::octaveShift)
         values.erase (values.size() - 1);
     CHECK (ksh::MelodicSettings::parse (legacy) == settings);

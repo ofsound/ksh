@@ -92,7 +92,7 @@ namespace ksh::ui
         juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
-        juce::TextButton moduleToggle;
+        juce::TextButton moduleToggle, melodicToggle, compactMutes { "Mute Mode" };
         juce::TextButton moduleButton { "Sound modules" };
         juce::TextButton modifierToggle { "Shift/Option shortcuts" };
         juce::TextButton midiOutput { "MIDI Output" };
@@ -219,6 +219,7 @@ namespace ksh::ui
         void syncJamButton();
         SettingsButton metronome;
         juce::TextButton mutePattern { "M" }, velocityLayer { "Velocity" }, clear { juce::String::fromUTF8 ("×") }, record { juce::String::fromUTF8 ("●") }, left { juce::String::fromUTF8 ("◀") }, right { juce::String::fromUTF8 ("▶") }, undoButton { juce::String::fromUTF8 ("↶") }, redoButton { juce::String::fromUTF8 ("↷") }, rate, play { "Play" }, dc { "Channel colors" };
+        ChoiceList rateList { rate };
         ValueControl swing, subdivision, velocityHumanize, timingHumanize, steps, scale;
         std::bitset<8> heldPads;
         bool heldRecordShortcut = false;
@@ -328,7 +329,7 @@ namespace ksh::ui
         void setupCompactControls();
         void showPanel (Panel);
         void syncChannel();
-        bool noteChooserMatches() const;
+        bool noteChooserMatches (bool allowSoundChanges = false) const;
         void syncMidiOutput();
         void cancelCompactGestures();
         void timerCallback() override;

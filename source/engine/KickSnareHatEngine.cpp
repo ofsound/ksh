@@ -1276,7 +1276,8 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                 entry.push_back (patch.tone);
                 entry.push_back (patch.saturation);
             }
-            const bool shaped = sound.filterMode != 0 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch)
+            const bool extended = sound.slope != 0 || sound.resonanceAmount != 0;
+            const bool shaped = extended || sound.filterMode != 0 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch)
             {
                 return patch.semitones != 0 || patch.decayAmount != 100;
             });
@@ -1291,10 +1292,15 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                     entry.push_back (patch.semitones);
                     entry.push_back (patch.decayAmount);
                 }
-            if (sound.filterMode != 0)
+            if (extended || sound.filterMode != 0)
             {
                 entry.push_back (0); // Reserved legacy delay feedback field.
                 entry.push_back (sound.filterMode);
+                if (extended)
+                {
+                    entry.push_back (sound.slope);
+                    entry.push_back (sound.resonanceAmount);
+                }
             }
             soundTracks.push_back (std::move (entry));
         }
@@ -1446,8 +1452,9 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
         if (! entries->is_array())
             return false;
         for (const auto& entry : *entries)
-            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30 || entry.size() == 31 || entry.size() == 32)))
-                || (entry.size() == 32 && (entry[31] < 0 || entry[31] > 2))
+            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30 || entry.size() == 31 || entry.size() == 32 || entry.size() == 34)))
+                || (entry.size() == 34 && (entry[32] < 0 || entry[32] > 3 || entry[33] < 0 || entry[33] > 4))
+                || (entry.size() >= 32 && (entry[31] < 0 || entry[31] > 2))
                 || ! std::all_of (entry.begin(), entry.end(), [] (const auto& value) { return value.is_number_integer(); }))
                 return false;
     }
@@ -1658,7 +1665,12 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                 }
             }
             sound.set (TrackSound::module, entry[2].get<int>());
-            sound.set (TrackSound::filterType, entry.size() == 32 ? entry[31].get<int>() : 0);
+            sound.set (TrackSound::filterType, entry.size() >= 32 ? entry[31].get<int>() : 0);
+            if (entry.size() == 34)
+            {
+                sound.set (TrackSound::decaySlope, entry[32].get<int>());
+                sound.set (TrackSound::resonance, entry[33].get<int>());
+            }
             sound.set (TrackSound::driveType, entry.size() >= 22 ? entry[20].get<int>() : 0);
             sound.set (TrackSound::reverbType, entry.size() >= 22 ? entry[21].get<int>() : 0);
             sound.enabled = entry[1].get<int>() != 0;

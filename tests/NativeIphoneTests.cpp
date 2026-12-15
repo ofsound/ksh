@@ -960,7 +960,8 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     processor.showStandaloneMidiOutputMenu = [] (juce::Component&) {};
-    NativeEditor editor (processor);
+    juce::TemporaryFile settingsFile (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
     editor.layout.touchTracks = touch;
     editor.layout.reverseTracks = touch;
     editor.setSize (Layout::fullWidth, Layout::fullHeight);
@@ -4422,9 +4423,24 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     CHECK (editor.getComponentAt (editor.getLocalArea (&selector, selector.getLocalBounds()).getCentre()) == &selector);
     auto* panel = dynamic_cast<SoundPanel*> (selector.getParentComponent());
     REQUIRE (panel != nullptr);
-    panel->selectModule (2);
+    selector.onClick();
+    editor.sync();
+    auto* list = dynamic_cast<ChoiceList*> (editor.getComponentAt (editor.getLocalPoint (&selector, juce::Point<int> (12, selector.getHeight() + 14))));
+    REQUIRE (list != nullptr);
+    REQUIRE (list->keyPressed (juce::KeyPress (juce::KeyPress::downKey)));
+    REQUIRE (list->keyPressed (juce::KeyPress (juce::KeyPress::downKey)));
+    REQUIRE (list->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
     CHECK (selector.getButtonText() == "Hat");
     REQUIRE (editor.controller.state.playback.channels[0].sound.selected == 2);
+    for (const auto* title : { "Next sample", "Previous sample" })
+    {
+        auto& button = phoneButton (editor, title);
+        CHECK (button.getWidth() >= 42);
+        CHECK (button.getHeight() >= 42);
+        CHECK (editor.getComponentAt (editor.getLocalPoint (&button, button.getLocalBounds().getCentre())) == &button);
+        button.onClick();
+    }
+    CHECK (editor.controller.state.playback.channels[0].sound.current().sampleIndex == 0);
     for (auto& dial : panel->dials)
     {
         CHECK (dial.getWidth() >= 42);
@@ -4441,6 +4457,16 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     capturePhone (editor, "phone-sound-settings");
     for (int track = 2; track <= 8; ++track)
         editor.controller.command ("channel_sound", { track, 0, track % 4 }, "Add module");
+    auto& mutes = phoneButton (editor, "Mute Mode");
+    CHECK (editor.getComponentAt (mutes.getBounds().getCentre()) == &mutes);
+    mutes.onClick();
+    editor.sync();
+    CHECK (mutes.getToggleState());
+    CHECK (phoneGrid (editor).isMuteMode());
+    phoneButton (editor, "Exit Mute Mode").onClick();
+    CHECK_FALSE (phoneGrid (editor).isMuteMode());
+    CHECK_FALSE (mutes.getToggleState());
+    phoneButton (editor, "Open menu").onClick();
     phoneButton (editor, "Sound modules").onClick();
     auto& mute = phoneButton (editor, "Mute module track 1");
     auto& solo = phoneButton (editor, "Solo module track 1");
@@ -4485,6 +4511,12 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     CHECK (editor.controller.state.playback.channels[0].sound.current().sampleIndex == 3);
     for (const auto& dial : module->dials)
         checkDial (dial);
+    auto& exitRack = phoneButton (editor, "Sound modules");
+    CHECK (exitRack.getToggleState());
+    CHECK (editor.getComponentAt (editor.getLocalPoint (&exitRack, exitRack.getLocalBounds().getCentre())) == &exitRack);
+    exitRack.onClick();
+    CHECK_FALSE (module->findParentComponentOfClass<ModuleView>()->isVisible());
+    CHECK_FALSE (exitRack.isVisible());
 }
 
 TEST_CASE ("New audio projects start with eight sounds and follow grid order", "[native-ui][sound][starter-kit]")

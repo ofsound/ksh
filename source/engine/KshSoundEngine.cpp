@@ -5,16 +5,11 @@
 
 namespace ksh
 {
-void SoundEngine::prepare (double sampleRate)
+namespace
 {
-    reset();
-    rackGain.reset (sampleRate, 0.005);
-    masterGain.reset (sampleRate, 0.01);
-    masterGain.setCurrentAndTargetValue (static_cast<float> (getMasterLevel()) / 80.0f);
-    if (juce::exactlyEqual (sampleRate, preparedSampleRate))
-        return;
-
-    const std::array assets {
+double decodeSample (size_t index, juce::AudioBuffer<float>& decoded)
+{
+    static const std::array assets {
         std::pair { BinaryData::kick027_wav, BinaryData::kick027_wavSize },
         std::pair { BinaryData::kick040_wav, BinaryData::kick040_wavSize },
         std::pair { BinaryData::kick110_wav, BinaryData::kick110_wavSize },
@@ -56,34 +51,71 @@ void SoundEngine::prepare (double sampleRate)
         std::pair { BinaryData::fx249_wav, BinaryData::fx249_wavSize },
         std::pair { BinaryData::fx250_wav, BinaryData::fx250_wavSize },
     };
-    static_assert (assets.size() == std::tuple_size_v<decltype (samples)>);
-    constexpr float gain = 0.35f;
+    static_assert (assets.size() == TrackSound::names.size() * 10);
     juce::WavAudioFormat wav;
+    const auto [bytes, size] = assets[index];
+    const std::unique_ptr<juce::AudioFormatReader> reader (
+        wav.createReaderFor (new juce::MemoryInputStream (bytes, static_cast<size_t> (size), false), true));
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return 0;
 
+    const int length = static_cast<int> (reader->lengthInSamples);
+    const bool stereo = reader->numChannels > 1;
+    decoded.setSize (stereo ? 2 : 1, length);
+    if (!reader->read (&decoded, 0, length, 0, true, stereo))
+        return 0;
+    if (stereo)
+    {
+        decoded.addFrom (0, 0, decoded, 1, 0, length);
+        decoded.applyGain (0, 0, length, 0.5f);
+    }
+    decoded.applyGain (0, 0, length, 0.9f / std::max (0.05f, decoded.getMagnitude (0, 0, length)));
+
+    return reader->sampleRate;
+}
+}
+
+const SoundEngine::Waveform& SoundEngine::waveform (size_t index)
+{
+    static std::array<Waveform, TrackSound::names.size() * 10> cache;
+    auto& preview = cache[index];
+    if (preview.seconds > 0) return preview;
+    juce::AudioBuffer<float> data;
+    const double rate = decodeSample (index, data);
+    if (rate <= 0) return preview;
+    const auto length = static_cast<size_t> (data.getNumSamples());
+    preview.seconds = static_cast<double> (length) / rate;
+    const auto* input = data.getReadPointer (0);
+    for (size_t i = 0; i < preview.peaks.size(); ++i)
+    {
+        const auto first = i * length / preview.peaks.size();
+        const auto end = std::max (first + 1, (i + 1) * length / preview.peaks.size());
+        const auto [lo, hi] = std::minmax_element (input + first, input + end);
+        preview.peaks[i] = { *lo, *hi };
+    }
+    return preview;
+}
+
+void SoundEngine::prepare (double sampleRate)
+{
+    reset();
+    rackGain.reset (sampleRate, 0.005);
+    masterGain.reset (sampleRate, 0.01);
+    masterGain.setCurrentAndTargetValue (static_cast<float> (getMasterLevel()) / 80.0f);
+    if (juce::exactlyEqual (sampleRate, preparedSampleRate))
+        return;
+
+    constexpr float gain = 0.35f;
     for (size_t track = 0; track < samples.size(); ++track)
     {
-        const auto [bytes, size] = assets[track];
-        const std::unique_ptr<juce::AudioFormatReader> reader (
-            wav.createReaderFor (new juce::MemoryInputStream (bytes, static_cast<size_t> (size), false), true));
         auto& sample = samples[track];
         sample.clear();
-        if (reader == nullptr || reader->lengthInSamples <= 0)
-            continue;
-
-        const int length = static_cast<int> (reader->lengthInSamples);
-        const bool stereo = reader->numChannels > 1;
-        juce::AudioBuffer<float> decoded (stereo ? 2 : 1, length);
-        if (!reader->read (&decoded, 0, length, 0, true, stereo))
-            continue;
-        if (stereo)
-        {
-            decoded.addFrom (0, 0, decoded, 1, 0, length);
-            decoded.applyGain (0, 0, length, 0.5f);
-        }
-        decoded.applyGain (0, 0, length, 0.9f / std::max (0.05f, decoded.getMagnitude (0, 0, length)));
-
+        juce::AudioBuffer<float> decoded;
+        const double rate = decodeSample (track, decoded);
+        if (rate <= 0) continue;
+        const int length = decoded.getNumSamples();
         const auto* input = decoded.getReadPointer (0);
-        const double ratio = reader->sampleRate / sampleRate;
+        const double ratio = rate / sampleRate;
         sample.resize (static_cast<size_t> (std::ceil (length / ratio)));
         for (size_t i = 0; i < sample.size(); ++i)
         {
@@ -110,6 +142,8 @@ void SoundEngine::prepare (double sampleRate)
         strip.verb.setParameters (params);
         strip.verb.setSampleRate (sampleRate);
         strip.ladder.prepare (sampleRate, 1);
+        strip.peakFilter.prepare ({ sampleRate, 1, 1 });
+        strip.peakFilter.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
     }
     preparedSampleRate = sampleRate;
 }
@@ -140,6 +174,7 @@ void SoundEngine::Strip::reset()
     activeVerb = -1;
     reflectionCursor = 0;
     ladder.clear();
+    peakActive = false;
     verb.reset();
 }
 
@@ -182,7 +217,7 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
     hit = {};
     hit.sample = &sample;
     hit.gain = static_cast<float> (velocity) / 127.0f;
-    hit.speed = std::exp2 (patch.semitones / 12.0);
+    hit.speed = playbackSpeed (patch.semitones);
     if (patch.decayAmount < 100)
         hit.fadeStep = 1.0 / (synth.preparedSampleRate * TrackSound::Patch::decaySeconds (patch.decayAmount));
 }
@@ -232,10 +267,19 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
                              double rate, double bpm, Activity& activity)
 {
     const auto& patch = sound.current();
-    const bool useLadder = ladder.configure (sound.filterMode, patch.tone, rate);
+    const float resonance = static_cast<float> (sound.resonanceAmount) / 4;
+    const bool useLadder = ladder.configure (sound.filterMode, patch.tone, rate, 0.22f + 0.66f * resonance);
     const int classicTone = useLadder ? 0 : patch.tone;
     const float tone = static_cast<float> (classicTone) * 0.01f;
     const double cutoff = tone < 0 ? 20000.0 * std::pow (0.003, -tone) : 25.0 * std::pow (600.0, tone);
+    const bool peakEnabled = classicTone != 0 && resonance > 0;
+    if (peakEnabled)
+    {
+        if (!peakActive) peakFilter.reset();
+        peakFilter.setCutoffFrequency (static_cast<float> (std::min (cutoff, rate * 0.45)));
+        peakFilter.setResonance (0.7f + 3.5f * resonance);
+    }
+    peakActive = peakEnabled;
     const float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / rate));
     const float drive = static_cast<float> (patch.saturation) * 0.1f;
     const float gain = static_cast<float> (sound.level) / 80.0f;
@@ -286,8 +330,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
                                        : sound.driveMode == 2 ? std::remainder (x - 1.0f, 4.0f) : std::tanh (x);
                     value = (sound.driveMode == 2 ? 1.0f - std::abs (shaped) : shaped) / (1.0f + 0.25f * drive);
                 }
-                // A squared ramp reaches silence smoothly, before the reverb and delay sends.
-                dry[i] += value * hit.gain * static_cast<float> (hit.envelope * hit.envelope);
+                dry[i] += value * hit.gain * static_cast<float> (decayGain (hit.envelope, sound.slope));
                 hit.envelope -= hit.fadeStep;
             }
         }
@@ -295,6 +338,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         {
             auto& x = dry[i];
             if (useLadder) x = ladder.mono (x);
+            if (peakEnabled) x += resonance * 0.55f * peakFilter.processSample (0, x);
             room[i] = x * wet;
             const float amount = delayAmount.getNextValue();
             if (amount > 0.0f)

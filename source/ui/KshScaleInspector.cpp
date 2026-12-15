@@ -51,6 +51,7 @@ namespace ksh::ui
         factory.setTitle ("Scale preset");
         open.setTitle ("Open user scale");
         saveAs.setTitle ("Save scale as");
+        factory.setTriggeredOnMouseDown (true);
         factory.onClick = [this] { showFactoryPresets(); };
         open.onClick = [this] { showUserPresets(); };
         saveAs.onClick = [this]
@@ -91,6 +92,7 @@ namespace ksh::ui
         addChildComponent (saveLocation);
         saveLocation.setTitle ("Scale save location");
         saveLocation.getProperties().set ("dropdown", true);
+        saveLocation.setTriggeredOnMouseDown (true);
         saveLocation.onClick = [this]
         {
             juce::PopupMenu menu;

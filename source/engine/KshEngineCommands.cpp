@@ -277,7 +277,7 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
             if (!edit.is_array() || edit.size() != 3
                 || !std::all_of (edit.begin(), edit.end(), [] (const auto& v) { return v.is_number_integer(); })
                 || edit[0] < 1 || edit[0] > engine.getChannelCount()
-                || edit[1] < static_cast<int> (TrackSound::sample) || edit[1] > static_cast<int> (TrackSound::filterType)
+                || edit[1] < static_cast<int> (TrackSound::sample) || edit[1] > static_cast<int> (TrackSound::resonance)
                 || !engine.channelAt (edit[0].get<int>() - 1).sound.enabled)
                 return false;
         }

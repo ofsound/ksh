@@ -22,10 +22,30 @@ private:
         float real = 0, imag = 0, cosine = 0, sine = 0, excitation = 0;
         juce::SmoothedValue<float> gain;
     };
+    struct Envelope
+    {
+        using P = MelodicPatch;
+        P::Control stage = P::count;
+        float progress = 0, value = 0, releaseStart = 0, sustain = 0;
+        float attackStep = 0, decayStep = 0, releaseStep = 0;
+        int attackSlope = 0, decaySlope = 0, releaseSlope = 0;
+        void configure (const P&, double);
+        bool isActive() const { return stage != P::count; }
+        void reset() { stage = P::count; progress = value = 0; }
+        void noteOn() { reset(); stage = P::attack; }
+        void noteOff()
+        {
+            if (!isActive() || stage == P::release) return;
+            stage = P::release;
+            releaseStart = value;
+            progress = 0;
+        }
+        float getNextSample();
+    };
     struct Voice
     {
         std::array<Mode, 4> modes;
-        juce::ADSR envelope;
+        Envelope envelope;
         uint64_t age = 0;
         int note = 0, channel = 0;
         bool held = false;

@@ -803,7 +803,12 @@ namespace ksh::ui
             // the white backing JUCE paints for an opaque menu window.
             window.setOpaque (false);
         }
-        int getPopupMenuBorderSizeWithOptions (const juce::PopupMenu::Options&) override { return popupBorderSize; }
+        static bool isDropdown (const juce::PopupMenu::Options& options)
+        {
+            const auto* anchor = options.getTargetComponent();
+            return anchor != nullptr && static_cast<bool> (anchor->getProperties()["dropdown"]);
+        }
+        int getPopupMenuBorderSizeWithOptions (const juce::PopupMenu::Options& options) override { return isDropdown (options) ? 1 : popupBorderSize; }
         void drawResizableFrame (juce::Graphics& g, int width, int height, const juce::BorderSize<int>& border) override
         {
             // Embedded JUCE menus draw this extra frame around the glow padding.
@@ -844,6 +849,13 @@ namespace ksh::ui
         void drawPopupMenuBackgroundWithOptions (juce::Graphics& g, int width, int height, const juce::PopupMenu::Options& options) override
         {
             const auto accent = popupAccent (options.getTopLevelTargetComponent());
+            if (isDropdown (options))
+            {
+                g.fillAll (Palette::surface);
+                g.setColour (accent.withAlpha (0.65f));
+                g.drawRect (0, 0, width, height);
+                return;
+            }
             if (auto* anchor = options.getTargetComponent())
                 if (const auto* popup = openAnchoredPopup (*anchor))
                 {
@@ -854,7 +866,7 @@ namespace ksh::ui
         }
         void drawPopupMenuItemWithOptions (juce::Graphics& g, const juce::Rectangle<int>& area, bool highlighted, const juce::PopupMenu::Item& item, const juce::PopupMenu::Options& options) override
         {
-            const auto content = area.toFloat().reduced (popupContentInset, 0.0f);
+            const auto content = area.toFloat().reduced (isDropdown (options) ? 12.0f : popupContentInset, 0.0f);
             if (item.isSeparator)
             {
                 g.setColour (Palette::controls.border.withMultipliedAlpha (0.8f));
@@ -862,7 +874,7 @@ namespace ksh::ui
                 return;
             }
 
-            const auto bounds = area.toFloat().reduced (popupContentInset - 8.0f, 1.0f);
+            const auto bounds = isDropdown (options) ? area.toFloat().reduced (1, 0) : area.toFloat().reduced (popupContentInset - 8.0f, 1.0f);
             const auto accent = popupAccent (options.getTopLevelTargetComponent());
             if (highlighted && item.isEnabled)
             {
@@ -1391,6 +1403,16 @@ namespace ksh::ui
                             path.lineTo (12.0f + corner * x, 12.0f + corner * y);
                             path.lineTo (12.0f + (corner + arm) * x, 12.0f + corner * y);
                         }
+                }
+                else if (icon == "melodic")
+                {
+                    path.addRoundedRectangle (1.5f, 4.0f, 21.0f, 16.0f, 1.8f);
+                    for (const float x : { 8.5f, 15.5f })
+                    {
+                        g.fillRoundedRectangle (x - 2, 4, 4, 10, 0.7f);
+                        path.startNewSubPath (x, 14);
+                        path.lineTo (x, 20);
+                    }
                 }
                 else if (icon == "modules")
                 {

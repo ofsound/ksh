@@ -1,7 +1,8 @@
 #pragma once
-#include "KshStyle.h"
+#include "KshChoiceList.h"
 #include "KshLayout.h"
 #include "../engine/KshTypes.h"
+#include "../engine/KshSoundEngine.h"
 
 namespace ksh::ui
 {
@@ -29,7 +30,7 @@ namespace ksh::ui
         }
     };
 
-    class SoundValueSlider : public juce::Slider
+    class SoundDial final : public juce::Slider, private juce::Timer
     {
     public:
         TrackSound::Control control = TrackSound::volume;
@@ -44,112 +45,21 @@ namespace ksh::ui
             return seconds < 1.0 ? juce::String (juce::roundToInt (seconds * 1000)) + " ms" : juce::String (seconds, 2) + " s";
         }
 
-        void mouseDoubleClick (const juce::MouseEvent& e) override
-        {
-            if (!isEnabled() || e.mods.isPopupMenu() || e.mods.isAltDown())
-                return;
-            if (wheelController)
-                wheelController->finishWheelEdit();
-            if (!input)
-            {
-                input = std::make_unique<juce::TextEditor>();
-                addChildComponent (*input);
-                input->setJustification (juce::Justification::centred);
-                input->setFont (font (16, true));
-                input->setIndents (1, 0);
-                input->setInputRestrictions (12);
-                input->setColour (juce::TextEditor::backgroundColourId, Palette::shell);
-                input->setColour (juce::TextEditor::textColourId, Palette::text);
-                input->onReturnKey = [this] { closeInput (true); };
-                input->onEscapeKey = [this] { closeInput (false); };
-                input->onFocusLost = [this] { closeInput (isShowing()); };
-            }
-            const int value = juce::roundToInt (getValue());
-            input->setText (control == TrackSound::decay ? decayLabel (value)
-                           : juce::String (value + (control == TrackSound::sample ? 1 : 0)), false);
-            input->setTitle (getTitle());
-            input->setColour (juce::TextEditor::focusedOutlineColourId, accent);
-            positionInput();
-            input->setVisible (true);
-            if (isShowing())
-                input->grabKeyboardFocus();
-            input->selectAll();
-        }
-
-        void resized() override
-        {
-            juce::Slider::resized();
-            if (input)
-                positionInput();
-        }
-
-    private:
-        std::unique_ptr<juce::TextEditor> input;
-
-        void positionInput()
-        {
-            input->setBounds (getLocalBounds().withSizeKeepingCentre (std::min (getWidth(), 90), std::min (getHeight(), 34)));
-        }
-
-        std::optional<double> parseInput (juce::String value) const
-        {
-            value = value.toLowerCase().removeCharacters (" ").replaceCharacter (',', '.');
-            if (control == TrackSound::decay && value == "full")
-                return 100;
-            if ((control == TrackSound::pan && value == "c") || (control == TrackSound::filter && value == "off"))
-                return 0;
-            const bool seconds = control == TrackSound::decay && value.endsWithChar ('s') && !value.endsWith ("ms");
-            const bool percent = value.endsWithChar ('%');
-            if (control == TrackSound::decay && value.endsWith ("ms"))
-                value = value.dropLastCharacters (2);
-            else if (seconds || percent)
-                value = value.dropLastCharacters (1);
-            else if (control == TrackSound::tune && value.endsWith ("st"))
-                value = value.dropLastCharacters (2);
-            else if (control == TrackSound::pan && (value.startsWithChar ('l') || value.startsWithChar ('r')))
-                value = (value.startsWithChar ('l') ? "-" : "") + value.substring (1);
-            else if (control == TrackSound::filter && (value.startsWith ("lp") || value.startsWith ("hp")))
-                value = (value.startsWith ("lp") ? "-" : "") + value.substring (2);
-            const auto digits = value.substring (value.startsWithChar ('-') || value.startsWithChar ('+') ? 1 : 0);
-            if (!digits.containsOnly ("0123456789.") || digits.removeCharacters (".").isEmpty()
-                || digits.indexOfChar ('.') != digits.lastIndexOfChar ('.'))
-                return {};
-            const auto number = value.getDoubleValue();
-            if (control == TrackSound::decay && !percent)
-            {
-                const double ms = seconds ? number * 1000 : number;
-                return std::clamp (10.0 * std::log2 (std::max (8.0, ms) / 8.0), 0.0, 99.0);
-            }
-            return number - (control == TrackSound::sample ? 1 : 0);
-        }
-
-        void closeInput (bool apply)
-        {
-            if (!input || !input->isVisible())
-                return;
-            const auto next = parseInput (input->getText());
-            input->setVisible (false);
-            if (apply && next && isEnabled())
-                setValue (*next, juce::sendNotificationSync);
-        }
-    };
-
-    class SoundDial final : public SoundValueSlider, private juce::Timer
-    {
-    public:
         void configure (TrackSound::Control id, const juce::String& title)
         {
             control = id;
             setTitle (title);
             setName (title);
-            setTooltip ("Double-click to enter a value.");
-            setSliderStyle (RotaryVerticalDrag);
+            setWantsKeyboardFocus (id == TrackSound::sample);
+            setTooltip (id == TrackSound::sample ? "Drag vertically or use the +/- buttons and arrow keys to choose a sample. Double-click to reset."
+                                                 : "Double-click to reset.");
+            setSliderStyle (id == TrackSound::decay ? RotaryHorizontalDrag : RotaryVerticalDrag);
             setTextBoxStyle (NoTextBox, false, 0, 0);
             setRange (id == TrackSound::tune ? -24 : id == TrackSound::filter || id == TrackSound::pan ? -100 : 0,
                       id == TrackSound::tune ? 24 : id == TrackSound::sample ? 9 : 100, 1);
             setMouseDragSensitivity (id == TrackSound::sample ? 135 : 160);
             setDoubleClickReturnValue (true, id == TrackSound::decay ? 100 : id == TrackSound::volume ? 80 : 0);
-            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+            setMouseCursor (id == TrackSound::decay ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
         }
 
         juce::PopupMenu::Options effectMenuOptions()
@@ -162,6 +72,8 @@ namespace ksh::ui
 
         std::span<const char* const> effectNames() const
         {
+            if (control == TrackSound::decay)
+                return TrackSound::slopeNames;
             if (control == TrackSound::filter)
                 return TrackSound::filterNames;
             if (control == TrackSound::delay)
@@ -169,9 +81,28 @@ namespace ksh::ui
             return control == TrackSound::drive ? TrackSound::driveNames : TrackSound::reverbNames;
         }
 
-        std::function<void (int)> chooseType;
+        std::function<void (int)> chooseType, chooseResonance;
+        int resonanceAmount = 0;
         int effectType = 0;
         bool moduleDial = true, rackDial = false;
+
+        int sampleButtonWidth() const { return std::clamp ((getWidth() - 48) / 2, 42, 58); }
+
+        void stepSample (int delta)
+        {
+            if (wheelController)
+                wheelController->finishWheelEdit();
+            setValue (getValue() + delta, juce::sendNotificationSync);
+        }
+
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            if (control != TrackSound::sample || !isEnabled() || isMouseButtonDown()
+                || (key != juce::KeyPress::upKey && key != juce::KeyPress::downKey))
+                return juce::Slider::keyPressed (key);
+            stepSample (key == juce::KeyPress::upKey ? 1 : -1);
+            return true;
+        }
 
         void mouseDown (const juce::MouseEvent& event) override
         {
@@ -187,7 +118,7 @@ namespace ksh::ui
                 showTypes();
                 return;
             }
-            if (chooseType && event.mods.isLeftButtonDown() && event.getNumberOfClicks() == 1)
+            if (chooseType && !event.source.isMouse() && event.mods.isLeftButtonDown() && event.getNumberOfClicks() == 1)
             {
                 pendingPress.emplace (event);
                 startTimer (450);
@@ -204,6 +135,16 @@ namespace ksh::ui
                 stopTimer();
                 juce::Slider::mouseDown (*pendingPress);
                 pendingPress.reset();
+            }
+            if (control == TrackSound::decay && pressed && waveform != nullptr)
+            {
+                if (!event.mouseWasDraggedSinceMouseDown()) return;
+                const auto plot = decayBounds();
+                const double t = std::clamp ((event.position.x - plot.getX()) / plot.getWidth(), 0.0f, 1.0f);
+                const double time = std::max (TrackSound::Patch::decaySeconds (0), t * sampleDuration);
+                const double amount = 10 * std::log2 (time / TrackSound::Patch::decaySeconds (0));
+                setValue (t >= 1 ? 100 : std::clamp (juce::roundToInt (amount), 0, 99), juce::sendNotificationSync);
+                return;
             }
             juce::Slider::mouseDrag (event);
         }
@@ -234,6 +175,20 @@ namespace ksh::ui
                 });
         }
 
+        void setDecaySample (const TrackSound& sound)
+        {
+            waveform = &SoundEngine::waveform (static_cast<size_t> (sound.selected * 10 + sound.current().sampleIndex));
+            sampleDuration = waveform->seconds / SoundEngine::playbackSpeed (sound.current().semitones);
+        }
+
+        juce::Rectangle<float> decayBounds() const
+        {
+            auto box = getLocalBounds().toFloat().reduced (2);
+            box.removeFromTop (getHeight() < 100 ? 16 : 21);
+            box = box.reduced (4, 4);
+            return box.withSizeKeepingCentre (std::max (1.0f, box.getWidth()), std::max (1.0f, box.getHeight() * (rackDial ? 0.78f : 0.88f)));
+        }
+
         void paint (juce::Graphics& g) override
         {
             auto area = getLocalBounds().toFloat().reduced (2);
@@ -252,14 +207,33 @@ namespace ksh::ui
             const bool narrow = !compact && area.getWidth() < 90;
             if (narrow)
                 area = area.withSizeKeepingCentre (area.getWidth(), std::min (area.getHeight(), area.getWidth() + 24));
-            const bool reveal = moduleDial && (pressed || wheelReadout.isTimerRunning());
+            const bool reveal = !sample && moduleDial && (pressed || wheelReadout.isTimerRunning());
             g.setColour (reveal ? Palette::text : Palette::muted);
             g.setFont (font (compact ? 15 : narrow ? 16 : 17, true));
-            g.drawFittedText (reveal ? label : getName(), area.removeFromTop (compact ? 16 : 21).toNearestInt(), juce::Justification::centred, 1);
+            auto caption = area.removeFromTop (compact ? 16 : 21);
             const auto centre = area.getCentre();
             // Inset only the artwork so the entire dial still responds to gestures.
             const float availableRadius = std::min (area.getWidth(), area.getHeight()) * 0.5f - (compact ? 3 : 6);
             const float radius = std::max (3.0f, availableRadius * (rackDial ? 0.73f : 0.85f));
+            if (rackDial)
+            {
+                const float dialTop = centre.y - radius - 1.875f;
+                caption = caption.withCentre ({ centre.x, (dialTop - 3.0f) * 0.5f });
+            }
+            g.drawFittedText (reveal ? label : getName(), caption.toNearestInt(), juce::Justification::centred, 1);
+            if (control == TrackSound::decay)
+            {
+                paintDecay (g, value);
+                return;
+            }
+            if (sample)
+            {
+                const auto number = area.reduced (static_cast<float> (sampleButtonWidth()), 0);
+                g.setFont (font (std::min (27.0f, number.getWidth() * 0.55f), true));
+                g.setColour (pressed ? Palette::text : accent);
+                g.drawFittedText (label, number.toNearestInt(), juce::Justification::centred, 1);
+                return;
+            }
             const float sweep = moduleDial ? juce::MathConstants<float>::twoPi : juce::MathConstants<float>::pi * 1.5f;
             const float angle = sweep * (fraction - 0.5f);
             const float origin = bipolar ? 0.0f : -sweep / 2;
@@ -274,9 +248,8 @@ namespace ksh::ui
             arc (-sweep / 2, sweep / 2, Palette::border);
             if (startAngle < endAngle)
                 arc (startAngle, endAngle, moduleDial ? accent.withAlpha (0.65f) : accent);
-            const auto face = area.withSizeKeepingCentre (2 * radius - 6, 2 * radius - 6);
-            g.setColour (Palette::app);
-            g.fillEllipse (face.translated (0, 2));
+            const float diameter = 2 * radius - (moduleDial ? 3.5f : 3.0f);
+            const auto face = area.withSizeKeepingCentre (diameter, diameter);
             const auto highlight = Palette::raised.brighter (isMouseOver() ? 0.32f : 0.17f);
             const auto inset = moduleDial ? 0.44f : 0.0f;
             g.setGradientFill (juce::ColourGradient (highlight.interpolatedWith (Palette::surface, inset), face.getTopLeft(),
@@ -284,11 +257,13 @@ namespace ksh::ui
             g.fillEllipse (face);
             if (moduleDial)
             {
+                constexpr float innerRatio = 0.67f;
+                const float inner = diameter * 0.5f * innerRatio;
                 if (startAngle < endAngle)
                 {
                     juce::Graphics::ScopedSaveState state (g);
                     juce::Path wedge;
-                    wedge.addPieSegment (face, startAngle, endAngle, 0.0f);
+                    wedge.addPieSegment (face, startAngle, endAngle, innerRatio);
                     g.reduceClipRegion (wedge);
                     const float scale = face.getWidth() / (2 * Trail::half);
                     const auto transform = juce::AffineTransform::translation (-Trail::half, -Trail::half)
@@ -297,12 +272,14 @@ namespace ksh::ui
                     g.drawImageTransformed (trail->mask, transform, true);
                 }
                 g.setColour (accent);
-                g.drawLine ({ centre, centre.getPointOnCircumference (radius - 1, angle) }, compact ? 2.0f : 2.5f);
+                if (startAngle < endAngle)
+                    g.drawLine ({ centre.getPointOnCircumference (inner, origin), centre.getPointOnCircumference (radius - 1, origin) }, 1.0f);
+                g.drawLine ({ centre.getPointOnCircumference (inner, angle), centre.getPointOnCircumference (radius - 1, angle) }, compact ? 2.0f : 2.5f);
                 return;
             }
             if (!compact)
             {
-                const int divisions = sample ? 9 : 12;
+                constexpr int divisions = 12;
                 for (int i = 0; i <= divisions; ++i)
                 {
                     const float tick = sweep * (static_cast<float> (i) / static_cast<float> (divisions) - 0.5f);
@@ -314,11 +291,56 @@ namespace ksh::ui
             g.drawLine ({ centre.getPointOnCircumference (radius * 0.68f, angle),
                           centre.getPointOnCircumference (radius - 2, angle) }, compact ? 2.0f : 3.5f);
             g.setColour (Palette::text);
-            g.setFont (font (sample ? juce::jlimit (11.0f, 20.0f, availableRadius * 0.45f) : juce::jlimit (11.0f, 18.0f, availableRadius * 0.39f), true));
+            g.setFont (font (juce::jlimit (11.0f, 18.0f, availableRadius * 0.39f), true));
             g.drawFittedText (label, face.reduced (2, 0).toNearestInt(), juce::Justification::centred, 1);
         }
 
     private:
+        const SoundEngine::Waveform* waveform = nullptr;
+        double sampleDuration = 0;
+
+        void paintDecay (juce::Graphics& g, int amount) const
+        {
+            if (waveform == nullptr || sampleDuration <= 0) return;
+            const auto plot = decayBounds();
+            const float mid = plot.getCentreY(), amplitude = plot.getHeight() / 2;
+            const double duration = TrackSound::Patch::decaySeconds (amount);
+            const auto gain = [&] (double t)
+            {
+                return amount == 100 ? 1.0f : static_cast<float> (SoundEngine::decayGain (1 - t * sampleDuration / duration, effectType));
+            };
+            const auto& peaks = waveform->peaks;
+            const auto columns = std::clamp<size_t> (static_cast<size_t> (plot.getWidth() * 2), 1, peaks.size());
+            const float width = plot.getWidth() / static_cast<float> (columns);
+            g.setColour (Palette::muted.withAlpha (0.45f));
+            g.drawLine (plot.getX(), mid, plot.getRight(), mid);
+            for (size_t i = 0; i < columns; ++i)
+            {
+                float lo = 0, hi = 0;
+                for (size_t j = i * peaks.size() / columns; j < (i + 1) * peaks.size() / columns; ++j)
+                {
+                    lo = std::min (lo, peaks[j].low);
+                    hi = std::max (hi, peaks[j].high);
+                }
+                const float x = plot.getX() + static_cast<float> (i) * width;
+                const float level = gain ((static_cast<double> (i) + 0.5) / static_cast<double> (columns));
+                g.setColour (accent.withAlpha (0.24f + 0.49f * level));
+                g.fillRect (x, mid - hi * amplitude, width, (hi - lo) * amplitude);
+            }
+            const double end = amount == 100 ? 1.0 : std::min (1.0, duration / sampleDuration);
+            const auto point = [&] (double t)
+            {
+                return juce::Point<float> (plot.getX() + static_cast<float> (t) * plot.getWidth(), mid - amplitude * gain (t));
+            };
+            juce::Path curve;
+            curve.startNewSubPath (point (0));
+            for (int i = 1; i <= 64; ++i) curve.lineTo (point (end * i / 64));
+            if (end < 1) curve.lineTo (plot.getRight(), mid);
+            g.setColour (accent.interpolatedWith (Palette::text, pressed ? 0.85f : 0.45f));
+            g.strokePath (curve, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
+            g.fillRect (juce::Rectangle<float> (6, 6).withCentre (point (end)));
+        }
+
         // Keep a translucent base across the wedge. Mirror the brighter
         // trailing edge for negative values so it always fades toward zero.
         struct Trail
@@ -361,13 +383,26 @@ namespace ksh::ui
         {
             juce::PopupMenu menu;
             menu.setLookAndFeel (&getLookAndFeel());
+            if (control == TrackSound::decay)
+                menu.addSectionHeader ("Decay slope");
             const auto names = effectNames();
             for (int i = 0; i < static_cast<int> (names.size()); ++i)
                 menu.addItem (i + 1, names[static_cast<size_t> (i)], true, i == effectType);
+            if (chooseResonance)
+            {
+                juce::PopupMenu resonance;
+                for (size_t i = 0; i < TrackSound::resonanceNames.size(); ++i)
+                    resonance.addItem (100 + static_cast<int> (i), TrackSound::resonanceNames[i], true, static_cast<int> (i) == resonanceAmount);
+                menu.addSeparator();
+                menu.addSubMenu ("Resonance", std::move (resonance));
+            }
             menu.showMenuAsync (effectMenuOptions(),
                                 [safe = juce::Component::SafePointer<SoundDial> (this)] (int choice)
             {
-                if (safe != nullptr && safe->isShowing() && choice > 0 && safe->chooseType)
+                if (!safe || !safe->isShowing()) return;
+                if (choice >= 100 && safe->chooseResonance)
+                    safe->chooseResonance (choice - 100);
+                else if (choice > 0 && safe->chooseType)
                     safe->chooseType (choice - 1);
             });
         }
@@ -379,6 +414,11 @@ namespace ksh::ui
         std::function<void (int, int)> change;
         std::function<void (bool)> gesture;
         juce::TextButton moduleSelector;
+        static constexpr int minimumSampleWidth = 3 * 42;
+        static int selectorWidth (int width) { return std::clamp (width / 9, 112, 180); }
+        static int sampleWidth (int width) { return std::clamp (width / 6, minimumSampleWidth, 184); }
+        static int dialWidth (int width) { return (width - selectorWidth (width) - sampleWidth (width)) / 8; }
+
         enum class Mode { rack, singleTrack };
         std::vector<SoundDial> dials;
         explicit SoundPanel (Mode mode = Mode::rack) : dials (mode == Mode::singleTrack ? 9 : 7)
@@ -391,22 +431,9 @@ namespace ksh::ui
             moduleSelector.getProperties().set ("dropdownFontSize", 21.0f);
             moduleSelector.onClick = [this]
             {
-                juce::PopupMenu menu;
-                menu.setLookAndFeel (&getLookAndFeel());
-                for (size_t i = 0; i < TrackSound::names.size(); ++i)
-                    menu.addItem (static_cast<int> (i) + 1, TrackSound::names[i], true, static_cast<int> (i) == selectedModule);
-                moduleSelector.setToggleState (true, juce::dontSendNotification);
-                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&moduleSelector).withDeletionCheck (*this)
-                                        .withParentComponent (getTopLevelComponent()).withMaximumNumColumns (1)
-                                        .withMinimumWidth (juce::jmax (144, moduleSelector.getWidth())).withStandardItemHeight (44),
-                                    [safe = juce::Component::SafePointer<SoundPanel> (this)] (int choice)
-                {
-                    if (safe == nullptr)
-                        return;
-                    safe->moduleSelector.setToggleState (false, juce::dontSendNotification);
-                    if (safe->isShowing() && choice > 0)
-                        safe->selectModule (choice - 1);
-                });
+                juce::StringArray items;
+                for (auto name : TrackSound::names) items.add (name);
+                moduleList.open (std::move (items), selectedModule, [this] (int index) { selectModule (index); });
             };
             constexpr std::array labels { "Sample", "Tune", "Decay", "Filter", "Saturation", "Reverb", "Delay", "Pan", "Volume" };
             constexpr std::array controls { TrackSound::sample, TrackSound::tune, TrackSound::decay, TrackSound::filter,
@@ -417,9 +444,11 @@ namespace ksh::ui
                 auto& d = dials[i];
                 d.configure (controls[i], labels[i]);
                 if (d.control == TrackSound::tune)
-                    d.setTooltip ("Pitch and playback speed in semitones. Double-click to enter semitones.");
+                    d.setTooltip ("Pitch and playback speed in semitones. Double-click to reset.");
                 if (d.control == TrackSound::decay)
-                    d.setTooltip ("Fade each hit to silence. Enter milliseconds, seconds with s, or Full.");
+                    d.chooseType = [this] (int value) { change (TrackSound::decaySlope, value); };
+                if (d.control == TrackSound::filter)
+                    d.chooseResonance = [this] (int value) { change (TrackSound::resonance, value); };
                 if (d.control == TrackSound::filter || d.control == TrackSound::drive || d.control == TrackSound::reverb || d.control == TrackSound::delay)
                 {
                     const auto type = d.control == TrackSound::filter ? TrackSound::filterType
@@ -432,6 +461,16 @@ namespace ksh::ui
                 d.onDragEnd = [this] { gesture (false); };
                 addAndMakeVisible (d);
             }
+            for (auto* button : { &previousSample, &nextSample })
+            {
+                const int delta = button == &previousSample ? -1 : 1;
+                button->setTitle (delta < 0 ? "Previous sample" : "Next sample");
+                button->setMouseCursor (juce::MouseCursor::PointingHandCursor);
+                button->setViewportIgnoreDragFlag (true);
+                button->setWantsKeyboardFocus (false);
+                button->onClick = [this, delta] { dials.front().stepSample (delta); };
+                dials.front().addAndMakeVisible (button);
+            }
         }
         void sync (const TrackSound& sound, juce::Colour colour)
         {
@@ -440,6 +479,10 @@ namespace ksh::ui
             moduleSelector.setColour (juce::TextButton::buttonOnColourId, colour);
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             const auto& p = sound.current();
+            dials[2].setDecaySample (sound);
+            previousSample.accent = nextSample.accent = colour;
+            previousSample.setEnabled (p.sampleIndex > 0);
+            nextSample.setEnabled (p.sampleIndex < dials.front().getMaximum());
             const std::array values { p.sampleIndex, p.semitones, p.decayAmount, p.tone, p.saturation, sound.room, sound.echo, sound.balance, sound.level };
             for (size_t i = 0; i < dials.size(); ++i)
             {
@@ -447,11 +490,17 @@ namespace ksh::ui
                 if (dial.chooseType)
                 {
                     dial.setColour (juce::PopupMenu::highlightedTextColourId, colour);
-                    dial.effectType = dial.control == TrackSound::filter ? sound.filterMode
+                    dial.resonanceAmount = sound.resonanceAmount;
+                    dial.effectType = dial.control == TrackSound::decay ? sound.slope
+                                    : dial.control == TrackSound::filter ? sound.filterMode
                                     : dial.control == TrackSound::drive ? sound.driveMode
                                     : dial.control == TrackSound::delay ? sound.sync : sound.reverbMode;
                     const auto names = dial.effectNames();
-                    dial.setTooltip (juce::String (names[static_cast<size_t> (dial.effectType)]) + " · Right-click or hold to change. Double-click to enter a value.");
+                    auto description = juce::String (names[static_cast<size_t> (dial.effectType)]);
+                    if (dial.control == TrackSound::decay) description += " slope. Drag left to shorten or right to extend the tail.";
+                    if (dial.control == TrackSound::filter)
+                        description += " - Resonance: " + juce::String (TrackSound::resonanceNames[static_cast<size_t> (sound.resonanceAmount)]);
+                    dial.setTooltip (description + " - Right-click or touch and hold to change. Double-click to reset.");
                 }
                 dials[i].accent = colour;
                 dials[i].setValue (values[i], juce::dontSendNotification);
@@ -466,9 +515,12 @@ namespace ksh::ui
             {
                 if (singleTrack)
                     area = area.withSizeKeepingCentre (area.getWidth(), std::min (112, area.getHeight()));
-                auto selector = area.removeFromLeft (juce::jlimit (112, 180, area.getWidth() / (singleTrack ? 9 : 7)));
+                const int width = area.getWidth();
+                const int sample = sampleWidth (width);
+                auto selector = area.removeFromLeft (singleTrack ? selectorWidth (width) : std::clamp (width / 7, 112, 180));
                 moduleSelector.setBounds (selector.withSizeKeepingCentre (selector.getWidth() - 6, Layout::touchTarget));
-                for (size_t i = 0; i < dials.size(); ++i)
+                placeSample (area.removeFromLeft (sample));
+                for (size_t i = 1; i < dials.size(); ++i)
                     dials[i].setBounds (area.removeFromLeft (area.getWidth() / static_cast<int> (dials.size() - i)));
                 return;
             }
@@ -482,7 +534,9 @@ namespace ksh::ui
                 auto line = area.removeFromTop (area.getHeight() / (rows - row));
                 const int remaining = std::min (columns, static_cast<int> (dials.size()) - row * columns);
                 line = line.withSizeKeepingCentre (line.getWidth() * remaining / columns, line.getHeight());
-                for (int column = 0; column < remaining; ++column)
+                if (row == 0)
+                    placeSample (line.removeFromLeft (std::max (minimumSampleWidth, line.getWidth() / columns)));
+                for (int column = row == 0 ? 1 : 0; column < remaining; ++column)
                     dials[static_cast<size_t> (row * columns + column)].setBounds (line.removeFromLeft (line.getWidth() / (remaining - column)));
             }
         }
@@ -493,6 +547,42 @@ namespace ksh::ui
         }
 
     private:
+        struct SampleButton final : juce::TextButton
+        {
+            using juce::TextButton::TextButton;
+
+            juce::Colour accent;
+
+            void paintButton (juce::Graphics& g, bool hover, bool down) override
+            {
+                const auto bounds = getLocalBounds().toFloat();
+                // Move only the glyph toward the sample number, preserving the full tap target.
+                const float offset = (static_cast<float> (getParentWidth()) * 0.5f - getBounds().toFloat().getCentreX()) * 0.12f;
+                const auto centre = bounds.getCentre().translated (offset, 0.0f);
+                const float span = std::min (bounds.getWidth(), bounds.getHeight()) * 0.27f;
+                const float stroke = span * 0.22f;
+                g.setColour (!isEnabled() ? accent.withMultipliedAlpha (0.35f)
+                                         : accent.interpolatedWith (Palette::text, down ? 0.65f : hover ? 0.25f : 0.0f));
+                g.fillRoundedRectangle (juce::Rectangle<float> (span, stroke).withCentre (centre), stroke * 0.3f);
+                if (getButtonText() == "+")
+                    g.fillRoundedRectangle (juce::Rectangle<float> (stroke, span).withCentre (centre), stroke * 0.3f);
+            }
+        };
+
+        SampleButton previousSample { "-" }, nextSample { "+" };
+
+        void placeSample (juce::Rectangle<int> bounds)
+        {
+            auto& sample = dials.front();
+            sample.setBounds (bounds);
+            const int width = sample.sampleButtonWidth();
+            auto buttons = sample.getLocalBounds().withTrimmedTop (bounds.getHeight() < 100 ? 16 : 21);
+            buttons = buttons.withSizeKeepingCentre (bounds.getWidth(), std::min (width, buttons.getHeight()));
+            previousSample.setBounds (buttons.removeFromLeft (width));
+            nextSample.setBounds (buttons.removeFromRight (width));
+        }
+
+        ChoiceList moduleList { moduleSelector };
         int selectedModule = 0;
     };
 }

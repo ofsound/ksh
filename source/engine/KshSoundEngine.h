@@ -15,6 +15,23 @@ class SoundEngine
 public:
     static constexpr double tailSeconds = 26.0;
 
+    struct Waveform
+    {
+        struct Peak { float low = 0, high = 0; };
+        std::array<Peak, 512> peaks {};
+        double seconds = 0;
+    };
+    // Message-thread only. Never read a live voice or a mutable playback buffer.
+    static const Waveform& waveform (size_t index);
+    static double playbackSpeed (int semitones) { return std::exp2 (semitones / 12.0); }
+    static double decayGain (double remaining, int slope)
+    {
+        const double e = std::clamp (remaining, 0.0, 1.0);
+        const auto squared = e * e;
+        return slope == 1 ? e : slope == 2 ? squared * e
+             : slope == 3 ? squared * squared * squared : squared;
+    }
+
     // Decode once per audio sample rate, before entering the audio callback.
     void prepare (double sampleRate);
     void reset();
@@ -75,6 +92,8 @@ private:
         std::vector<float> delay;
         juce::SmoothedValue<float> delayAmount;
         Ladder ladder;
+        juce::dsp::StateVariableTPTFilter<float> peakFilter;
+        bool peakActive = false;
         juce::Reverb verb;
         void reset();
         void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&);

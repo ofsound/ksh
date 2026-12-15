@@ -6,6 +6,37 @@ namespace ksh
 {
 using P = MelodicPatch;
 
+void MelodicSynth::Envelope::configure (const P& parameters, double sampleRate)
+{
+    const auto step = [&] (P::Control control) { return static_cast<float> (1.0 / (sampleRate * parameters.seconds (control))); };
+    attackStep = step (P::attack);
+    decayStep = step (P::decay);
+    releaseStep = step (P::release);
+    sustain = static_cast<float> (parameters.values[P::sustain]) * 0.01f;
+    attackSlope = parameters.values[P::attackSlope];
+    decaySlope = parameters.values[P::decaySlope];
+    releaseSlope = parameters.values[P::releaseSlope];
+}
+
+float MelodicSynth::Envelope::getNextSample()
+{
+    if (stage == P::sustain) return value = sustain;
+    if (!isActive()) return 0;
+    progress = std::min (1.0f, progress + (stage == P::attack ? attackStep : stage == P::decay ? decayStep : releaseStep));
+    if (stage == P::attack)
+        value = P::curve (progress, attackSlope);
+    else if (stage == P::decay)
+        value = sustain + (1 - sustain) * P::curve (1 - progress, decaySlope);
+    else
+        value = releaseStart * P::curve (1 - progress, releaseSlope);
+    if (progress >= 1)
+    {
+        progress = 0;
+        stage = stage == P::attack ? P::decay : stage == P::decay ? P::sustain : P::count;
+    }
+    return value;
+}
+
 void MelodicSynth::prepare (double sampleRate)
 {
     rate = sampleRate;
@@ -19,7 +50,6 @@ void MelodicSynth::prepare (double sampleRate)
     ladder.prepare (rate, 2);
     for (auto& voice : voices)
     {
-        voice.envelope.setSampleRate (rate);
         for (auto& mode : voice.modes)
             mode.gain.reset (rate, 0.012);
     }
@@ -47,14 +77,8 @@ void MelodicSynth::reset()
 void MelodicSynth::configure (Voice& voice, bool start)
 {
     const auto& p = patch.values;
-    const auto time = [&] (size_t control, float maximum)
-    {
-        const float x = static_cast<float> (p[control]) * 0.01f;
-        return (control == P::attack ? 0.0005f : 0.002f) + maximum * x * x * x;
-    };
     if (start || !voice.envelope.isActive() || voice.held)
-        voice.envelope.setParameters ({ time (P::attack, 3), time (P::decay, 4),
-                                        static_cast<float> (p[P::sustain]) * 0.01f, time (P::release, 6) });
+        voice.envelope.configure (patch, rate);
 
     // Four noise-driven complex poles. Sample the spectral envelope at each
     // resonance so moving XY doesn't require a separate FFT for every note.

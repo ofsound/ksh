@@ -7797,7 +7797,9 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         REQUIRE_FALSE (popupCompletionPending());
         CHECK (audioSettingsOpens == (standalone ? 1 : 0));
     }
-    REQUIRE (footer.size() == (standalone ? 5 : 2));
+    // The standalone starter kit has only Sound tracks. The plug-in fixture starts with Notes.
+    CHECK (std::ranges::any_of (footer, [] (auto* button) { return button->getTitle() == "Melodic"; }) == !standalone);
+    REQUIRE (footer.size() == (standalone ? 5 : 3));
     std::sort (footer.begin(), footer.end(), [] (auto* a, auto* b) { return a->getX() < b->getX(); });
     CHECK (footerArtworkBounds (footer.back()->getBounds().toFloat()).toNearestInt().getRight() == editor.getWidth() - Layout::outerGutter);
     for (size_t i = 1; i < footer.size(); ++i)
@@ -8559,8 +8561,56 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     panel.dials[0].setValue (7, juce::sendNotificationSync);
     panel.dials[1].setValue (-7, juce::sendNotificationSync);
     panel.dials[2].setValue (45, juce::sendNotificationSync);
+    const auto useHistory = [&] (const char* title, int expectedDecay)
+    {
+        auto* button = chooserButton (editor, title);
+        REQUIRE (button != nullptr);
+        REQUIRE (button->isEnabled());
+        REQUIRE (editor.getComponentAt (editor.getLocalPoint (button, button->getLocalBounds().getCentre())) == button);
+        button->onClick();
+        REQUIRE (chooser->isVisible());
+        REQUIRE (panel.isVisible());
+        CHECK (juce::roundToInt (panel.dials[2].getValue()) == expectedDecay);
+    };
+    useHistory ("undo", 100);
+    useHistory ("redo", 45);
+    auto& decay = panel.dials[2];
+    REQUIRE (decay.getSliderStyle() == juce::Slider::RotaryHorizontalDrag);
+    const auto waveform = decay.decayBounds();
+    const auto decayPress = waveform.getCentre();
+    const auto dragDecay = [&] (float x)
+    {
+        const auto pos = waveform.getRelativePoint (x, 0.5f);
+        decay.mouseDrag (gridEvent (decay, pos, decayPress, juce::ModifierKeys::leftButtonModifier, true));
+    };
+    decay.mouseDown (gridEvent (decay, decayPress, decayPress, juce::ModifierKeys::leftButtonModifier));
+    dragDecay (0.25f);
+    const auto quarter = juce::roundToInt (decay.getValue());
+    dragDecay (0.75f);
+    const auto threeQuarters = juce::roundToInt (decay.getValue());
+    const auto duration = SoundEngine::waveform (7).seconds / SoundEngine::playbackSpeed (-7);
+    CHECK (TrackSound::Patch::decaySeconds (quarter) / duration == Catch::Approx (0.25).margin (0.01));
+    CHECK (TrackSound::Patch::decaySeconds (threeQuarters) / duration == Catch::Approx (0.75).margin (0.03));
+    dragDecay (1.0f);
+    decay.mouseUp (gridEvent (decay, waveform.getTopRight(), decayPress, 0, true));
+    CHECK (juce::roundToInt (decay.getValue()) == 100);
+    useHistory ("undo", 45);
+    panel.dials[2].chooseType (2);
+    panel.dials[3].chooseResonance (3);
+    CHECK (editor.controller.state.playback.channels[0].sound.slope == 2);
+    CHECK (editor.controller.state.playback.channels[0].sound.resonanceAmount == 3);
     CHECK (panel.moduleSelector.getButtonText() == "Kick");
-    panel.selectModule (1);
+    auto& selector = panel.moduleSelector;
+    CHECK (selector.getTriggeredOnMouseDown());
+    selector.onClick();
+    auto* list = dynamic_cast<ChoiceList*> (editor.getComponentAt (editor.getLocalPoint (&selector, juce::Point<int> (12, selector.getHeight() + 15))));
+    REQUIRE (list != nullptr);
+    capture ("module-list");
+    const auto pressModule = selector.getLocalBounds().toFloat().getCentre();
+    const auto snare = juce::Point<float> (12, static_cast<float> (selector.getHeight() + 63));
+    list->mouseDrag (gridEvent (selector, snare, pressModule, juce::ModifierKeys::leftButtonModifier, true));
+    list->mouseUp (gridEvent (selector, snare, pressModule, 0, true));
+    CHECK_FALSE (list->isVisible());
     CHECK (panel.moduleSelector.getButtonText() == "Snare");
     CHECK (juce::roundToInt (panel.dials[1].getValue()) == 0);
     CHECK (juce::roundToInt (panel.dials[2].getValue()) == 100);
@@ -8596,6 +8646,13 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     auto& drive = panel.dials[4];
     const auto dialImage = [&] { return drive.createComponentSnapshot (drive.getLocalBounds()); };
     const auto idleDial = dialImage();
+    drive.setValue (75, juce::dontSendNotification);
+    const auto colouredDial = dialImage();
+    drive.setValue (0, juce::dontSendNotification);
+    const int centreX = drive.getWidth() / 2;
+    const int centreY = (drive.getHeight() + (drive.getHeight() < 100 ? 16 : 21)) / 2;
+    for (int dx = -4; dx <= 4; ++dx)
+        CHECK (idleDial.getPixelAt (centreX + dx, centreY) == colouredDial.getPixelAt (centreX + dx, centreY));
     const auto point = drive.getLocalBounds().toFloat().getCentre();
     drive.mouseDown (gridEvent (drive, point, point, juce::ModifierKeys::leftButtonModifier));
     const auto pressedDial = dialImage();
@@ -8641,6 +8698,19 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     REQUIRE (toggle->isVisible());
     toggle->onClick();
     REQUIRE (moduleView->isVisible());
+    CHECK (moduleView->getY() == Layout::headerHeight);
+    auto* pattern = chooserButton (editor, "Select pattern 1");
+    REQUIRE (pattern);
+    CHECK (editor.getComponentAt (pattern->getBounds().getCentre()) == pattern);
+    auto* melodic = chooserButton (editor, "Melodic");
+    REQUIRE (melodic);
+    CHECK (melodic->getRight() == toggle->getX());
+    melodic->onClick();
+    CHECK (melodic->getToggleState());
+    CHECK (editor.getComponentAt (melodic->getBounds().getCentre()) == melodic);
+    melodic->onClick();
+    CHECK_FALSE (melodic->getToggleState());
+    CHECK (moduleView->isVisible());
     CHECK (toggle->getToggleState());
     CHECK (editor.getComponentAt (toggle->getBounds().getCentre()) == toggle);
     juce::Viewport* viewport = nullptr;
@@ -8662,19 +8732,15 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (rackUndo->isVisible());
     CHECK (moduleView->getComponentAt (rackUndo->getBounds().getCentre()) == rackUndo);
     CHECK (moduleView->getComponentAt (rackRedo->getBounds().getCentre()) == rackRedo);
+    fader->setValue (25, juce::sendNotificationSync);
     const auto centre = fader->getLocalBounds().toFloat().getCentre();
     fader->mouseDoubleClick (gridEvent (*fader, centre, centre, juce::ModifierKeys::leftButtonModifier, false, 2));
-    juce::TextEditor* entry = nullptr;
-    for (auto* child : fader->getChildren())
-        if (auto* field = dynamic_cast<juce::TextEditor*> (child)) entry = field;
-    REQUIRE (entry != nullptr);
-    entry->setText ("25%");
-    entry->onReturnKey();
-    CHECK (editor.controller.state.playback.channels[15].sound.level == 25);
-    rackUndo->onClick();
     CHECK (editor.controller.state.playback.channels[15].sound.level == 80);
-    rackRedo->onClick();
+    rackUndo->onClick();
     CHECK (editor.controller.state.playback.channels[15].sound.level == 25);
+    rackRedo->onClick();
+    CHECK (editor.controller.state.playback.channels[15].sound.level == 80);
+    rackUndo->onClick();
     CHECK (editor.controller.state.playback.channels[0].sound.level == 80);
     auto* pan = dynamic_cast<SoundDial*> (bank->getChildComponent (15)->getChildComponent (2));
     REQUIRE (pan != nullptr);
@@ -8698,6 +8764,32 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (pan->getRight() <= fader->getX());
     for (size_t i = 0; i < module->dials.size(); ++i)
         CHECK (module->dials[i].getName() == panel.dials[i].getName());
+    CHECK (chooserButton (*moduleView, "Done") == nullptr);
+    CHECK (chooserButton (*moduleView, "Melodic synth") == nullptr);
+    auto& sampleDial = module->dials[0];
+    auto* previousSample = chooserButton (sampleDial, "Previous sample");
+    auto* nextSample = chooserButton (sampleDial, "Next sample");
+    REQUIRE (previousSample != nullptr);
+    REQUIRE (nextSample != nullptr);
+    CHECK_FALSE (previousSample->isEnabled());
+    nextSample->onClick();
+    CHECK (editor.controller.state.playback.channels[15].sound.current().sampleIndex == 1);
+    CHECK (previousSample->isEnabled());
+    previousSample->onClick();
+    CHECK (editor.controller.state.playback.channels[15].sound.current().sampleIndex == 0);
+    const auto sampleCentre = sampleDial.getLocalBounds().toFloat().getCentre();
+    const auto dragUp = sampleCentre.translated (0, -40);
+    sampleDial.mouseDown (gridEvent (sampleDial, sampleCentre, sampleCentre, juce::ModifierKeys::leftButtonModifier));
+    sampleDial.mouseDrag (gridEvent (sampleDial, dragUp, sampleCentre, juce::ModifierKeys::leftButtonModifier, true));
+    sampleDial.mouseUp (gridEvent (sampleDial, dragUp, sampleCentre, 0, true));
+    CHECK (editor.controller.state.playback.channels[15].sound.current().sampleIndex > 0);
+    editor.controller.undo();
+    CHECK (editor.controller.state.playback.channels[15].sound.current().sampleIndex == 0);
+    CHECK (sampleDial.getWantsKeyboardFocus());
+    CHECK (sampleDial.keyPressed (juce::KeyPress (juce::KeyPress::upKey)));
+    CHECK (editor.controller.state.playback.channels[15].sound.current().sampleIndex == 1);
+    CHECK (sampleDial.keyPressed (juce::KeyPress (juce::KeyPress::downKey)));
+    CHECK (editor.controller.state.playback.channels[15].sound.current().sampleIndex == 0);
     module->dials[0].setValue (5, juce::sendNotificationSync);
     CHECK (module->moduleSelector.getButtonText() == "Hat");
     module->selectModule (1);
@@ -8835,6 +8927,8 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     capture ("horizontal-modules");
     auto* selectControls = dynamic_cast<GestureButton*> (chooserButton (*moduleView, "Select module controls"));
     REQUIRE (selectControls != nullptr);
+    REQUIRE (selectControls);
+    CHECK (editor.getComponentAt (editor.getLocalPoint (selectControls, selectControls->getLocalBounds().getCentre())) == selectControls);
     auto* firstPanel = dynamic_cast<SoundPanel*> (bank->getChildComponent (0)->getChildComponent (0));
     REQUIRE (firstPanel != nullptr);
     auto& driver = firstPanel->dials[4];
@@ -8990,6 +9084,9 @@ TEST_CASE ("Melodic presets keep metadata and reject duplicate or malformed file
     const auto file = temp.getFile();
     MelodicPreset sound { {}, "Night", "KSH", "A soft pad", "2026-12-01", "2026-12-14" };
     sound.patch.values[MelodicPatch::focus] = 94;
+    sound.patch.values[MelodicPatch::attackSlope] = -81;
+    sound.patch.values[MelodicPatch::decaySlope] = 43;
+    sound.patch.values[MelodicPatch::releaseSlope] = -39;
     const auto written = sound.write (file, false);
     INFO (written.getErrorMessage().toStdString());
     REQUIRE (written.wasOk());
@@ -9029,8 +9126,11 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     button->onClick();
     const auto before = editor.controller.state.playback.melodic;
     REQUIRE (before.enabled);
-    const auto start = juce::Point<float> (120, 130);
-    const auto end = juce::Point<float> (280, 170);
+    CHECK (view->getY() == (phone ? editor.layout.compactHeaderBottom() : Layout::headerHeight));
+    const auto xy = view->spectrumBounds();
+    CHECK (xy.getHeight() <= xy.getWidth());
+    const auto start = xy.getRelativePoint (0.25f, 0.25f);
+    const auto end = xy.getRelativePoint (0.85f, 0.75f);
     view->mouseDown (gridEvent (*view, start, start, juce::ModifierKeys::leftButtonModifier));
     view->mouseDrag (gridEvent (*view, end, start, juce::ModifierKeys::leftButtonModifier, true));
     view->mouseUp (gridEvent (*view, end, start, 0, true));
@@ -9039,6 +9139,53 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     CHECK (after.patch.values[1] != before.patch.values[1]);
     editor.controller.undo();
     CHECK (editor.controller.state.playback.melodic == before);
+    const auto box = view->envelopeBounds();
+    CHECK (box.getHeight() == Catch::Approx (xy.getHeight() * 0.5f));
+    const auto plot = box.reduced (21, 14).withTrimmedTop (box.getHeight() < 145 ? 0 : 23);
+    const auto drag = [&] (juce::Point<float> from, juce::Point<float> delta)
+    {
+        view->mouseDown (gridEvent (*view, from, from, juce::ModifierKeys::leftButtonModifier));
+        view->mouseDrag (gridEvent (*view, from + delta, from, juce::ModifierKeys::leftButtonModifier, true));
+        view->mouseUp (gridEvent (*view, from + delta, from, 0, true));
+    };
+    const auto& patch = editor.controller.state.playback.melodic.patch;
+    drag (plot.getRelativePoint (0.0292f, 0.0f), { 19, 0 });
+    CHECK (patch.values[MelodicPatch::attack] > before.patch.values[MelodicPatch::attack]);
+    CHECK (patch.values[MelodicPatch::decay] == before.patch.values[MelodicPatch::decay]);
+    editor.controller.undo();
+    drag (plot.getRelativePoint (0.7124f, 1.0f), { 18, -10 });
+    CHECK (patch.values[MelodicPatch::release] > before.patch.values[MelodicPatch::release]);
+    CHECK (patch.values[MelodicPatch::sustain] == before.patch.values[MelodicPatch::sustain]);
+    editor.controller.undo();
+    drag (plot.getRelativePoint (0.37f, 0.40f), { 15, -10 });
+    CHECK (patch.values[MelodicPatch::sustain] > before.patch.values[MelodicPatch::sustain]);
+    CHECK (patch.values[MelodicPatch::release] == before.patch.values[MelodicPatch::release]);
+    editor.controller.undo();
+    drag (plot.getRelativePoint (0.1481f, 0.40f), { 15, -14 });
+    CHECK (patch.values[MelodicPatch::decay] > before.patch.values[MelodicPatch::decay]);
+    CHECK (patch.values[MelodicPatch::sustain] > before.patch.values[MelodicPatch::sustain]);
+    editor.controller.undo();
+    CHECK (patch == before.patch);
+    for (auto [slope, x, y] : { std::tuple { MelodicPatch::attackSlope, 0.0146f, 0.5f },
+                                std::tuple { MelodicPatch::decaySlope, 0.08865f, 0.2f },
+                                std::tuple { MelodicPatch::releaseSlope, 0.65525f, 0.7f } })
+    {
+        drag (plot.getRelativePoint (x, y), { 0, -15 });
+        CHECK (patch.values[slope] > 0);
+        editor.controller.undo();
+        CHECK (patch == before.patch);
+    }
+    const auto slopeTab = juce::Point<float> (box.getCentreX() + 40, box.getBottom() + 36);
+    drag (slopeTab, {});
+    drag ({ box.getCentreX(), box.getBottom() + 77 }, { 0, -20 });
+    // Positive decay slope travels down faster, lowering the curve midpoint.
+    CHECK (patch.values[MelodicPatch::decaySlope] < 0);
+    editor.controller.undo();
+    drag (slopeTab.translated (-80, 0), {});
+    drag ({ box.getX() + box.getWidth() * 0.875f, box.getBottom() + 77 }, { 0, -20 });
+    CHECK (patch.values[MelodicPatch::release] > before.patch.values[MelodicPatch::release]);
+    editor.controller.undo();
+    CHECK (patch == before.patch);
     SoundDial* filter = nullptr;
     for (auto* child : view->getChildren())
         if (child->getTitle() == "Filter") filter = dynamic_cast<SoundDial*> (child);

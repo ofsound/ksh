@@ -19,20 +19,32 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    juce::Rectangle<float> envelopeBounds() const { return envelope; }
+    juce::Rectangle<float> spectrumBounds() const { return spectrum; }
     bool browsing() const { return browser.isVisible(); }
-    std::function<void()> togglePlay;
+    std::function<void(bool)> onVisibility;
 
 private:
     EditorController& controller;
     ProjectBrowser browser;
-    juce::TextButton power { "Melodic" }, play { "Play" }, undo, redo, presets, load { "Load" }, save { "Save" }, done { "Done" };
+    juce::TextButton power { "Melodic" }, undo, redo, presets, load { "Load" }, save { "Save" }, done { "Done" };
+    ChoiceList factoryList { presets };
     juce::TextButton solo { "Solo" };
     std::array<juce::TextButton, 4> pitchButtons;
     std::array<juce::Rectangle<int>, 2> pitchLabels;
-    std::array<SoundDial, 12> dials;
+    std::array<SoundDial, 8> dials;
+    juce::Rectangle<float> envelope, envelopeTabs, envelopeValues;
+    bool showingSlopes = false;
+    struct EnvelopeDrag
+    {
+        int pointer, handle;
+        MelodicPatch original;
+        bool readout;
+    };
+    std::optional<EnvelopeDrag> envelopeDrag;
+    void paintEnvelope (juce::Graphics&);
+    void editEnvelope (const juce::MouseEvent&);
     juce::Rectangle<float> spectrum;
-    std::array<juce::Rectangle<float>, 24> keyboard;
-    std::map<int, int> touches;
     std::optional<int> xyPointer;
     juce::File current, lastFolder;
     MelodicPreset selected;
@@ -40,7 +52,5 @@ private:
     void apply (MelodicSettings, const juce::String&);
     void factoryMenu();
     void browse (bool);
-    void updateKeys();
-    void releaseKeys();
 };
 }

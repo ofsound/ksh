@@ -2519,6 +2519,8 @@ namespace ksh::ui
         auto& track = tracks[static_cast<size_t> (channel)];
         const auto accent = Palette::channel (channel, controller.drumColors);
         track.label.setColour (juce::TextButton::textColourOffId, accent);
+        for (auto* button : { &track.liveMute, &track.liveSolo })
+            button->setColour (juce::TextButton::buttonOnColourId, accent);
         if (layout.phoneTrackControls)
             track.more.setColour (juce::TextButton::buttonOnColourId, accent);
         else
