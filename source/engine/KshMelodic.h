@@ -9,9 +9,9 @@ namespace ksh
 {
 struct MelodicPatch
 {
-    enum Control : size_t { tilt, focus, resonance, harmonics, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, count };
+    enum Control : size_t { tilt, focus, resonance, harmonics, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, driveType, reverbType, filterResonance, division, count };
     // Normalised integer controls keep project equality and undo exact.
-    std::array<int, count> values { 40, 62, 85, 56, 4, 43, 36, 41, 65, 14, 72 };
+    std::array<int, count> values { 40, 62, 85, 56, 4, 43, 36, 41, 65, 14, 72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3 };
     bool operator== (const MelodicPatch&) const = default;
     float seconds (Control stage) const
     {
@@ -35,13 +35,14 @@ struct MelodicPatch
     }
     static std::optional<MelodicPatch> parse (const nlohmann::json& data)
     {
-        if (!data.is_array() || (data.size() != count && data.size() != attackSlope && data.size() != filterType && data.size() != octaveShift))
+        if (!data.is_array() || (data.size() != count && data.size() != driveType && data.size() != attackSlope && data.size() != filterType && data.size() != octaveShift))
             return {};
         MelodicPatch patch;
         for (size_t i = 0; i < data.size(); ++i)
         {
-            const int limit = i == octaveShift ? 3 : i == semitones ? 12 : i == filterType ? 2 : 100;
-            const int minimum = i == octaveShift || i == semitones || i == filter || i >= attackSlope ? -limit : 0;
+            const int limit = i == octaveShift ? 3 : i == semitones ? 12 : i == division ? 5
+                            : i == filterResonance ? 4 : i == filterType || i == driveType || i == reverbType ? 2 : 100;
+            const int minimum = i == octaveShift || i == semitones || i == filter || (i >= attackSlope && i <= releaseSlope) ? -limit : 0;
             if (!data[i].is_number_integer() || data[i] < minimum || data[i] > limit)
                 return {};
             patch.values[i] = data[i].get<int>();

@@ -9093,6 +9093,10 @@ TEST_CASE ("Melodic presets keep metadata and reject duplicate or malformed file
     sound.patch.values[MelodicPatch::attackSlope] = -81;
     sound.patch.values[MelodicPatch::decaySlope] = 43;
     sound.patch.values[MelodicPatch::releaseSlope] = -39;
+    sound.patch.values[MelodicPatch::driveType] = 2;
+    sound.patch.values[MelodicPatch::reverbType] = 1;
+    sound.patch.values[MelodicPatch::filterResonance] = 4;
+    sound.patch.values[MelodicPatch::division] = 5;
     const auto written = sound.write (file, false);
     INFO (written.getErrorMessage().toStdString());
     REQUIRE (written.wasOk());
@@ -9134,7 +9138,7 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     REQUIRE (before.enabled);
     CHECK (view->getY() == (phone ? editor.layout.compactHeaderBottom() : Layout::headerHeight));
     const auto xy = view->spectrumBounds();
-    CHECK (xy.getHeight() <= xy.getWidth());
+    CHECK (xy.getHeight() == Catch::Approx (xy.getWidth()));
     const auto start = xy.getRelativePoint (0.25f, 0.25f);
     const auto end = xy.getRelativePoint (0.85f, 0.75f);
     view->mouseDown (gridEvent (*view, start, start, juce::ModifierKeys::leftButtonModifier));
@@ -9146,8 +9150,8 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     editor.controller.undo();
     CHECK (editor.controller.state.playback.melodic == before);
     const auto box = view->envelopeBounds();
-    CHECK (box.getHeight() == Catch::Approx (xy.getHeight() * 0.5f));
-    const auto plot = box.reduced (21, 14).withTrimmedTop (box.getHeight() < 145 ? 0 : 23);
+    CHECK (box.getHeight() >= xy.getHeight() * 0.5f);
+    const auto plot = box.reduced (21, 14);
     const auto drag = [&] (juce::Point<float> from, juce::Point<float> delta)
     {
         view->mouseDown (gridEvent (*view, from, from, juce::ModifierKeys::leftButtonModifier));
@@ -9181,28 +9185,52 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         editor.controller.undo();
         CHECK (patch == before.patch);
     }
-    const auto slopeTab = juce::Point<float> (box.getCentreX() + 40, box.getBottom() + 36);
-    drag (slopeTab, {});
-    drag ({ box.getCentreX(), box.getBottom() + 77 }, { 0, -20 });
-    // Positive decay slope travels down faster, lowering the curve midpoint.
-    CHECK (patch.values[MelodicPatch::decaySlope] < 0);
-    editor.controller.undo();
-    drag (slopeTab.translated (-80, 0), {});
-    drag ({ box.getX() + box.getWidth() * 0.875f, box.getBottom() + 77 }, { 0, -20 });
-    CHECK (patch.values[MelodicPatch::release] > before.patch.values[MelodicPatch::release]);
-    editor.controller.undo();
-    CHECK (patch == before.patch);
-    SoundDial* filter = nullptr;
-    for (auto* child : view->getChildren())
-        if (child->getTitle() == "Filter") filter = dynamic_cast<SoundDial*> (child);
-    REQUIRE ((filter && filter->chooseType));
-    filter->chooseType (1);
-    CHECK (editor.controller.state.playback.melodic.patch.values[MelodicPatch::filterType] == 1);
-    CHECK (filter->effectType == 1);
+    const auto values = view->envelopeValueBounds();
+    CHECK (values.getHeight() >= 42);
+    constexpr std::array stages { MelodicPatch::attack, MelodicPatch::decay, MelodicPatch::sustain, MelodicPatch::release };
+    for (size_t i = 0; i < stages.size(); ++i)
+    {
+        drag (values.getRelativePoint ((static_cast<float> (i) + 0.5f) / 4, 0.5f), { 0, -20 });
+        CHECK (patch.values[stages[i]] > before.patch.values[stages[i]]);
+        editor.controller.undo();
+        CHECK (patch == before.patch);
+    }
+    using P = MelodicPatch;
+    for (auto [title, key, choice] : { std::tuple { "Filter", P::filterType, 1 }, std::tuple { "Sat", P::driveType, 2 },
+                                      std::tuple { "Reverb", P::reverbType, 2 }, std::tuple { "Delay", P::division, 5 } })
+    {
+        SoundDial* dial = nullptr;
+        for (auto* child : view->getChildren())
+            if (child->getTitle() == title) dial = dynamic_cast<SoundDial*> (child);
+        REQUIRE ((dial && dial->chooseType));
+        CHECK (static_cast<float> (dial->getX()) >= xy.getRight());
+        dial->chooseType (choice);
+        CHECK (patch.values[key] == choice);
+        CHECK (dial->effectType == choice);
+        editor.controller.undo();
+        view->sync();
+        CHECK (patch == before.patch);
+        CHECK (dial->effectType == before.patch.values[key]);
+        if (key == P::filterType)
+        {
+            REQUIRE (dial->chooseResonance);
+            dial->chooseResonance (4);
+            CHECK (patch.values[P::filterResonance] == 4);
+            CHECK (patch.values[P::resonance] == before.patch.values[P::resonance]);
+            editor.controller.undo();
+            view->sync();
+        }
+    }
     auto* solo = chooserButton (*view, "Solo Melodic");
     auto* octave = chooserButton (*view, "Octave down");
     auto* semitone = chooserButton (*view, "Semitone up");
     REQUIRE ((solo && octave && semitone));
+    for (auto* control : { solo, octave, semitone })
+    {
+        CHECK (control->getY() == button->getY());
+        CHECK (control->getWidth() >= (phone ? 42 : Layout::touchTarget));
+        CHECK (control->getHeight() >= (phone ? 42 : Layout::touchTarget));
+    }
     solo->onClick();
     CHECK (processor.isMelodicSolo());
     octave->onClick();

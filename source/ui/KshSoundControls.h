@@ -81,6 +81,18 @@ namespace ksh::ui
             return control == TrackSound::drive ? TrackSound::driveNames : TrackSound::reverbNames;
         }
 
+        void syncEffect (int type, int resonance, juce::Colour colour)
+        {
+            setColour (juce::PopupMenu::highlightedTextColourId, colour);
+            effectType = type;
+            resonanceAmount = resonance;
+            auto description = juce::String (effectNames()[static_cast<size_t> (type)]);
+            if (control == TrackSound::decay) description += " slope. Drag up to lengthen or down to shorten the tail.";
+            if (control == TrackSound::filter)
+                description += " - Resonance: " + juce::String (TrackSound::resonanceNames[static_cast<size_t> (resonance)]);
+            setTooltip (description + " - Right-click or touch and hold to change. Double-click to reset.");
+        }
+
         std::function<void (int)> chooseType, chooseResonance;
         int resonanceAmount = 0;
         int effectType = 0;
@@ -197,7 +209,7 @@ namespace ksh::ui
             const bool bipolar = getMinimum() < 0;
             const auto label = control == TrackSound::tune ? (value > 0 ? "+" : "") + juce::String (value) + " st"
                              : control == TrackSound::decay ? decayLabel (value)
-                             : sample ? juce::String (value + 1).paddedLeft ('0', 2)
+                             : sample ? juce::String (value + 1)
                              : bipolar && value == 0 ? juce::String (control == TrackSound::pan ? "C" : "Off")
                              : bipolar ? juce::String (control == TrackSound::pan ? (value < 0 ? "L " : "R ") : (value < 0 ? "LP " : "HP ")) + juce::String (std::abs (value))
                              : juce::String (value) + "%";
@@ -230,13 +242,9 @@ namespace ksh::ui
             {
                 const auto number = area.reduced (static_cast<float> (sampleButtonWidth()), 0);
                 const auto type = font (std::min (24.0f, number.getWidth() * 0.50f), true);
-                // Gantari has proportional digits. Keep the tens and units in fixed slots.
-                const float slot = juce::GlyphArrangement::getStringWidth (type, "0") + type.getHeight() * 0.05f;
-                auto digits = number.withSizeKeepingCentre (2 * slot, number.getHeight());
-                g.setFont (type);
+                g.setFont (label.length() > 1 ? type.withExtraKerningFactor (0.05f) : type);
                 g.setColour (pressed ? Palette::text : accent);
-                g.drawText (label.substring (0, 1), digits.removeFromLeft (slot), juce::Justification::centred, false);
-                g.drawText (label.substring (1), digits, juce::Justification::centred, false);
+                g.drawText (label, number, juce::Justification::centred, false);
                 return;
             }
             const float sweep = moduleDial ? juce::MathConstants<float>::twoPi : juce::MathConstants<float>::pi * 1.5f;
@@ -524,18 +532,11 @@ namespace ksh::ui
                 auto& dial = dials[i];
                 if (dial.chooseType)
                 {
-                    dial.setColour (juce::PopupMenu::highlightedTextColourId, colour);
-                    dial.resonanceAmount = sound.resonanceAmount;
-                    dial.effectType = dial.control == TrackSound::decay ? sound.slope
+                    const auto type = dial.control == TrackSound::decay ? sound.slope
                                     : dial.control == TrackSound::filter ? sound.filterMode
                                     : dial.control == TrackSound::drive ? sound.driveMode
                                     : dial.control == TrackSound::delay ? sound.sync : sound.reverbMode;
-                    const auto names = dial.effectNames();
-                    auto description = juce::String (names[static_cast<size_t> (dial.effectType)]);
-                    if (dial.control == TrackSound::decay) description += " slope. Drag up to lengthen or down to shorten the tail.";
-                    if (dial.control == TrackSound::filter)
-                        description += " - Resonance: " + juce::String (TrackSound::resonanceNames[static_cast<size_t> (sound.resonanceAmount)]);
-                    dial.setTooltip (description + " - Right-click or touch and hold to change. Double-click to reset.");
+                    dial.syncEffect (type, sound.resonanceAmount, colour);
                 }
                 dials[i].accent = colour;
                 dials[i].setValue (values[i], juce::dontSendNotification);

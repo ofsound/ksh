@@ -126,21 +126,11 @@ void SoundEngine::prepare (double sampleRate)
     for (int i = 0; i < Constants::maxChannels; ++i)
     {
         auto& strip = strips[static_cast<size_t> (i)];
-        constexpr std::array times { 0.008, 0.013, 0.021, 0.034, 0.055 };
-        for (size_t tap = 0; tap < times.size(); ++tap)
-            strip.taps[tap] = static_cast<size_t> (sampleRate * times[tap]);
-        strip.reflections.resize (strip.taps.back() + 1);
-        strip.delayAmount.reset (sampleRate, 0.015);
-        strip.delay.resize (static_cast<size_t> (std::ceil (3.0 * sampleRate)) + 1);
-        juce::Reverb::Parameters params;
-        params.dryLevel = 0;
-        params.wetLevel = 0.4f;
-        strip.verb.setParameters (params);
-        strip.verb.setSampleRate (sampleRate);
+        strip.delay.prepare (sampleRate);
+        strip.verb.prepare (sampleRate);
         strip.limiterRelease = static_cast<float> (1.0 - std::exp (-1.0 / (0.050 * sampleRate)));
         strip.ladder.prepare (sampleRate, 1);
-        strip.peakFilter.prepare ({ sampleRate, 1, 1 });
-        strip.peakFilter.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
+        strip.peakFilter.prepare (sampleRate, 1);
     }
     preparedSampleRate = sampleRate;
 }
@@ -166,12 +156,11 @@ void SoundEngine::Block::mixUntil (int end)
 void SoundEngine::Strip::reset()
 {
     hits = {};
-    next = written = 0;
+    next = 0;
+    delay.reset();
     module = -1;
-    activeVerb = -1;
-    reflectionCursor = 0;
     ladder.clear();
-    peakActive = false;
+    peakFilter.reset();
     limiterGain = 1;
     verb.reset();
 }
@@ -270,26 +259,15 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
     const int classicTone = useLadder ? 0 : patch.tone;
     const float tone = static_cast<float> (classicTone) * 0.01f;
     const double cutoff = tone < 0 ? 20000.0 * std::pow (0.003, -tone) : 25.0 * std::pow (600.0, tone);
-    const bool peakEnabled = classicTone != 0 && resonance > 0;
-    if (peakEnabled)
-    {
-        if (!peakActive) peakFilter.reset();
-        peakFilter.setCutoffFrequency (static_cast<float> (std::min (cutoff, rate * 0.45)));
-        peakFilter.setResonance (0.7f + 3.5f * resonance);
-    }
-    peakActive = peakEnabled;
+    peakFilter.configure (rate, cutoff, classicTone != 0 ? resonance : 0.0f);
     const float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / rate));
     const float drive = static_cast<float> (patch.saturation) * 0.1f;
     const float gain = static_cast<float> (sound.level) / 80.0f;
     const float pan = static_cast<float> (sound.balance) * 0.01f;
     const float wet = static_cast<float> (sound.room) * 0.01f;
     const float send = static_cast<float> (sound.echo) * 0.01f;
-    if (written == 0)
-        delayAmount.setCurrentAndTargetValue (send);
-    else
-        delayAmount.setTargetValue (send);
-    const auto lag = static_cast<size_t> (std::max (1.0, std::round (rate * 60.0 / std::clamp (bpm, 20.0, 300.0)
-                                                   * TrackSound::beats[static_cast<size_t> (sound.sync)])));
+    delay.setSend (send);
+    const auto lag = soundEffects::delaySamples (rate, bpm, sound.sync);
     // Link both channels after pan so overload protection preserves the stereo image.
     const bool stereo = output.getNumChannels() > 1;
     const float maxLevel = gain * (stereo ? std::sqrt (1.0f + std::abs (pan)) : 1.0f);
@@ -324,13 +302,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
                 hit.low += alpha * (value - hit.low);
                 if (classicTone != 0)
                     value = classicTone < 0 ? hit.low : value - hit.low;
-                if (patch.saturation > 0)
-                {
-                    const float x = value * (1.0f + drive);
-                    const float shaped = sound.driveMode == 1 ? std::clamp (x, -1.0f, 1.0f)
-                                       : sound.driveMode == 2 ? std::remainder (x - 1.0f, 4.0f) : std::tanh (x);
-                    value = (sound.driveMode == 2 ? 1.0f - std::abs (shaped) : shaped) / (1.0f + 0.25f * drive);
-                }
+                value = soundEffects::saturate (value, drive, sound.driveMode);
                 dry[i] += value * hit.gain * static_cast<float> (decayGain (hit.envelope, sound.slope));
                 hit.envelope -= hit.fadeStep;
             }
@@ -339,46 +311,11 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         {
             auto& x = dry[i];
             if (useLadder) x = ladder.mono (x);
-            if (peakEnabled) x += resonance * 0.55f * peakFilter.processSample (0, x);
+            x = peakFilter.process (0, x);
             room[i] = x * wet;
-            const float amount = delayAmount.getNextValue();
-            if (amount > 0.0f)
-            {
-                // Keep the first repeat proportional. The tail opens up toward the top of the dial.
-                const float feedback = amount * (0.55f + 0.10f * amount);
-                const float echo = written < lag ? 0.0f : delay[(written - lag) % delay.size()];
-                delay[written++ % delay.size()] = x + echo * feedback;
-                x += amount * echo;
-            }
-            else
-                written = 0;
+            delay.process (&x, lag);
         }
-        const int mode = sound.room > 0 ? sound.reverbMode : -1;
-        if (mode != activeVerb)
-        {
-            verb.reset();
-            reflectionCursor = 0;
-            auto params = verb.getParameters();
-            params.roomSize = mode == 1 ? 0.88f : 0.5f;
-            params.damping = mode == 1 ? 0.28f : 0.5f;
-            verb.setParameters (params);
-            activeVerb = mode;
-        }
-        if (mode == 2)
-        {
-            constexpr std::array gains { 0.51f, -0.38f, 0.29f, 0.19f, -0.12f };
-            for (size_t i = 0; i < static_cast<size_t> (count); ++i)
-            {
-                reflections[reflectionCursor % reflections.size()] = room[i];
-                room[i] = 0;
-                for (size_t j = 0; j < taps.size(); ++j)
-                    if (reflectionCursor >= taps[j])
-                        room[i] += gains[j] * reflections[(reflectionCursor - taps[j]) % reflections.size()];
-                ++reflectionCursor;
-            }
-        }
-        else if (mode >= 0)
-            verb.processMono (room.data(), count);
+        verb.process (room.data(), nullptr, count, sound.room > 0 ? sound.reverbMode : -1);
         for (size_t i = 0; i < static_cast<size_t> (count); ++i)
         {
             constexpr float ceiling = 0.9885531f; // -0.1 dBFS sample peak, before the master sum.

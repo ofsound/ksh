@@ -2618,6 +2618,19 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
     ksh::MelodicSettings settings { true, {} };
     auto legacy = settings.json();
     auto& values = legacy["patch"];
+    for (auto [key, maximum] : { std::pair { P::driveType, 2 }, std::pair { P::reverbType, 2 },
+                                 std::pair { P::filterResonance, 4 }, std::pair { P::division, 5 } })
+    {
+        for (int invalid : { -1, maximum + 1 })
+        {
+            auto bad = legacy;
+            bad["patch"][key] = invalid;
+            CHECK_FALSE (ksh::MelodicSettings::parse (bad));
+        }
+    }
+    while (values.size() > P::driveType)
+        values.erase (values.size() - 1);
+    CHECK (ksh::MelodicSettings::parse (legacy) == settings);
     while (values.size() > P::attackSlope)
         values.erase (values.size() - 1);
     CHECK (ksh::MelodicSettings::parse (legacy) == settings);
@@ -2652,10 +2665,32 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
     render();
     CHECK (audio.getMagnitude (2000, 10000) < 1.0e-6f);
     CHECK (audio.getMagnitude (12000, 1000) > 0.001f);
+    p[P::division] = 1;
+    render();
+    CHECK (audio.getMagnitude (2000, 4000) < 1.0e-6f);
+    CHECK (audio.getMagnitude (6000, 1000) > 0.001f);
     p[P::delay] = 0;
     p[P::reverb] = 70;
     render();
     CHECK (audio.getMagnitude (2000, 10000) > 0.0001f);
+    p[P::reverbType] = 2;
+    render();
+    CHECK (audio.getMagnitude (2000, 1700) > 0.0001f);
+    CHECK (audio.getMagnitude (5000, 9000) < 1.0e-6f);
+    p[P::reverb] = 0;
+    p[P::drive] = 100;
+    const auto energy = [&] (P::Control key, int value)
+    {
+        p[key] = value;
+        render();
+        return audio.getRMSLevel (0, 0, 1000);
+    };
+    const auto soft = energy (P::driveType, 0);
+    const auto hard = energy (P::driveType, 1);
+    const auto fold = energy (P::driveType, 2);
+    CHECK (std::abs (soft - hard) > 1.0e-6f);
+    CHECK (std::abs (hard - fold) > 1.0e-6f);
+    CHECK (std::abs (energy (P::filterResonance, 4) - fold) > 1.0e-6f);
 }
 
 TEST_CASE ("Solo Melodic silences rack audio while generated notes still play", "[melodic][sound]")

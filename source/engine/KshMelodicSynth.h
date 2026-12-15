@@ -1,5 +1,6 @@
 #pragma once
 #include "KshLadder.h"
+#include "KshSoundEffects.h"
 #include "KshMelodic.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -57,13 +58,12 @@ private:
     MelodicPatch patch;
     juce::SmoothedValue<float> level, drive, width;
     using Stereo = std::array<float, 2>;
-    juce::SmoothedValue<float> lowPass, highPass, room, echo;
+    juce::SmoothedValue<float> lowPass, highPass, room;
     Stereo low {}, bass {};
     Ladder ladder;
-    juce::Reverb verb;
-    std::vector<Stereo> delayLine;
-    size_t written = 0;
-    bool roomActive = false;
+    soundEffects::Reverb<2> verb;
+    soundEffects::Delay<2> delay;
+    soundEffects::FilterPeak peakFilter;
     Stereo effects (Stereo, size_t lag);
     double rate = 48000;
     uint64_t age = 0;

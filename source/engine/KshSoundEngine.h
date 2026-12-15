@@ -1,5 +1,6 @@
 #pragma once
 #include "KshLadder.h"
+#include "KshSoundEffects.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -82,19 +83,13 @@ private:
             float low = 0;
         };
         std::array<Hit, 12> hits {};
-        size_t next = 0, written = 0;
-        int activeVerb = -1;
-        std::vector<float> reflections;
-        size_t reflectionCursor = 0;
-        std::array<size_t, 5> taps {};
+        size_t next = 0;
         int module = -1;
-        std::vector<float> delay;
-        juce::SmoothedValue<float> delayAmount;
+        soundEffects::Delay<1> delay;
+        soundEffects::Reverb<1> verb;
         Ladder ladder;
-        juce::dsp::StateVariableTPTFilter<float> peakFilter;
-        bool peakActive = false;
+        soundEffects::FilterPeak peakFilter;
         float limiterGain = 1, limiterRelease = 0;
-        juce::Reverb verb;
         void reset();
         void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&);
     };

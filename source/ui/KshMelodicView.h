@@ -16,10 +16,13 @@ public:
     void paint (juce::Graphics&) override;
     void visibilityChanged() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     juce::Rectangle<float> envelopeBounds() const { return envelope; }
+    juce::Rectangle<float> envelopeValueBounds() const { return envelopeValues; }
     juce::Rectangle<float> spectrumBounds() const { return spectrum; }
     bool browsing() const { return browser.isVisible(); }
     std::function<void(bool)> onVisibility;
@@ -33,8 +36,7 @@ private:
     std::array<juce::TextButton, 4> pitchButtons;
     std::array<juce::Rectangle<int>, 2> pitchLabels;
     std::array<SoundDial, 8> dials;
-    juce::Rectangle<float> envelope, envelopeTabs, envelopeValues;
-    bool showingSlopes = false;
+    juce::Rectangle<float> envelope, envelopeValues;
     struct EnvelopeDrag
     {
         int pointer, handle;
@@ -42,6 +44,7 @@ private:
         bool readout;
     };
     std::optional<EnvelopeDrag> envelopeDrag;
+    int hoveredNode = -1;
     void paintEnvelope (juce::Graphics&);
     void editEnvelope (const juce::MouseEvent&);
     juce::Rectangle<float> spectrum;

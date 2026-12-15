@@ -40,20 +40,16 @@ float MelodicSynth::Envelope::getNextSample()
 void MelodicSynth::prepare (double sampleRate)
 {
     rate = sampleRate;
-    delayLine.resize (static_cast<size_t> (std::ceil (rate * 1.5)) + 1);
-    juce::Reverb::Parameters params;
-    params.dryLevel = 0;
-    params.wetLevel = 0.4f;
-    params.roomSize = 0.74f;
-    verb.setParameters (params);
-    verb.setSampleRate (rate);
+    delay.prepare (rate);
+    verb.prepare (rate);
+    peakFilter.prepare (rate, 2);
     ladder.prepare (rate, 2);
     for (auto& voice : voices)
     {
         for (auto& mode : voice.modes)
             mode.gain.reset (rate, 0.012);
     }
-    for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &echo })
+    for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room })
         smoother->reset (rate, 0.012);
     reset();
 }
@@ -62,11 +58,11 @@ void MelodicSynth::reset()
 {
     for (auto& voice : voices)
         voice.envelope.reset();
-    if (roomActive) verb.reset();
-    roomActive = false;
+    verb.reset();
+    delay.reset();
+    peakFilter.reset();
     ladder.clear();
     low = bass = {};
-    written = 0;
     age = keys = 0;
     pedal.fill (false);
     bend.fill (0);
@@ -179,37 +175,15 @@ MelodicSynth::Stereo MelodicSynth::effects (Stereo sample, size_t lag)
         {
             low[i] += lp * (sample[i] - low[i]);
             bass[i] += hp * (low[i] - bass[i]);
-            sample[i] = low[i] - (hp > 0 ? bass[i] : 0);
+            sample[i] = peakFilter.process (static_cast<int> (i), low[i] - (hp > 0 ? bass[i] : 0));
             if (hp <= 0) bass[i] = 0;
         }
     }
     const float wet = room.getNextValue();
-    Stereo tail {};
-    if (wet > 0)
-    {
-        tail = sample;
-        verb.processStereo (&tail[0], &tail[1], 1);
-        roomActive = true;
-    }
-    else if (roomActive)
-    {
-        verb.reset();
-        roomActive = false;
-    }
-    const float amount = echo.getNextValue();
-    if (amount > 0)
-    {
-        const auto repeat = written < lag ? Stereo {} : delayLine[(written - lag) % delayLine.size()];
-        auto& next = delayLine[written++ % delayLine.size()];
-        for (size_t i = 0; i < 2; ++i)
-        {
-            next[i] = sample[i] + repeat[i] * amount * 0.55f;
-            sample[i] += amount * repeat[i];
-        }
-    }
-    else
-        written = 0;
-    return { sample[0] + wet * tail[0], sample[1] + wet * tail[1] };
+    Stereo tail { wet * sample[0], wet * sample[1] };
+    verb.process (&tail[0], &tail[1], 1, wet > 0 ? patch.values[P::reverbType] : -1);
+    delay.process (sample.data(), lag);
+    return { sample[0] + tail[0], sample[1] + tail[1] };
 }
 
 void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettings& settings,
@@ -226,20 +200,23 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         patch = settings.patch;
         level.setTargetValue (static_cast<float> (patch.values[P::level]) * 0.0015f);
         width.setTargetValue (static_cast<float> (patch.values[P::width]) * 0.01f);
-        drive.setTargetValue (1 + static_cast<float> (patch.values[P::drive]) * 0.045f);
+        drive.setTargetValue (static_cast<float> (patch.values[P::drive]) * 0.1f);
         const auto coefficient = [this] (double hz)
         {
             return static_cast<float> (1 - std::exp (-juce::MathConstants<double>::twoPi * hz / rate));
         };
-        const bool useLadder = ladder.configure (patch.values[P::filterType], patch.values[P::filter], rate);
+        const float resonance = static_cast<float> (patch.values[P::filterResonance]) / 4;
+        const bool useLadder = ladder.configure (patch.values[P::filterType], patch.values[P::filter], rate, 0.22f + 0.66f * resonance);
         if (useLadder) low = bass = {};
         const double tone = useLadder ? 0 : patch.values[P::filter] * 0.01;
-        lowPass.setTargetValue (tone < 0 ? coefficient (20000 * std::pow (0.003, -tone)) : 1.0f);
-        highPass.setTargetValue (tone > 0 ? coefficient (25 * std::pow (600.0, tone)) : 0.0f);
+        const double cutoff = tone < 0 ? 20000 * std::pow (0.003, -tone) : 25 * std::pow (600.0, tone);
+        peakFilter.configure (rate, cutoff, !useLadder && patch.values[P::filter] != 0 ? resonance : 0.0f);
+        lowPass.setTargetValue (tone < 0 ? coefficient (cutoff) : 1.0f);
+        highPass.setTargetValue (tone > 0 ? coefficient (cutoff) : 0.0f);
         room.setTargetValue (static_cast<float> (patch.values[P::reverb]) * 0.01f);
-        echo.setTargetValue (static_cast<float> (patch.values[P::delay]) * 0.01f);
+        delay.setSend (static_cast<float> (patch.values[P::delay]) * 0.01f);
         if (!active)
-            for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &echo })
+            for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room })
                 smoother->setCurrentAndTargetValue (smoother->getTargetValue());
         for (auto& voice : voices)
             if (voice.envelope.isActive())
@@ -255,8 +232,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
     keys = nextKeys;
     auto* left = output.getWritePointer (0);
     auto* right = output.getNumChannels() > 1 ? output.getWritePointer (1) : nullptr;
-    // Eighth-note delay. Keep processing sends after the final voice ends.
-    const auto lag = static_cast<size_t> (std::round (rate * 30 / std::clamp (bpm, 20.0, 300.0)));
+    const auto lag = soundEffects::delaySamples (rate, bpm, patch.values[P::division]);
     int position = 0;
     const auto mix = [&] (int end)
     {
@@ -291,7 +267,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             }
             const float gain = level.getNextValue(), saturation = drive.getNextValue();
             side *= width.getNextValue();
-            const auto shape = [=] (float sample) { return 4 * std::tanh (sample * saturation * 0.25f); };
+            const auto shape = [this, saturation] (float sample) { return soundEffects::saturate (sample, saturation, patch.values[P::driveType]); };
             const auto frame = effects ({ shape (mid - side), shape (mid + side) }, lag);
             left[position] += gain * (right ? frame[0] : (frame[0] + frame[1]) * 0.5f);
             if (right)
