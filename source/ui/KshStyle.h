@@ -1025,6 +1025,8 @@ namespace ksh::ui
             }
             if (b.getProperties().contains ("dropdown"))
             {
+                if (static_cast<bool> (b.getProperties()["rackSelector"]))
+                    r = r.reduced (1);
                 controlSurface (g, r, down || b.getToggleState(), hover);
                 if (b.getProperties().contains ("moduleSelector"))
                 {

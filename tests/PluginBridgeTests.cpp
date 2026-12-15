@@ -2306,6 +2306,36 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK (restored.sound.balance == -100);
 }
 
+TEST_CASE ("Drum tracks limit overlapping hits after effects and pan before summing", "[plugin][sound]")
+{
+    using S = ksh::TrackSound;
+    ksh::SoundEngine synth;
+    synth.prepare (48000);
+    auto state = std::make_unique<ksh::PlaybackSnapshot>();
+    for (int tracks : { 1, 2 })
+    {
+        synth.reset();
+        juce::AudioBuffer<float> audio (2, 24000);
+        audio.clear();
+        ksh::SoundEngine::Block block (synth, audio, *state, 120);
+        for (int i = 0; i < tracks; ++i)
+        {
+            auto& sound = state->channels[static_cast<size_t> (i)].sound;
+            sound.set (S::module, 0);
+            sound.set (S::volume, 100);
+            sound.set (S::pan, -60);
+            sound.set (S::delay, 100);
+            sound.set (S::reverb, 100);
+            for (int hit = 0; hit < 12; ++hit) block.triggerSound (i, 0, 127);
+        }
+        block.finish();
+        const auto peaks = synth.takeActivity (0).peaks;
+        CHECK (peaks[0] == Catch::Approx (0.9885531f).margin (0.00001f));
+        CHECK (peaks[1] == Catch::Approx (0.5f * peaks[0]));
+        CHECK (audio.getMagnitude (0, 0, audio.getNumSamples()) == Catch::Approx (peaks[0] * static_cast<float> (tracks)));
+    }
+}
+
 TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "[plugin][sound]")
 {
     using S = ksh::TrackSound;

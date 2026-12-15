@@ -8575,26 +8575,31 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     useHistory ("undo", 100);
     useHistory ("redo", 45);
     auto& decay = panel.dials[2];
-    REQUIRE (decay.getSliderStyle() == juce::Slider::RotaryHorizontalDrag);
-    const auto waveform = decay.decayBounds();
-    const auto decayPress = waveform.getCentre();
-    const auto dragDecay = [&] (float x)
+    REQUIRE (decay.getSliderStyle() == juce::Slider::RotaryVerticalDrag);
+    const auto decayPress = decay.decayBounds().getCentre();
+    const auto dragDecay = [&] (float x, float y)
     {
-        const auto pos = waveform.getRelativePoint (x, 0.5f);
+        const auto pos = decayPress.translated (x, y);
         decay.mouseDrag (gridEvent (decay, pos, decayPress, juce::ModifierKeys::leftButtonModifier, true));
     };
     decay.mouseDown (gridEvent (decay, decayPress, decayPress, juce::ModifierKeys::leftButtonModifier));
-    dragDecay (0.25f);
-    const auto quarter = juce::roundToInt (decay.getValue());
-    dragDecay (0.75f);
-    const auto threeQuarters = juce::roundToInt (decay.getValue());
-    const auto duration = SoundEngine::waveform (7).seconds / SoundEngine::playbackSpeed (-7);
-    CHECK (TrackSound::Patch::decaySeconds (quarter) / duration == Catch::Approx (0.25).margin (0.01));
-    CHECK (TrackSound::Patch::decaySeconds (threeQuarters) / duration == Catch::Approx (0.75).margin (0.03));
-    dragDecay (1.0f);
-    decay.mouseUp (gridEvent (decay, waveform.getTopRight(), decayPress, 0, true));
-    CHECK (juce::roundToInt (decay.getValue()) == 100);
+    dragDecay (35, 0);
+    CHECK (juce::roundToInt (decay.getValue()) == 45);
+    dragDecay (0, 45);
+    CHECK (decay.getValue() < 45);
+    dragDecay (0, -45);
+    CHECK (decay.getValue() > 45);
+    decay.mouseUp (gridEvent (decay, decayPress.translated (0, -45), decayPress, 0, true));
     useHistory ("undo", 45);
+    auto* soundSolo = chooserButton (*chooser, "Solo sound track");
+    REQUIRE (soundSolo != nullptr);
+    CHECK (editor.getComponentAt (editor.getLocalPoint (soundSolo, soundSolo->getLocalBounds().getCentre())) == soundSolo);
+    soundSolo->onClick();
+    CHECK (editor.controller.soloedChannels().test (0));
+    CHECK (soundSolo->getToggleState());
+    REQUIRE (chooser->isVisible());
+    soundSolo->onClick();
+    CHECK (editor.controller.soloedChannels().none());
     panel.dials[2].chooseType (2);
     panel.dials[3].chooseResonance (3);
     CHECK (editor.controller.state.playback.channels[0].sound.slope == 2);
@@ -8661,12 +8666,13 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     chooser->updateSoundActivity (false, 1000 + EditorController::sourceFlashDurationMs);
     drive.mouseUp (gridEvent (drive, point, point, 0));
     const auto releasedDial = dialImage();
+    const int labelBottom = drive.artworkBounds().toNearestInt().getY() + (drive.getHeight() < 100 ? 16 : 21);
     int labelChanges = 0, faceChanges = 0, releaseChanges = 0;
     for (int y = 0; y < idleDial.getHeight(); ++y)
         for (int x = 0; x < idleDial.getWidth(); ++x)
         {
             if (idleDial.getPixelAt (x, y) != pressedDial.getPixelAt (x, y))
-                ++(y < 24 ? labelChanges : faceChanges);
+                ++(y < labelBottom ? labelChanges : faceChanges);
             if (idleDial.getPixelAt (x, y) != releasedDial.getPixelAt (x, y))
                 ++releaseChanges;
         }

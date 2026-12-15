@@ -5,6 +5,42 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+TEST_CASE ("Standalone relaunch restores the session without starting playback", "[standalone-midi][transport]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    auto plugin = std::make_unique<PluginProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    plugin->setStandaloneTempoBpm (137.0);
+    plugin->setStandaloneTransportPlaying (true);
+    juce::MemoryBlock saved;
+    plugin->getStateInformation (saved);
+    REQUIRE (plugin->isStandaloneTransportPlaying());
+    auto session = nlohmann::json::parse (saved.toString().toStdString());
+    CHECK (session.at ("standaloneTransportPlaying") == 0);
+    bool openProject = false;
+    SECTION ("Current session") {}
+    SECTION ("Legacy numeric flag") { session["standaloneTransportPlaying"] = 1; }
+    SECTION ("Legacy boolean flag") { session["standaloneTransportPlaying"] = true; }
+
+    SECTION ("Launching directly from a project saved during playback")
+    {
+        session = plugin->enginePersistenceState();
+        REQUIRE (session.at ("standaloneTransportPlaying") == 1);
+        openProject = true;
+    }
+    const auto data = session.dump();
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    plugin = std::make_unique<PluginProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    if (openProject)
+        REQUIRE (plugin->loadStateFromData (data.data(), static_cast<int> (data.size())));
+    else
+        plugin->setStateInformation (data.data(), static_cast<int> (data.size()));
+    CHECK (plugin->getStandaloneTempoBpm() == Catch::Approx (137.0));
+    CHECK_FALSE (plugin->isStandaloneTransportPlaying());
+    CHECK_FALSE (plugin->isStandaloneLaunchPending());
+}
+
 TEST_CASE ("A missing preferred MIDI destination is eligible again when its identifier returns", "[standalone-midi][routing]")
 {
     const juce::String preferred = "saved-id";

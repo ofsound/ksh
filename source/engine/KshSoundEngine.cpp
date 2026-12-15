@@ -79,19 +79,15 @@ const SoundEngine::Waveform& SoundEngine::waveform (size_t index)
 {
     static std::array<Waveform, TrackSound::names.size() * 10> cache;
     auto& preview = cache[index];
-    if (preview.seconds > 0) return preview;
-    juce::AudioBuffer<float> data;
-    const double rate = decodeSample (index, data);
-    if (rate <= 0) return preview;
-    const auto length = static_cast<size_t> (data.getNumSamples());
-    preview.seconds = static_cast<double> (length) / rate;
-    const auto* input = data.getReadPointer (0);
-    for (size_t i = 0; i < preview.peaks.size(); ++i)
+    if (preview.samples.empty())
     {
-        const auto first = i * length / preview.peaks.size();
-        const auto end = std::max (first + 1, (i + 1) * length / preview.peaks.size());
-        const auto [lo, hi] = std::minmax_element (input + first, input + end);
-        preview.peaks[i] = { *lo, *hi };
+        juce::AudioBuffer<float> data;
+        preview.sampleRate = decodeSample (index, data);
+        if (preview.sampleRate > 0)
+        {
+            const auto* input = data.getReadPointer (0);
+            preview.samples.assign (input, input + data.getNumSamples());
+        }
     }
     return preview;
 }
@@ -141,6 +137,7 @@ void SoundEngine::prepare (double sampleRate)
         params.wetLevel = 0.4f;
         strip.verb.setParameters (params);
         strip.verb.setSampleRate (sampleRate);
+        strip.limiterRelease = static_cast<float> (1.0 - std::exp (-1.0 / (0.050 * sampleRate)));
         strip.ladder.prepare (sampleRate, 1);
         strip.peakFilter.prepare ({ sampleRate, 1, 1 });
         strip.peakFilter.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
@@ -175,6 +172,7 @@ void SoundEngine::Strip::reset()
     reflectionCursor = 0;
     ladder.clear();
     peakActive = false;
+    limiterGain = 1;
     verb.reset();
 }
 
@@ -292,6 +290,9 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         delayAmount.setTargetValue (send);
     const auto lag = static_cast<size_t> (std::max (1.0, std::round (rate * 60.0 / std::clamp (bpm, 20.0, 300.0)
                                                    * TrackSound::beats[static_cast<size_t> (sound.sync)])));
+    // Link both channels after pan so overload protection preserves the stereo image.
+    const bool stereo = output.getNumChannels() > 1;
+    const float maxLevel = gain * (stereo ? std::sqrt (1.0f + std::abs (pan)) : 1.0f);
     std::array<float, 256> dry, room;
     while (frames > 0)
     {
@@ -378,13 +379,22 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         }
         else if (mode >= 0)
             verb.processMono (room.data(), count);
+        for (size_t i = 0; i < static_cast<size_t> (count); ++i)
+        {
+            constexpr float ceiling = 0.9885531f; // -0.1 dBFS sample peak, before the master sum.
+            const float mixed = dry[i] + room[i];
+            const float peak = std::abs (mixed) * maxLevel;
+            const float limit = peak > ceiling ? ceiling / peak : 1.0f;
+            limiterGain = std::min (limit, limiterGain + (1.0f - limiterGain) * limiterRelease);
+            dry[i] = mixed * limiterGain;
+        }
         for (int ch = 0; ch < std::min (2, output.getNumChannels()); ++ch)
         {
             const float level = gain * (output.getNumChannels() == 1 ? 1.0f : std::sqrt (1.0f + (ch == 0 ? -pan : pan)));
             auto* dest = output.getWritePointer (ch, start);
             for (size_t i = 0; i < static_cast<size_t> (count); ++i)
             {
-                const float value = level * (dry[i] + room[i]);
+                const float value = level * dry[i];
                 dest[i] += value;
                 auto& peak = activity.peaks[static_cast<size_t> (ch)];
                 peak = std::max (peak, std::abs (value));

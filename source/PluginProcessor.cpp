@@ -1647,8 +1647,12 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
         state = persistenceStateLocked (!hasStandaloneTransport());
         if (isScaleLocked())
             state["scaleLocked"] = true;
-        if (hasStandaloneTransport() && isDocumentModified())
-            state["standaloneDocumentModified"] = true;
+        if (hasStandaloneTransport())
+        {
+            state["standaloneTransportPlaying"] = 0;
+            if (isDocumentModified())
+                state["standaloneDocumentModified"] = true;
+        }
     }
     const auto jsonText = state.dump();
     destData.replaceAll (jsonText.data(), jsonText.size());
@@ -1831,12 +1835,14 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         publishPlaybackSnapshotLocked();
     }
 
+    // Opening a project can also launch the app. A saved transport flag may
+    // stop playback on a project switch, but must never initiate playback.
     if (const auto playing = payload->find ("standaloneTransportPlaying");
-        !recovering && playing != payload->end() && (playing->is_boolean() || playing->is_number()))
+        !isHostState && !recovering && playing != payload->end() && (playing->is_boolean() || playing->is_number()))
     {
         const bool shouldPlay = playing->is_boolean() ? playing->get<bool>() : playing->get<int>() != 0;
-        if (hasStandaloneTransport())
-            setStandaloneTransportPlaying (shouldPlay, false);
+        if (!shouldPlay && hasStandaloneTransport())
+            setStandaloneTransportPlaying (false, false);
     }
 
     currentStepForUi.store (0, std::memory_order_relaxed);

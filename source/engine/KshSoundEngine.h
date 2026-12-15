@@ -17,9 +17,8 @@ public:
 
     struct Waveform
     {
-        struct Peak { float low = 0, high = 0; };
-        std::array<Peak, 512> peaks {};
-        double seconds = 0;
+        std::vector<float> samples;
+        double sampleRate = 0;
     };
     // Message-thread only. Never read a live voice or a mutable playback buffer.
     static const Waveform& waveform (size_t index);
@@ -94,6 +93,7 @@ private:
         Ladder ladder;
         juce::dsp::StateVariableTPTFilter<float> peakFilter;
         bool peakActive = false;
+        float limiterGain = 1, limiterRelease = 0;
         juce::Reverb verb;
         void reset();
         void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&);

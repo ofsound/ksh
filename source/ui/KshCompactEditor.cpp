@@ -1466,8 +1466,9 @@ namespace ksh::ui
                 visible.push_back (&channelOverlay);
 
                 auto content = getLocalArea (&channelOverlay, channelOverlay.card).reduced (14, 12);
-                auto settingsArea = content.removeFromLeft (192);
-                content.removeFromLeft (16);
+                const bool soundStrip = phoneChooser && controller.state.playback.channels[static_cast<size_t> (selectedChannel)].sound.enabled;
+                auto settingsArea = soundStrip ? content.removeFromBottom (64) : content.removeFromLeft (192);
+                if (!soundStrip) content.removeFromLeft (16);
                 if (phoneChooser)
                 {
                     noteChooser.setMenuArea (content);
@@ -1478,6 +1479,22 @@ namespace ksh::ui
                     place (component, bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight());
                     component.toFront (false);
                 };
+                if (soundStrip)
+                {
+                    auto top = content.reduced (14, 0).removeFromTop (42);
+                    channelClear.setEnabled (controller.source() >= 0);
+                    placeControl (channelClear, top.removeFromRight (114));
+                    top.removeFromRight (8);
+                    placeControl (channelSolo, top.removeFromRight (std::min (150, top.getWidth() - 220)));
+                    settingsArea = settingsArea.reduced (14, 0);
+                    auto direction = settingsArea.removeFromRight (settingsArea.getWidth() / 3);
+                    channelOverlay.playModeLabel = channelOverlay.getLocalArea (this, direction.removeFromTop (20));
+                    placeControl (channelDirection, direction);
+                    placeControl (loopStart, settingsArea.removeFromLeft (settingsArea.getWidth() / 2).withTrimmedRight (10));
+                    placeControl (loopLength, settingsArea.withTrimmedRight (10));
+                    finish();
+                    return;
+                }
                 auto loop = settingsArea.removeFromTop (58);
                 placeControl (loopStart, loop.removeFromLeft (loop.getWidth() / 2).withTrimmedRight (4));
                 placeControl (loopLength, loop.withTrimmedLeft (4));

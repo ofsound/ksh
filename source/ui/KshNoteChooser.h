@@ -99,6 +99,9 @@ namespace ksh::ui
             clearTrack.setTitle ("Clear track");
             clearTrack.setTooltip ("Double-tap to clear this track");
             addChildComponent (soundPanel);
+            addChildComponent (soundSolo);
+            soundSolo.setTitle ("Solo sound track");
+            soundSolo.setToggleable (true);
             soundMode.setTitle ("Sound mode");
             soundMode.onClick = [this] { soundPanel.change (TrackSound::module, sound.selected); };
             noteMode.setTitle ("Note mode");
@@ -156,7 +159,7 @@ namespace ksh::ui
         std::function<void (int)> onChoose, onNavigate;
         std::function<void (bool, int, int)> onControllerChange;
         std::function<void()> onDismiss;
-        juce::TextButton clearTrack { "Clear Track" };
+        juce::TextButton clearTrack { "Clear Track" }, soundSolo { "Solo" };
         ClearFlash clearFlash { clearTrack };
         SoundPanel soundPanel { SoundPanel::Mode::singleTrack };
         void updateSoundActivity (bool hit, double now)
@@ -171,6 +174,7 @@ namespace ksh::ui
         {
             if (isColourSpecified (juce::TextButton::buttonOnColourId) && findColour (juce::TextButton::buttonOnColourId) == colour)
                 return;
+            soundSolo.setColour (juce::TextButton::buttonOnColourId, colour);
             soundPanel.sync (sound, colour);
             setColour (juce::TextButton::buttonOnColourId, colour);
             repaint();
@@ -350,6 +354,8 @@ namespace ksh::ui
             noteMode.setBounds (modeBounds.withWidth (std::min (modeBounds.getWidth(), segmentWidth + 1)));
             ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth).withWidth (segmentWidth));
             soundMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth * 2 + 4));
+            soundSolo.setVisible (sound.enabled && !menuPage);
+            soundSolo.setBounds (modeBounds.withX (modeBounds.getRight() + 10).withWidth (80));
             clearTrack.setBounds (modeBounds.withRight (panel.getRight()).withLeft (panel.getRight() - 132));
             soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.reduced (0, 12));
             const int controlsWidth = std::min (304, content.getWidth());

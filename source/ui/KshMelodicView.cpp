@@ -537,7 +537,8 @@ void MelodicView::paint (juce::Graphics& g)
               pitchLabels[i].toFloat(), 15, value ? accent : Palette::text, true);
     }
     const auto point = spectrum.getRelativePoint (static_cast<float> (p[Patch::tilt]) / 100, 1 - static_cast<float> (p[Patch::focus]) / 100);
-    g.setGradientFill (juce::ColourGradient (Palette::app.interpolatedWith (accent, 0.32f), point, Palette::app,
+    constexpr float glowScale = 0.30f;
+    g.setGradientFill (juce::ColourGradient (Palette::app.interpolatedWith (accent, 0.32f * glowScale), point, Palette::app,
                                               point.translated (spectrum.getWidth() * 0.62f, 0), true));
     g.fillRoundedRectangle (spectrum, 10);
     g.setColour (accent.withAlpha (0.35f));
@@ -566,14 +567,8 @@ void MelodicView::paint (juce::Graphics& g)
     curve.closeSubPath();
     g.setColour (accent.withAlpha (0.09f));
     g.fillPath (curve);
-    auto labelsArea = spectrum.reduced (12, 5);
-    text (g, "Spectrum XY", labelsArea.removeFromTop (22), 17, Palette::text, true, juce::Justification::centredLeft);
-    text (g, "Focus", labelsArea.withHeight (18), 14, Palette::muted, true);
-    auto bottom = labelsArea.removeFromBottom (20);
-    text (g, "Scoop", bottom, 14, Palette::muted, true);
-    text (g, "Dark", bottom, 14, Palette::text, true, juce::Justification::centredLeft);
-    text (g, "Bright", bottom, 14, Palette::text, true, juce::Justification::centredRight);
-    g.setColour (accent.withAlpha (0.25f));
+    text (g, "Noise Spectrum", spectrum.reduced (12, 5).withHeight (22), 17, Palette::text, true, juce::Justification::centredLeft);
+    g.setColour (accent.withAlpha (0.25f * glowScale));
     g.fillEllipse (spectrum.withSizeKeepingCentre (32, 32).withCentre (point));
     g.setColour (accent);
     g.fillEllipse (spectrum.withSizeKeepingCentre (18, 18).withCentre (point));
@@ -599,7 +594,7 @@ void MelodicView::mouseDown (const juce::MouseEvent& e)
         controller.finishWheelEdit();
         if (xyPointer || controller.editing()) return;
         xyPointer = e.source.getIndex();
-        controller.begin ("Spectrum XY");
+        controller.begin ("Noise Spectrum");
     }
     mouseDrag (e);
 }
@@ -617,7 +612,7 @@ void MelodicView::mouseDrag (const juce::MouseEvent& e)
         auto& p = settings.patch.values;
         p[Patch::tilt] = std::clamp (juce::roundToInt (100 * (e.position.x - spectrum.getX()) / spectrum.getWidth()), 0, 100);
         p[Patch::focus] = std::clamp (juce::roundToInt (100 * (spectrum.getBottom() - e.position.y) / spectrum.getHeight()), 0, 100);
-        apply (settings, "Spectrum XY");
+        apply (settings, "Noise Spectrum");
     }
 }
 

@@ -26,22 +26,14 @@ namespace ksh::ui
             } preview;
             SoundDial level, pan;
             TrackPlaybackButton mute { "M" }, solo { "S" };
-            juce::String title;
+            juce::Path number;
             static constexpr int identitySize = 76;
             std::unique_ptr<SoundPanel> panel;
-            std::array<float, 2> levels {};
             SoundHitPulse pulse;
 
             void update (SoundEngine::Activity activity)
             {
-                const auto previous = levels;
-                const bool changed = pulse.update (activity.noteOn, juce::Time::getMillisecondCounterHiRes());
-                for (size_t ch = 0; ch < levels.size(); ++ch)
-                {
-                    const float db = juce::Decibels::gainToDecibels (activity.peaks[ch], -60.0f);
-                    levels[ch] = std::max (levels[ch] - 0.016f, (db + 60.0f) / 60.0f);
-                }
-                if (levels != previous || changed)
+                if (pulse.update (activity.noteOn, juce::Time::getMillisecondCounterHiRes()))
                     repaint (preview.getBounds());
             }
 
@@ -55,36 +47,31 @@ namespace ksh::ui
                 auto buttons = row.removeFromLeft (2 * side + 4).withSizeKeepingCentre (2 * side + 4, side);
                 solo.setBounds (buttons.removeFromRight (side));
                 mute.setBounds (buttons.removeFromLeft (side));
-                const int dialWidth = SoundPanel::dialWidth (row.getWidth());
-                level.setBounds (row.removeFromRight (dialWidth));
-                pan.setBounds (row.removeFromRight (dialWidth));
-                panel->setBounds (row);
+                const auto layout = SoundPanel::stripLayout (row.getWidth(), side);
+                level.setBounds (row.removeFromRight (layout.dial));
+                pan.setBounds (row.removeFromRight (layout.dial));
+                row.removeFromRight (layout.gap);
+                panel->setRackBounds (row, layout);
             }
 
             void paint (juce::Graphics& g) override
             {
                 const auto bounds = rowFace (getLocalBounds());
-                g.setGradientFill (surfaceGradient (bounds, Palette::backgrounds, false, [this] (juce::Colour colour)
-                {
-                    return colour.interpolatedWith (pan.accent, 0.08f);
-                }));
+                const auto base = Palette::shell.withMultipliedSaturation (0.4f);
+                const auto end = bounds.getRelativePoint (0.86f, 0.0f);
+                g.setGradientFill (juce::ColourGradient (base.interpolatedWith (pan.accent, 0.06f), bounds.getTopLeft(), base, end, false));
                 g.fillRoundedRectangle (bounds, 8);
-                g.setColour (pan.accent.withAlpha (0.22f));
+                g.setGradientFill (juce::ColourGradient (pan.accent.withAlpha (0.18f), bounds.getTopLeft(),
+                                                        Palette::border.withSaturation (0).withAlpha (0.3f), end, false));
                 g.drawRoundedRectangle (bounds.reduced (0.5f), 8, 1);
-                auto header = preview.getBounds().toFloat().withSizeKeepingCentre (identitySize, 54).reduced (6, 0);
-                auto meters = header.removeFromBottom (12);
+                const auto header = bounds.withWidth (identitySize);
+                constexpr float dot = 5, gap = 10;
+                const auto ink = number.getBounds();
+                const float left = header.getCentreX() - (ink.getWidth() + gap + dot) * 0.5f;
+                g.setColour (pan.accent);
+                g.fillPath (number, juce::AffineTransform::translation (left - ink.getX(), header.getCentreY() - ink.getCentreY()));
                 g.setColour (Palette::app.interpolatedWith (pan.accent, pulse.intensity));
-                g.fillEllipse (header.removeFromLeft (12).withSizeKeepingCentre (9, 9));
-                for (const float reading : levels)
-                {
-                    auto bar = meters.removeFromTop (5);
-                    meters.removeFromTop (2);
-                    g.setColour (Palette::app);
-                    g.fillRect (bar);
-                    g.setColour (reading >= 1 ? juce::Colours::orangered : pan.accent);
-                    g.fillRect (bar.withWidth (bar.getWidth() * std::min (1.0f, reading)));
-                }
-                text (g, title, header, 30, pan.accent, true);
+                g.fillEllipse (left + ink.getWidth() + gap, header.getCentreY() - dot * 0.5f, dot, dot);
             }
         };
 
@@ -480,8 +467,6 @@ namespace ksh::ui
             panel.change = [this, i] (int control, int value)
             {
                 selection.change (i, control, value);
-                if (control == TrackSound::module)
-                    (void) controller.processor.auditionTrackFromUi (static_cast<int> (i));
             };
             strip.addAndMakeVisible (panel, 0);
             strip.resized();
@@ -558,6 +543,9 @@ namespace ksh::ui
                     connectDial (*d, i);
                     d->setTitle (d->getName() + " track " + juce::String (static_cast<int> (i + 1)));
                 }
+                juce::GlyphArrangement digits;
+                digits.addLineOfText (font (30, true), juce::String (static_cast<int> (i + 1)), 0, 0);
+                digits.createPath (strip.number);
                 strip.addAndMakeVisible (strip.preview);
                 strip.preview.setTitle ("Play module track " + juce::String (static_cast<int> (i + 1)));
                 strip.preview.setTooltip ("Triggers this track. Records when armed.");
@@ -641,9 +629,9 @@ namespace ksh::ui
             controller.processor.takeMasterPeaks();
             master.setValue (controller.processor.getMasterLevel(), juce::dontSendNotification);
             sync();
-            viewport.setViewPosition (0, 0);
             setVisible (true);
             toFront (true);
+            viewport.setViewPosition (0, grid.layout.compactOnPhone && grid.layout.reverseTracks ? bank.getHeight() : 0);
         }
 
         void updateActivity()
@@ -682,7 +670,6 @@ namespace ksh::ui
                 strip.mute.setTooltip ("Toggle mute. Solo temporarily overrides mutes.");
                 strip.solo.setTooltip (grid.layout.touchTracks ? "Tap to add or remove this track from solo."
                                                               : "Solo this track. Shift-click to add or remove tracks.");
-                strip.title = juce::String (static_cast<int> (i + 1));
                 strip.pan.accent = strip.level.accent = Palette::channel (static_cast<int> (i), controller.drumColors);
                 for (auto* button : { &strip.mute, &strip.solo })
                     button->setColour (juce::TextButton::buttonOnColourId, strip.pan.accent);
@@ -691,7 +678,6 @@ namespace ksh::ui
                 if (!wasVisible || !isVisible())
                 {
                     controller.processor.takeSoundActivity (i);
-                    strip.levels = {};
                     strip.pulse = {};
                 }
                 strip.panel->sync (sound, strip.pan.accent);
@@ -713,9 +699,11 @@ namespace ksh::ui
             viewport.setBounds (area.withTrimmedTop (compact ? 0 : 10));
             const int available = viewport.getWidth();
             const int scrollbar = viewport.getScrollBarThickness();
-            const int rows = std::clamp (count, 1, 8);
-            const int height = juce::jlimit (compact ? 82 : 72, 140, viewport.getHeight() / rows);
             constexpr int minimumWidth = Strip::identitySize + 8 + 2 * 42 + 4 + 112 + SoundPanel::minimumSampleWidth + 8 * 42;
+            const bool phone = grid.layout.compactOnPhone;
+            const int rows = phone ? 4 : 8;
+            const int usable = viewport.getHeight() - (available - scrollbar < minimumWidth && count > rows ? scrollbar : 0);
+            const int height = juce::jlimit (phone ? 60 : compact ? 82 : 72, 140, usable / rows);
             const int width = std::max (minimumWidth, available - (count * height > viewport.getHeight() ? scrollbar : 0));
             viewport.setScrollBarsShown (true, width == minimumWidth);
             int row = 0;

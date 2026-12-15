@@ -4410,6 +4410,7 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     options.millisecondsBeforeSaving = -1;
     auto prefs = std::make_shared<juce::PropertiesFile> (settings.getFile(), options);
     prefs->setValue ("verticalModules", true);
+    prefs->setValue ("reverseTracks", true);
     NativeEditor editor (processor, prefs);
     editor.layout.touchTracks = true;
     editor.setCompactViewport (true, 814, 390, true);
@@ -4447,6 +4448,10 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
         CHECK (dial.getHeight() >= 42);
         CHECK (editor.getComponentAt (editor.getLocalPoint (&dial, dial.getLocalBounds().getCentre())) == &dial);
     }
+    for (const auto& dial : panel->dials)
+        CHECK (dial.getBounds().getCentreY() == selector.getBounds().getCentreY());
+    auto& phoneSolo = phoneButton (editor, "Track solo");
+    CHECK (editor.getComponentAt (phoneSolo.getBounds().getCentre()) == &phoneSolo);
     // Show both directions and a neutral pan in the dial captures.
     panel->dials[1].setValue (-12, juce::sendNotificationSync);
     panel->dials[3].setValue (65, juce::sendNotificationSync);
@@ -4490,10 +4495,22 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     mute.onClick();
     auto* module = dynamic_cast<SoundPanel*> (mute.getParentComponent()->getChildComponent (0));
     REQUIRE (module != nullptr);
+    const auto chooserBounds = mute.getParentComponent()->getLocalArea (&module->moduleSelector, module->moduleSelector.getLocalBounds());
+    CHECK (chooserBounds.getY() == mute.getY());
+    CHECK (chooserBounds.getHeight() == solo.getHeight());
+    CHECK (module->dials[3].getX() > module->dials[2].getRight());
+    CHECK (module->dials[5].getX() > module->dials[4].getRight());
     REQUIRE (module->dials.front().getRight() <= module->dials.back().getX());
     auto* viewport = module->findParentComponentOfClass<juce::Viewport>();
     REQUIRE (viewport != nullptr);
     REQUIRE (viewport->getVerticalScrollBar().isVisible());
+    CHECK (viewport->getViewPositionY() > 0);
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto* row = viewport->getViewedComponent()->getChildComponent (i);
+        REQUIRE (row != nullptr);
+        CHECK (viewport->getViewArea().contains (row->getBounds()));
+    }
     const auto checkDial = [&] (const SoundDial& dial)
     {
         CHECK (dial.getWidth() >= 42);

@@ -613,6 +613,19 @@ namespace ksh::ui
         noteChooser.audioAvailable = controller.processor.hasSoundOutput();
         for (auto& dial : noteChooser.soundPanel.dials)
             dial.wheelController = &controller;
+        noteChooser.soundSolo.onClick = [this]
+        {
+            if (!noteChooserMatches() || controller.source() < 0) return;
+            const bool extend = controller.useHeldSelect() || controller.shiftDown (juce::ModifierKeys::getCurrentModifiers());
+            if (grid.isMuteMode())
+            {
+                PerformanceTrackMix::Mask track;
+                track.set (static_cast<size_t> (noteChooserChannel));
+                grid.setModuleMix (PatternGrid::sweptMix (grid.moduleMix(), track, noteChooserChannel, true, extend));
+            }
+            else
+                controller.toggleSolo (noteChooserChannel, extend);
+        };
         noteChooser.soundPanel.gesture = [this] (bool start)
         {
             if (start)
@@ -626,10 +639,11 @@ namespace ksh::ui
             if (!noteChooserMatches())
                 return;
             const juce::ScopedValueSetter<bool> editing (noteChooserEditing, true);
+            const bool enteringSoundMode = control == TrackSound::module && !noteChooserOriginal.sound.enabled;
             controller.command ("channel_sound", { noteChooserChannel + 1, control, value }, "Change sound");
             noteChooserOriginal = controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)];
             noteChooser.setTrackOutput (noteChooserOriginal);
-            if (control == TrackSound::module)
+            if (enteringSoundMode)
                 (void) controller.processor.auditionTrackFromUi (noteChooserChannel);
         };
         grid.noteChooserRequested = [this] (int ch, juce::Component& input) { showNoteChooser (ch, input); };
@@ -1377,6 +1391,8 @@ namespace ksh::ui
     {
         noteChooser.clearTrack.setVisible (layout.touchTracks && !layout.phoneTrackControls);
         noteChooser.clearTrack.setEnabled (controller.source() >= 0);
+        noteChooser.soundSolo.setEnabled (controller.source() >= 0);
+        noteChooser.soundSolo.setToggleState (grid.moduleMix().solo[static_cast<size_t> (noteChooserChannel)], juce::dontSendNotification);
         noteChooser.setAccent (Palette::channel (noteChooserChannel, controller.drumColors));
     }
     bool NativeEditor::noteChooserMatches (bool allowSoundChanges) const
