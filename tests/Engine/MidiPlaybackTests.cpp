@@ -2401,7 +2401,7 @@ TEST_CASE ("Sound locks change tails on empty steps and restore the base dial", 
     engine.setChannelSound (0, TrackSound::module, 0);
     engine.setCell (0, 0, 0, Cell { .enabled = true });
     Cell silent;
-    silent.soundLocks.back() = TrackSound::lanes.back().encode (0);
+    silent.soundLocks[8] = TrackSound::lanes[8].encode (0);
     engine.setCell (0, 0, 1, silent);
     engine.setCell (0, 0, 2, Cell { .enabled = true });
     const auto state = engine.makePlaybackSnapshot();
@@ -2455,4 +2455,30 @@ TEST_CASE ("Early Sound hits latch the sample from their source step", "[engine]
     REQUIRE (locked.getMagnitude (0, 3000, 2500) > 0.01f);
     locked.addFrom (0, 0, reference, 0, 0, 5500, -1.0f);
     CHECK (locked.getMagnitude (0, 0, 5500) < 0.00001f);
+}
+
+TEST_CASE ("Parameter glides interpolate only the chosen lane and follow playback order", "[engine][locks]")
+{
+    EngineFixture fixture;
+    auto& engine = fixture.engine;
+    engine.setStaticSource (0);
+    engine.setChannelSound (0, TrackSound::module, 0);
+    Cell low, high;
+    low.soundLocks[3] = low.soundLocks[5] = 1;
+    high.soundLocks[3] = 201;
+    high.soundLocks[5] = 101;
+    low.soundLocks.setGlide (3, true);
+    engine.setCell (0, 0, 0, low);
+    engine.setCell (0, 0, 4, high);
+    REQUIRE (engine.editMelodicLocks ({ { 0, 0, 9, 1, true }, { 0, 4, 9, 201 } }));
+    auto state = engine.makePlaybackSnapshot();
+    const auto ramp = parameterRamp (state, 0, 0, 0, {});
+    CHECK (ramp.at (0.5f)[3] == 26);
+    CHECK (parameterRamp (state, 0, 2, 0, {}).at (0)[3] == 101);
+    CHECK (parameterRamp (state, 0, 2, 0, {}).at (0)[5] == 0);
+    CHECK (parameterRamp (state, 0, 5, 0, {}).at (0)[3] == 0);
+    CHECK (parameterRamp (state, Constants::maxChannels, 3, 0, {}).at (0)[9] == 151);
+    state.sourceSettings[0].playbackModes[0] = PlaybackMode::reverse;
+    state.sourceSettings[0].loopRanges[0] = { 0, 8 };
+    CHECK (parameterRamp (state, 0, 9, 0, {}).at (0)[3] == 101);
 }

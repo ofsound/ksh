@@ -210,6 +210,7 @@ public:
     void setTimingHumanize (int amount);
     void setSong (const Song&);
     void setMelodic (MelodicSettings);
+    bool editMelodicLocks (const nlohmann::json&);
     void setDeviceActive (bool active);
 
     void setChannelLabel (int channel, std::string_view label);

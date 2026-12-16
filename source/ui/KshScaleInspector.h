@@ -13,6 +13,8 @@ namespace ksh::ui
 
         std::function<void()> onDismiss;
         std::function<void (const ScaleMapping&, const juce::String&, bool preset)> onApply;
+        // Empty means the original all-tracks inspector.
+        juce::Range<int> trackRange;
         void reset();
         void sync();
         bool isPresetMenuTarget (const juce::Component*) const;

@@ -39,6 +39,7 @@ namespace ksh::ui
             visit (target.ccValue, a.ccValue, b.ccValue);
             for (size_t i = 0; i < a.soundLocks.size(); ++i)
                 visit (target.soundLocks[i], a.soundLocks[i], b.soundLocks[i]);
+            visit (target.soundLocks.glideBits, a.soundLocks.glideBits, b.soundLocks.glideBits);
             visit (target.ccGlide, a.ccGlide, b.ccGlide);
             visit (target.probability, a.probability, b.probability);
             visit (target.cycle, a.cycle, b.cycle);
@@ -105,6 +106,13 @@ namespace ksh::ui
             {
                 auto& t = target.sourceSettings[src];
                 const auto &x = a.sourceSettings[src], &y = b.sourceSettings[src];
+                if (x.melodicLocks != y.melodicLocks)
+                    for (size_t step = 0; step < t.melodicLocks.size(); ++step)
+                        {
+                            for (size_t lane = 0; lane < t.melodicLocks[step].size(); ++lane)
+                                visit (t.melodicLocks[step][lane], x.melodicLocks[step][lane], y.melodicLocks[step][lane]);
+                            visit (t.melodicLocks[step].glideBits, x.melodicLocks[step].glideBits, y.melodicLocks[step].glideBits);
+                        }
                 visit (t.stepCount, x.stepCount, y.stepCount);
                 visit (t.rate, x.rate, y.rate);
                 for (size_t ch = 0; ch < t.loopRanges.size(); ++ch)
@@ -218,6 +226,54 @@ namespace ksh::ui
         value.soundLocks = saved.soundLocks;
         return value;
     }
+    const SoundLocks& EditorController::selectedLocks (int step) const
+    {
+        return lockSelection.melodic ? state.playback.sourceSettings[static_cast<size_t> (source())].melodicLocks[static_cast<size_t> (step)]
+                                     : cell ({ lockSelection.channel, step }).soundLocks;
+    }
+
+    std::optional<bool> EditorController::lockGlideState() const
+    {
+        if (source() < 0 || lockSelection.steps.none()) return {};
+        bool any = false;
+        const auto lane = static_cast<size_t> (lockSelection.lane);
+        for (int step = 0; step < state.playback.stepCount; ++step)
+            if (lockSelection.steps[static_cast<size_t> (step)] && selectedLocks (step)[lane])
+            {
+                any = true;
+                if (!selectedLocks (step).glides (lane)) return false;
+            }
+        return any ? std::optional { true } : std::nullopt;
+    }
+
+    void EditorController::toggleLockGlide()
+    {
+        const auto glide = lockGlideState();
+        if (!glide || editing()) return;
+        const auto selection = lockSelection;
+        const auto lane = static_cast<size_t> (selection.lane);
+        begin ("Glide to next lock");
+        auto edits = nlohmann::json::array();
+        for (int step = 0; step < state.playback.stepCount; ++step)
+        {
+            if (!selection.steps[static_cast<size_t> (step)]) continue;
+            const auto code = selectedLocks (step)[lane];
+            if (!code) continue;
+            if (selection.melodic)
+                edits.push_back ({ source(), step, lane, code, !*glide });
+            else
+            {
+                const Location location { selection.channel, step };
+                auto next = cell (location);
+                next.soundLocks.setGlide (lane, !*glide);
+                editCell (location, next);
+            }
+        }
+        if (!edits.empty()) command ("melodic_locks", edits);
+        commit();
+        notify();
+    }
+
     bool EditorController::glidesToNext (Location location) const
     {
         return isControllerTrack (location.channel) && cell (location).ccGlide != 0;
@@ -677,6 +733,12 @@ namespace ksh::ui
         if (source() < 0)
             return;
         begin ("Clear pattern");
+        auto erase = nlohmann::json::array();
+        const auto& motion = state.playback.sourceSettings[static_cast<size_t> (source())].melodicLocks;
+        for (size_t step = 0; step < motion.size(); ++step)
+            for (size_t lane = 0; lane < motion[step].size(); ++lane)
+                if (motion[step][lane]) erase.push_back ({ source(), step, lane, 0 });
+        if (!erase.empty()) command ("melodic_locks", erase);
         for (int ch = 0; ch < state.playback.channelCount; ++ch)
         {
             command ("source_channel_reset", { source() + 1, ch + 1 });

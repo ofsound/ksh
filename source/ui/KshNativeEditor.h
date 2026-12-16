@@ -156,7 +156,9 @@ namespace ksh::ui
         static constexpr int patternGlowExtent = 20;
         melatonin::DropShadow patternGlow { { Palette::accent.withAlpha (0.8f), 18 }, { Palette::accent.withAlpha (0.55f), 5 } };
         std::array<juce::TextButton, 6> projectButtons;
-        juce::TimedCallback projectSavedTimer { [this] { projectSavedTimer.stopTimer(); repaint(); } };
+        void showFooterNotice (juce::String message);
+        juce::String footerNotice;
+        juce::TimedCallback noticeTimer { [this] { noticeTimer.stopTimer(); footerHelp.setAlpha (1.0f); repaint(); } };
         juce::Component recordingStrip;
         std::array<TrackTriggerButton, Constants::maxChannels> recordingPads;
         PadVelocitySwitch padVelocityMode;
@@ -170,6 +172,8 @@ namespace ksh::ui
         bool noteChooserEditing = false;
         uint64_t noteChooserEpoch = 0;
         int noteChooserChannel = -1;
+        uint64_t scaleRangeEpoch = 0;
+        void setScaleRange (juce::Range<int>);
         Channel noteChooserOriginal;
         void showNoteChooser (int, juce::Component&);
         bool showingPhoneNoteChooser() const { return layout.phoneTrackControls && noteChooser.isVisible(); }

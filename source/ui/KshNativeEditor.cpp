@@ -398,7 +398,7 @@ namespace ksh::ui
                                                std::pair { "iphoneVisibleRows", "iphoneVisibleTracks" } })
             if (!uiPreferences->containsKey (current) && uiPreferences->containsKey (legacy))
                 uiPreferences->setValue (current, uiPreferences->getValue (legacy));
-        layout.reverseTracks = uiPreferences->getBoolValue ("reverseTracks", false);
+        layout.reverseTracks = uiPreferences->getBoolValue ("reverseTracks", processor.usesStarterKit());
         layout.firstTrack = layout.reverseTracks ? layout.maxFirstTrack() : 0;
         layout.showSwing = uiPreferences->getBoolValue ("showSwing", true);
         addChildComponent (modifierToggle);
@@ -526,6 +526,7 @@ namespace ksh::ui
             if (layout.hasFooter() && !syncing) sync();
         };
         addChildComponent (moduleView);
+        moduleView.openMelodic = [this] { melodicButton.onClick(); };
         addChildComponent (moduleToggle);
         moduleToggle.setTitle ("Sound modules");
         moduleToggle.setTooltip ("Sound modules");
@@ -642,6 +643,7 @@ namespace ksh::ui
         noteChooser.undoButton = &undoButton;
         noteChooser.redoButton = &redoButton;
         noteChooser.audioAvailable = controller.processor.hasSoundOutput();
+        noteChooser.soundPanel.filterEG.wheelController = noteChooser.soundPanel.delaySync.wheelController = &controller;
         for (auto& dial : noteChooser.soundPanel.dials)
             dial.wheelController = &controller;
         noteChooser.soundSolo.onClick = [this]
@@ -763,9 +765,53 @@ namespace ksh::ui
             preview.showStepPopup (fillEmptySelection);
         };
         addChildComponent (scaleInspector);
-        scaleInspector.onDismiss = [this] { noteChooser.dismiss(); };
+        for (int ch = 0; ch < Constants::maxChannels; ++ch)
+        {
+            auto& input = grid.trackNoteInput (ch);
+            input.setTooltip ("Choose a note or module. Hold Select or Shift and drag across tracks to assign a scale.");
+            input.beginRange = [this, ch] (const juce::MouseEvent& e)
+            {
+                if (layout.compact || e.mods.isPopupMenu() || !(controller.useHeldSelect() || (controller.keyboardModifiersEnabled && e.mods.isShiftDown())))
+                    return false;
+                scaleRangeEpoch = controller.state.documentEpoch;
+                setScaleRange ({ ch, ch + 1 });
+                return true;
+            };
+            input.extendRange = [this, ch] (const juce::MouseEvent& e)
+            {
+                if (scaleInspector.trackRange.isEmpty()) return;
+                const auto y = e.getEventRelativeTo (&grid).position.y;
+                const int hit = grid.layout.channelAtY (y);
+                const int last = hit >= 0 ? hit : grid.layout.channelForTrack (y < grid.layout.cellsY() ? grid.layout.firstTrack : grid.layout.lastVisibleTrack());
+                setScaleRange ({ std::min (ch, last), std::max (ch, last) + 1 });
+            };
+        }
+        scaleInspector.onDismiss = [this]
+        {
+            setScaleRange ({});
+            noteChooser.dismiss();
+        };
         scaleInspector.onApply = [this] (const ScaleMapping& mapping, const juce::String& action, bool preset)
         {
+            const auto range = scaleInspector.trackRange;
+            if (!range.isEmpty())
+            {
+                if (scaleRangeEpoch != controller.processor.getUiBridge().getDocumentEpoch()
+                    || range.getEnd() > controller.state.playback.channelCount) return;
+                controller.begin (action);
+                for (int ch = range.getStart(); ch < range.getEnd(); ++ch)
+                {
+                    const auto& output = mapping[static_cast<size_t> (ch)];
+                    const auto& previous = controller.state.playback.channels[static_cast<size_t> (ch)];
+                    if (preset && (previous.sound.enabled || previous.controller != output.controller
+                        || previous.ccNumber != output.ccNumber || previous.ccChannel != output.ccChannel))
+                        controller.command ("channel_cc", { ch + 1, int (output.controller), output.ccNumber, output.ccChannel });
+                    if (previous.note != output.note)
+                        controller.command ("channel_note", { ch + 1, output.note });
+                }
+                controller.commit();
+                return;
+            }
             if (!noteChooserMatches())
                 return;
             const juce::ScopedValueSetter<bool> editing (noteChooserEditing, true);
@@ -1002,6 +1048,7 @@ namespace ksh::ui
                     return;
                 controller.selectSource (i, true);
                 touchCopyDestination = -1;
+                showFooterNotice ("Copy P" + juce::String (i + 1) + " — tap a destination");
                 updatePatternButtons();
             };
             b.onClick = [this, i]
@@ -1014,16 +1061,20 @@ namespace ksh::ui
                     if (i == controller.copySource)
                     {
                         controller.copySource = -1;
+                        showFooterNotice ("Copy cancelled");
                         controller.notify();
                         return;
                     }
                     if (i != *touchCopyDestination)
                     {
                         touchCopyDestination = i;
+                        showFooterNotice ("Tap P" + juce::String (i + 1) + " again to replace it");
                         updatePatternButtons();
                         return;
                     }
                 }
+                if (touchCopyDestination && !shiftCopy)
+                    showFooterNotice ("Copied to P" + juce::String (i + 1));
                 touchCopyDestination.reset();
                 controller.selectSource (i, shiftCopy);
             };
@@ -1363,8 +1414,24 @@ namespace ksh::ui
         scale.minimum = juce::jmin (UiScale::minimumPercent, scale.maximum);
         scale.setValue (juce::jmin (controller.processor.getProjectUiScalePercent(), scale.maximum));
     }
+    void NativeEditor::setScaleRange (juce::Range<int> range)
+    {
+        if (scaleInspector.trackRange == range) return;
+        scaleInspector.reset();
+        scaleInspector.trackRange = range;
+        for (int ch = 0; ch < Constants::maxChannels; ++ch)
+        {
+            auto& input = grid.trackNoteInput (ch);
+            if (std::exchange (input.inScaleRange, range.contains (ch)) != range.contains (ch))
+                input.repaint();
+        }
+        sync();
+        scaleInspector.repaint();
+    }
+
     void NativeEditor::showNoteChooser (int ch, juce::Component& input)
     {
+        setScaleRange ({});
         cancelCompactGestures();
         controller.commit();
         controller.refresh();
@@ -1564,7 +1631,7 @@ namespace ksh::ui
         const int requestedScale = controller.processor.getUserUiScalePercent();
         const bool scaleChanged = previousScale != requestedScale;
         previousScale = requestedScale;
-        const bool expandedTracks = uiPreferences->getBoolValue (show16TracksPreference, false);
+        const bool expandedTracks = uiPreferences->getBoolValue (show16TracksPreference, controller.processor.usesStarterKit());
         const int trackLimit = layout.compact ? preferredCompactTracks : expandedTracks ? Constants::maxChannels : Layout::defaultVisibleTracks;
         const bool trackLimitChanged = trackLimit != layout.trackLimit;
         if (trackLimitChanged)
@@ -1685,11 +1752,10 @@ namespace ksh::ui
         midiOutput.setVisible (false); // Compact menus place their own MIDI tab.
         settings.setVisible (!layout.compact);
         const bool hasModules = controller.processor.hasSoundOutput()
-            && std::any_of (p.channels.begin(), p.channels.begin() + p.channelCount, [] (const auto& track) { return track.sound.enabled; });
+            && (p.hasMelodicRow() || std::any_of (p.channels.begin(), p.channels.begin() + p.channelCount, [] (const auto& track) { return track.sound.enabled; }));
         const bool showModules = hasModules && (layout.hasFooter() || (layout.compact && moduleView.isVisible()));
         const bool showMelodic = layout.hasFooter() && controller.processor.hasSoundOutput()
-            && (melodicView.isVisible() || std::any_of (p.channels.begin(), p.channels.begin() + layout.channels,
-                            [] (const auto& track) { return !track.controller && !track.sound.enabled; }));
+            && (melodicView.isVisible() || p.hasMelodicRow());
         const bool modulesChanged = showModules != moduleToggle.isVisible() || showMelodic != melodicToggle.isVisible();
         gridToggle.setVisible (layout.hasFooter());
         songToggle.setVisible (layout.hasFooter());
@@ -1840,7 +1906,10 @@ namespace ksh::ui
                     noteChooser.toBehind (&scaleInspector);
             }
         }
-        const bool choosingTrack = noteChooser.isVisible();
+        if (!scaleInspector.trackRange.isEmpty() && (layout.compact || scaleRangeEpoch != controller.state.documentEpoch
+            || scaleInspector.trackRange.getEnd() > layout.channels || moduleView.isVisible() || melodicView.isVisible() || songView.isVisible()))
+            setScaleRange ({});
+        const bool choosingTrack = noteChooser.isVisible() || !scaleInspector.trackRange.isEmpty();
         if (scaleInspector.isVisible() && !choosingTrack)
             scaleInspector.reset();
         scaleInspector.setVisible (choosingTrack);
@@ -2096,7 +2165,14 @@ namespace ksh::ui
     }
     void NativeEditor::showProjectSaved()
     {
-        projectSavedTimer.startTimer (1400);
+        showFooterNotice ("Project saved");
+    }
+
+    void NativeEditor::showFooterNotice (juce::String message)
+    {
+        footerNotice = std::move (message);
+        footerHelp.setAlpha (0.0f);
+        noticeTimer.startTimer (1800);
         repaint();
     }
 
@@ -2121,11 +2197,16 @@ namespace ksh::ui
             }
             return;
         }
-        if (!projectSavedTimer.isTimerRunning())
+        if (!noticeTimer.isTimerRunning())
             return;
-        const auto bounds = juce::Rectangle<float> (150, 40).withCentre ({ getWidth() * 0.5f, getHeight() - 62.0f });
-        controlSurface (g, bounds, true);
-        text (g, "Project saved", bounds, 17, Palette::text, true);
+        auto bounds = footerHelp.getBounds().toFloat();
+        if (layout.compact || footerJamPad.isVisible() || bounds.getWidth() < 150)
+        {
+            bounds = juce::Rectangle<float> (juce::jmin (300.0f, getWidth() - 16.0f), 40)
+                         .withCentre ({ getWidth() * 0.5f, getHeight() - 62.0f });
+            controlSurface (g, bounds, true);
+        }
+        text (g, footerNotice, bounds, 16, Palette::text, true);
     }
 
     void NativeEditor::paint (juce::Graphics& g)
@@ -2257,6 +2338,10 @@ namespace ksh::ui
     {
         controller.finishWheelEdit();
         optionTapStarted.reset();
+        if (!scaleInspector.trackRange.isEmpty() && event.originalComponent != &scaleInspector
+            && !scaleInspector.isParentOf (event.originalComponent) && !scaleInspector.isPresetMenuTarget (event.originalComponent)
+            && event.originalComponent != &selectMode && dynamic_cast<NoteInput*> (event.originalComponent) == nullptr)
+            setScaleRange ({});
         if (jamTarget || jamPlayback != JamPlayback::stopped || heldJamStopKey)
             globalFocusChanged (getCurrentlyFocusedComponent());
         if (projectBrowser.isVisible())
@@ -2414,6 +2499,8 @@ namespace ksh::ui
             return songView.keyPressed (key);
         if (melodicView.isVisible() && !(layout.standalone && key == juce::KeyPress::spaceKey))
             return melodicView.keyPressed (key);
+        if (!scaleInspector.trackRange.isEmpty() && scaleInspector.keyPressed (key))
+            return true;
         if (noteChooser.isVisible() && !(layout.standalone && key == juce::KeyPress::spaceKey))
             return noteChooser.keyPressed (key);
         if (layout.standalone && !key.getModifiers().isAnyModifierKeyDown() && (key.isKeyCode ('Z') || key.isKeyCode ('z')))
@@ -3033,7 +3120,7 @@ namespace ksh::ui
     {
         if (broadcaster == uiPreferences.get())
         {
-            if (uiPreferences->getBoolValue (show16TracksPreference, false) != show16Tracks.getToggleState()
+            if (uiPreferences->getBoolValue (show16TracksPreference, controller.processor.usesStarterKit()) != show16Tracks.getToggleState()
                 || uiPreferences->getBoolValue (flipScrollwheelPreference, true) != look.flipScrollwheelDirection
                 || uiPreferences->getBoolValue (transparentInspectorProperty, false) != transparentInspector.getToggleState())
                 sync();
@@ -3546,6 +3633,8 @@ namespace ksh::ui
         if (noteChooser.isVisible() && !moduleView.isVisible() && juce::isPositiveAndBelow (noteChooserChannel, Constants::maxChannels))
         {
             const auto activity = controller.processor.takeSoundActivity (static_cast<size_t> (noteChooserChannel));
+            if (noteChooserOriginal.sound.enabled && !noteChooserEditing && !controller.editing())
+                noteChooser.showPlaybackSound (moduleView.displayedSound (static_cast<size_t> (noteChooserChannel)));
             noteChooser.updateSoundActivity (activity.noteOn, juce::Time::getMillisecondCounterHiRes());
         }
         controller.poll();

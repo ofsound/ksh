@@ -35,7 +35,7 @@ private:
     juce::TextButton solo { "Solo" };
     std::array<juce::TextButton, 4> pitchButtons;
     std::array<juce::Rectangle<int>, 2> pitchLabels;
-    std::array<SoundDial, 13> dials;
+    std::array<SoundDial, 18> dials;
     juce::Rectangle<float> envelope, envelopeValues;
     struct EnvelopeDrag
     {

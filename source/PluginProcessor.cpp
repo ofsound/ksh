@@ -152,8 +152,11 @@ double clampStandaloneTempoBpm (double bpm)
 
 void assignStarterKit (ksh::KickSnareHatEngine& engine)
 {
+    constexpr std::array minorPentatonic { 48, 51, 53, 55, 58, 60, 63, 65 };
+    engine.setMelodic ({ true, {} });
     for (int track = 0; track < 8; ++track)
     {
+        engine.setChannelNote (track + 8, minorPentatonic[static_cast<size_t> (track)]);
         engine.setChannelSound (track, ksh::TrackSound::module, std::min (track, 3));
         if (track >= 3)
             engine.setChannelSound (track, ksh::TrackSound::sample, track - 3);
@@ -240,7 +243,7 @@ PluginProcessor::PluginProcessor()
     for (size_t track = 0; track < hostTrackMuteParameters.size(); ++track)
         hostTrackMuteParameters[track] = static_cast<juce::AudioParameterBool*> (parameters.getParameter (trackMuteParameterID (static_cast<int> (track))));
     initializeDefaultPattern();
-    if (wrapperType != wrapperType_Undefined && hasSoundOutput())
+    if (usesStarterKit())
         assignStarterKit (engine);
     syncMacroParametersFromEngineLocked();
     addMacroParameterListeners();
@@ -636,7 +639,7 @@ void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     midiPlayback.prepare (recordingSampleRate);
     if (hasSoundOutput())
     {
-        soundEngine.prepare (recordingSampleRate);
+        soundEngine.prepare (recordingSampleRate, samplesPerBlock);
         melodicSynth.prepare (recordingSampleRate);
     }
     recordingClockHistory.fill ({});
@@ -1102,7 +1105,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const bool renderSynth = hasSoundOutput() && macros.deviceActive;
         soundBlock->finishTracks (renderSynth && snapshot->melodic.enabled && isMelodicSolo());
         if (renderSynth)
-            melodicSynth.render (buffer, snapshot->melodic, midiOut, midiMessages, forwardInput, bpm);
+            melodicSynth.render (buffer, snapshot->melodic, midiOut, midiMessages, forwardInput, bpm, soundBlock->melodicEvents());
         else
             melodicSynth.reset();
         soundBlock->finish();
@@ -1122,6 +1125,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     }
 
     currentStepForUi.store (playback.currentStepOneBased, std::memory_order_relaxed);
+    stepFractionForUi.store (playback.stepFraction, std::memory_order_relaxed);
     globalStepForUi.store (playback.latestGlobalStep, std::memory_order_relaxed);
 
     bool notify = midiPatternSelections.count > 0;
@@ -2449,7 +2453,7 @@ void PluginProcessor::resetProject()
             const auto resetOk = engine.deserializeForPersistence (makeDefaultPersistenceState());
             if (resetOk && lockedScale)
                 engine.setScaleMapping (*lockedScale);
-            else if (resetOk && wrapperType != wrapperType_Undefined && hasSoundOutput())
+            else if (resetOk && usesStarterKit())
                 assignStarterKit (engine);
         }
         catch (...)

@@ -4,6 +4,12 @@
 
 namespace ksh::soundEffects
 {
+inline float reverbSend (int percent)
+{
+    const float x = static_cast<float> (percent) * 0.01f;
+    return x * x;
+}
+
 inline float saturate (float value, float drive, int mode)
 {
     if (drive <= 0) return value;
@@ -37,7 +43,7 @@ public:
         else
             amount.setTargetValue (send);
     }
-    void process (float* frame, size_t lag)
+    void process (float* frame, size_t lag, int mode)
     {
         const float mix = amount.getNextValue();
         if (mix <= 0)
@@ -45,7 +51,9 @@ public:
             reset();
             return;
         }
-        const float feedback = mix * (0.55f + 0.10f * mix);
+        // Medium retains the original mix-dependent repeat length.
+        constexpr std::array scales { 0.0f, 0.5f, 1.0f, 1.35f };
+        const float feedback = mix * (0.55f + 0.10f * mix) * scales[static_cast<size_t> (mode)];
         auto& next = line[written % line.size()];
         for (size_t i = 0; i < channels; ++i)
         {

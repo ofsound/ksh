@@ -27,7 +27,7 @@ namespace ksh::ui
             SoundDial level, pan;
             TrackPlaybackButton mute { "M" }, solo { "S" };
             juce::Path number;
-            static constexpr int identitySize = 76;
+            static constexpr int identitySize = 66;
             std::unique_ptr<SoundPanel> panel;
             SoundHitPulse pulse;
 
@@ -43,7 +43,7 @@ namespace ksh::ui
                     return;
                 preview.setBounds (getLocalBounds().withWidth (identitySize));
                 auto row = getLocalBounds().reduced (0, 3).withTrimmedLeft (identitySize).withTrimmedRight (8);
-                const int side = juce::jlimit (42, Layout::touchTarget, row.getWidth() / 16);
+                const int side = juce::jlimit (42, Layout::touchTarget, row.getWidth() / 17);
                 auto buttons = row.removeFromLeft (2 * side + 4).withSizeKeepingCentre (2 * side + 4, side);
                 solo.setBounds (buttons.removeFromRight (side));
                 mute.setBounds (buttons.removeFromLeft (side));
@@ -65,7 +65,7 @@ namespace ksh::ui
                                                         Palette::border.withSaturation (0).withAlpha (0.3f), end, false));
                 g.drawRoundedRectangle (bounds.reduced (0.5f), 8, 1);
                 const auto header = bounds.withWidth (identitySize);
-                constexpr float dot = 5, gap = 10;
+                constexpr float dot = 10, gap = 20;
                 const auto ink = number.getBounds();
                 const float left = header.getCentreX() - (ink.getWidth() + gap + dot) * 0.5f;
                 g.setColour (pan.accent);
@@ -114,7 +114,8 @@ namespace ksh::ui
         } master;
         EditorController& controller;
         PatternGrid& grid;
-        std::array<Strip, Constants::maxChannels> strips;
+        static constexpr size_t synthRow = Constants::maxChannels;
+        std::array<Strip, synthRow + 1> strips;
         juce::Component bank;
         // A broad touch target with a slimmer visible grip below the rack.
         struct RackScrollLook final : juce::LookAndFeel_V4
@@ -137,7 +138,7 @@ namespace ksh::ui
 
         juce::TextButton recordLocks { "P-Lock" };
         int shownStep = -1;
-        std::array<SoundLocks, Constants::maxChannels> heldLocks {};
+        std::array<SoundLocks, synthRow + 1> heldLocks {};
         int heldSource = -1;
 
         struct LockPosition
@@ -171,6 +172,18 @@ namespace ksh::ui
             for (size_t i = 0; i < heldLocks.size(); ++i)
             {
                 if (heldLocks[i] == SoundLocks {} || !strips[i].isVisible()) continue;
+                if (i == synthRow)
+                {
+                    const auto& state = controller.state.playback;
+                    const int step = melodicLockStep (state, position.globalStep, position.source, position.loop);
+                    const auto& locks = state.sourceSettings[static_cast<size_t> (position.source)].melodicLocks[static_cast<size_t> (step)];
+                    auto edits = nlohmann::json::array();
+                    for (size_t j = 0; j < locks.size(); ++j)
+                        if (heldLocks[i][j] && heldLocks[i][j] != locks[j])
+                            edits.push_back ({ position.source, step, j, heldLocks[i][j] });
+                    if (!edits.empty()) controller.command ("melodic_locks", edits);
+                    continue;
+                }
                 const int ch = static_cast<int> (i);
                 const Location pos { ch, soundLockStep (controller.state.playback, ch, position.globalStep, position.source, position.loop) };
                 if (!pos.valid()) continue;
@@ -192,11 +205,13 @@ namespace ksh::ui
             for (const auto& edit : edits)
             {
                 const int control = edit[1].get<int>();
-                for (size_t i = 0; i < TrackSound::lanes.size(); ++i)
+                const auto track = edit[0].get<size_t>() - 1;
+                const auto& lanes = track == synthRow ? MelodicRack::lanes : TrackSound::lanes;
+                for (size_t i = 0; i < lanes.size(); ++i)
                 {
-                    const auto& lane = TrackSound::lanes[i];
+                    const auto& lane = lanes[i];
                     if (control == lane.control)
-                        heldLocks[edit[0].get<size_t>() - 1][i] = lane.encode (edit[2].get<int>());
+                        heldLocks[track][i] = lane.encode (edit[2].get<int>());
                 }
             }
             writeLocks();
@@ -205,6 +220,39 @@ namespace ksh::ui
                 for (size_t i = 0; i < strips.size(); ++i)
                     if (heldLocks[i] != SoundLocks {} && strips[i].isVisible()) syncDials (i);
             return true;
+        }
+
+        void applyEdits (const nlohmann::json& edits, bool lockable)
+        {
+            if (lockable && capture (edits)) return;
+            auto drums = nlohmann::json::array();
+            auto synth = controller.state.playback.melodic;
+            using P = MelodicPatch;
+            for (const auto& edit : edits)
+            {
+                if (edit[0] != synthRow + 1)
+                {
+                    drums.push_back (edit);
+                    continue;
+                }
+                const int id = edit[1].get<int>(), value = edit[2].get<int>();
+                auto& values = synth.patch.values;
+                for (size_t j = 0; j < MelodicRack::lanes.size(); ++j)
+                    if (MelodicRack::lanes[j].control == id) values[MelodicRack::controls[j]] = value;
+                if (id == TrackSound::division) values[P::division] = value;
+                if (id == TrackSound::driveType) values[P::driveType] = value;
+                if (id == TrackSound::reverbType) values[P::reverbType] = value;
+                if (id == TrackSound::filterType) values[P::filterType] = value;
+                if (id == TrackSound::resonance) values[P::filterResonance] = value * 25;
+            }
+            if (drums.empty())
+                controller.command ("melodic", synth.json(), "Adjust Melodic");
+            else if (drums.size() != edits.size())
+                controller.command ("mixer_group", { drums, synth.json() }, "Adjust selected controls");
+            else if (drums.size() == 1)
+                controller.command ("channel_sound", drums.front(), "Change sound");
+            else
+                controller.command ("channel_sound_group", drums, "Adjust selected controls");
         }
 
         void finishCapture()
@@ -222,7 +270,7 @@ namespace ksh::ui
             juce::MouseInputSource pointer;
             int source, anchor;
             uint64_t epoch;
-            bool solo, extend, live;
+            bool solo, extend, live, invert;
             PerformanceTrackMix before;
             PerformanceTrackMix::Mask range;
         };
@@ -235,12 +283,19 @@ namespace ksh::ui
             const auto& start = strips[static_cast<size_t> (sweep->anchor)];
             const auto span = start.getBounds().getUnion ({ point.x, point.y, 1, 1 });
             PerformanceTrackMix::Mask range;
-            for (size_t i = 0; i < strips.size(); ++i)
+            for (size_t i = 0; i < synthRow; ++i)
                 if (strips[i].isVisible() && span.intersects (strips[i].getBounds()))
                     range.set (i);
             if (range == sweep->range)
                 return;
             sweep->range = range;
+            if (sweep->invert)
+            {
+                auto mix = sweep->before;
+                mix.solo ^= range;
+                grid.setModuleMix (mix);
+                return;
+            }
             const bool removeSolo = sweep->solo && range.count() > 1 && sweep->before.solo[static_cast<size_t> (sweep->anchor)];
             grid.setModuleMix (PatternGrid::sweptMix (sweep->before, range, sweep->anchor, sweep->solo, sweep->extend || removeSolo));
         }
@@ -257,7 +312,7 @@ namespace ksh::ui
             if (!grid.isMuteMode())
                 controller.begin (solo ? "Solo tracks" : "Mute tracks");
             sweep = MixSweep { pointer, controller.source(), channel, controller.state.documentEpoch,
-                               solo, extend, grid.isMuteMode(), grid.moduleMix(), {} };
+                               solo, extend, grid.isMuteMode(), solo && mods.isShiftDown(), grid.moduleMix(), {} };
             sweepTo (strips[static_cast<size_t> (channel)].getBounds().getCentre());
         }
 
@@ -326,6 +381,14 @@ namespace ksh::ui
                 setViewportIgnoreDragFlag (true);
                 setMouseCursor (juce::MouseCursor::CrosshairCursor);
                 setWantsKeyboardFocus (false);
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+            {
+                for (const auto& target : targets)
+                    if (rack.strips[target.track].isVisible() && boundsOf (target).contains (event.getPosition()))
+                        return target.dial->mouseWheelMove (event.getEventRelativeTo (target.dial), wheel);
+                juce::Component::mouseWheelMove (event, wheel);
             }
 
             bool hitTest (int x, int y) override
@@ -485,7 +548,7 @@ namespace ksh::ui
                                     : control == TrackSound::decaySlope ? TrackSound::decay
                                     : control == TrackSound::driveType ? TrackSound::drive
                                     : control == TrackSound::reverbType ? TrackSound::reverb
-                                    : control == TrackSound::division ? TrackSound::delay : control;
+                                    : control;
                 const auto source = std::ranges::find_if (targets, [=] (const Target& t)
                 {
                     return t.selected && t.track == track && t.dial->control == parameter;
@@ -494,9 +557,7 @@ namespace ksh::ui
                 {
                     if (any())
                         clear();
-                    if (parameter == control && control != TrackSound::module && rack.capture ({{ track + 1, control, value }}))
-                        return;
-                    editor.command ("channel_sound", { track + 1, control, value }, "Change sound");
+                    rack.applyEdits ({{ track + 1, control, value }}, parameter == control && control != TrackSound::module);
                     return;
                 }
 
@@ -521,8 +582,7 @@ namespace ksh::ui
                     const auto next = std::clamp (t.initial + delta * range (*t.dial), t.dial->getMinimum(), t.dial->getMaximum());
                     edits.push_back ({ t.track + 1, static_cast<int> (t.dial->control), juce::roundToInt (next) });
                 }
-                if (parameter == control && rack.capture (edits)) return;
-                editor.command ("channel_sound_group", edits, "Adjust selected controls");
+                rack.applyEdits (edits, parameter == control);
             }
         } selection { *this };
 
@@ -542,12 +602,19 @@ namespace ksh::ui
 
         void addPanel (Strip& strip, size_t i)
         {
-            strip.panel = std::make_unique<SoundPanel>();
+            strip.panel = std::make_unique<SoundPanel> (i == synthRow ? SoundPanel::Mode::melodic : SoundPanel::Mode::rack);
             auto& panel = *strip.panel;
 
             for (auto& dial : panel.dials)
                 connectDial (dial, i);
+            connectDial (panel.filterEG, i);
+            connectDial (panel.delaySync, i);
             panel.setTitle ("Module track " + juce::String (static_cast<int> (i + 1)));
+            if (i == synthRow)
+            {
+                panel.setTitle ("Melodic mixer");
+                panel.moduleSelector.onClick = [this] { if (openMelodic) openMelodic(); };
+            }
             panel.change = [this, i] (int control, int value)
             {
                 selection.change (i, control, value);
@@ -557,6 +624,7 @@ namespace ksh::ui
         }
 
     public:
+        std::function<void()> openMelodic;
         ModuleView (EditorController& editor, PatternGrid& patternGrid) : controller (editor), grid (patternGrid)
         {
             setWantsKeyboardFocus (true);
@@ -632,6 +700,46 @@ namespace ksh::ui
                     connectDial (*d, i);
                     d->setTitle (d->getName() + " track " + juce::String (static_cast<int> (i + 1)));
                 }
+                if (i == synthRow)
+                {
+                    strip.pan.configure (TrackSound::width, "Width");
+                    strip.level.configure (TrackSound::volume, "Level");
+                    strip.pan.setDoubleClickReturnValue (true, MelodicPatch {}.values[MelodicPatch::width]);
+                    strip.level.setDoubleClickReturnValue (true, MelodicPatch {}.values[MelodicPatch::level]);
+                    strip.pan.setTitle ("Melodic Width");
+                    strip.level.setTitle ("Melodic Level");
+                    strip.addAndMakeVisible (strip.preview);
+                    strip.preview.setTitle ("Edit Noise Spectrum");
+                    strip.preview.onClick = [this] { if (openMelodic) openMelodic(); };
+                    strip.number.startNewSubPath (0, 20);
+                    strip.number.cubicTo (7, 19, 5, 1, 11, 3);
+                    strip.number.cubicTo (16, 4, 14, 17, 23, 5);
+                    juce::PathStrokeType (2.2f).createStrokedPath (strip.number, strip.number);
+                    for (auto* button : { &strip.mute, &strip.solo })
+                    {
+                        strip.addAndMakeVisible (button);
+                        button->getProperties().set ("rackSwitch", true);
+                        button->setToggleable (true);
+                        button->setMouseCursor (juce::MouseCursor::PointingHandCursor);
+                    }
+                    strip.mute.setTitle ("Mute Melodic");
+                    strip.mute.setTooltip ("Turn the shared Melodic synth off or on.");
+                    strip.mute.onClick = [this]
+                    {
+                        auto synth = controller.state.playback.melodic;
+                        synth.enabled = !synth.enabled;
+                        controller.command ("melodic", synth.json(), "Toggle Melodic");
+                    };
+                    strip.solo.setTitle ("Solo Melodic");
+                    strip.solo.setTooltip ("Hear Melodic alone until you leave the mixer.");
+                    strip.solo.onClick = [this, &strip]
+                    {
+                        if (!controller.state.playback.melodic.enabled) strip.mute.onClick();
+                        controller.processor.setMelodicSolo (!controller.processor.isMelodicSolo());
+                        sync();
+                    };
+                    continue;
+                }
                 juce::GlyphArrangement digits;
                 digits.addLineOfText (font (30, true), juce::String (static_cast<int> (i + 1)), 0, 0);
                 digits.createPath (strip.number);
@@ -705,6 +813,7 @@ namespace ksh::ui
         {
             if (!isVisible())
             {
+                controller.processor.setMelodicSolo (false);
                 finishSweep (true);
                 if (heldSource >= 0) finishCapture();
                 recordLocks.setToggleState (false, juce::dontSendNotification);
@@ -717,6 +826,8 @@ namespace ksh::ui
         void open()
         {
             master.peaks = {};
+            controller.processor.takeMelodicHit();
+            strips[synthRow].pulse = {};
             controller.processor.takeMasterPeaks();
             master.setValue (controller.processor.getMasterLevel(), juce::dontSendNotification);
             sync();
@@ -730,32 +841,53 @@ namespace ksh::ui
             if (!isVisible())
                 return;
             const int step = controller.processor.getCurrentStepForUi() > 0 ? controller.processor.getGlobalStepForUi() : -1;
-            if (shownStep != step)
-            {
-                shownStep = step;
-                writeLocks();
-                for (size_t i = 0; i < strips.size(); ++i)
-                    if (strips[i].isVisible()) syncDials (i);
-            }
-            master.update (controller.processor.takeMasterPeaks());
+            const bool changed = std::exchange (shownStep, step) != step;
+            if (changed) writeLocks();
+            const int source = step < 0 ? -1 : lockPosition().source;
             for (size_t i = 0; i < strips.size(); ++i)
+                if (strips[i].isVisible() && (changed || (source >= 0 && controller.state.playback.glideLanes[static_cast<size_t> (source)][i])))
+                    syncDials (i);
+            master.update (controller.processor.takeMasterPeaks());
+            if (strips[synthRow].isVisible())
+                strips[synthRow].update ({ {}, controller.processor.takeMelodicHit() });
+            for (size_t i = 0; i < synthRow; ++i)
                 if (strips[i].isVisible())
                     strips[i].update (controller.processor.takeSoundActivity (i));
+        }
+
+        TrackSound displayedSound (size_t i) const
+        {
+            const auto position = lockPosition();
+            auto sound = controller.state.playback.channels[i].sound;
+            if (position.source >= 0 && controller.processor.getCurrentStepForUi() > 0)
+            {
+                const auto ramp = parameterRamp (controller.state.playback, static_cast<int> (i), position.globalStep, position.source, position.loop);
+                sound.applyLocks (ramp.at (controller.processor.getStepFractionForUi()));
+            }
+            sound.applyLocks (heldLocks[i]);
+            return sound;
         }
 
         void syncDials (size_t i)
         {
             auto& strip = strips[i];
-            auto sound = controller.state.playback.channels[i].sound;
-            const auto position = lockPosition();
-            if (position.source >= 0 && controller.processor.getCurrentStepForUi() > 0)
+            if (i == synthRow)
             {
+                const auto position = lockPosition();
                 const auto& state = controller.state.playback;
-                const int step = soundLockStep (state, static_cast<int> (i), position.globalStep, position.source, position.loop);
-                if (step >= 0)
-                    sound.applyLocks (state.sources[static_cast<size_t> (position.source)][i][static_cast<size_t> (step)].soundLocks);
+                auto patch = state.melodic.patch;
+                if (position.source >= 0 && controller.processor.getCurrentStepForUi() > 0)
+                {
+                    const auto ramp = parameterRamp (state, Constants::maxChannels, position.globalStep, position.source, position.loop);
+                    MelodicRack::apply (patch, ramp.at (controller.processor.getStepFractionForUi()));
+                }
+                MelodicRack::apply (patch, heldLocks[i]);
+                strip.panel->syncMelodic (patch, Palette::accent);
+                strip.pan.setValue (patch.values[MelodicPatch::width], juce::dontSendNotification);
+                strip.level.setValue (patch.values[MelodicPatch::level], juce::dontSendNotification);
+                return;
             }
-            sound.applyLocks (heldLocks[i]);
+            const auto sound = displayedSound (i);
             strip.panel->sync (sound, strip.pan.accent);
             strip.level.setValue (sound.level, juce::dontSendNotification);
             strip.pan.setValue (sound.balance, juce::dontSendNotification);
@@ -782,6 +914,22 @@ namespace ksh::ui
             for (size_t i = 0; i < strips.size(); ++i)
             {
                 auto& strip = strips[i];
+                if (i == synthRow)
+                {
+                    strip.setVisible (state.hasMelodicRow());
+                    if (!state.melodic.enabled || selection.epoch != controller.state.documentEpoch)
+                        controller.processor.setMelodicSolo (false);
+                    if (!strip.isVisible()) continue;
+                    ++count;
+                    strip.pan.accent = strip.level.accent = Palette::accent;
+                    for (auto* button : { &strip.mute, &strip.solo })
+                        button->setColour (juce::TextButton::buttonOnColourId, Palette::accent);
+                    strip.mute.setToggleState (!state.melodic.enabled, juce::dontSendNotification);
+                    strip.solo.setToggleState (controller.processor.isMelodicSolo(), juce::dontSendNotification);
+                    if (!strip.panel) addPanel (strip, i);
+                    syncDials (i);
+                    continue;
+                }
                 const auto& sound = state.channels[i].sound;
                 const bool wasVisible = strip.isVisible();
                 strip.setVisible (static_cast<int> (i) < state.channelCount && sound.enabled);
@@ -794,7 +942,7 @@ namespace ksh::ui
                 strip.solo.setToggleState (mix.solo[i], juce::dontSendNotification);
                 strip.mute.setTooltip ("Toggle mute. Solo temporarily overrides mutes.");
                 strip.solo.setTooltip (grid.layout.touchTracks ? "Tap to add or remove this track from solo."
-                                                              : "Solo this track. Shift-click to add or remove tracks.");
+                                                              : "Solo this track. Shift-drag to toggle a range of tracks.");
                 strip.pan.accent = strip.level.accent = Palette::channel (static_cast<int> (i), controller.drumColors);
                 for (auto* button : { &strip.mute, &strip.solo })
                     button->setColour (juce::TextButton::buttonOnColourId, strip.pan.accent);
@@ -822,7 +970,7 @@ namespace ksh::ui
             viewport.setBounds (area.withTrimmedTop (compact ? 0 : 10));
             const int available = viewport.getWidth();
             const int scrollbar = viewport.getScrollBarThickness();
-            constexpr int minimumWidth = Strip::identitySize + 8 + 2 * 42 + 4 + 112 + SoundPanel::minimumSampleWidth + 8 * 42;
+            constexpr int minimumWidth = Strip::identitySize + 8 + 2 * 42 + 4 + 76 + SoundPanel::minimumSampleWidth + 10 * 42;
             const bool phone = grid.layout.compactOnPhone;
             const int rows = phone ? 4 : 8;
             const int usable = viewport.getHeight() - (available - scrollbar < minimumWidth && count > rows ? scrollbar : 0);

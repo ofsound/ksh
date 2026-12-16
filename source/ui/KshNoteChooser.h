@@ -10,6 +10,18 @@ namespace ksh::ui
     {
     public:
         std::function<void()> onChoose;
+        std::function<bool (const juce::MouseEvent&)> beginRange;
+        std::function<void (const juce::MouseEvent&)> extendRange;
+        bool inScaleRange = false;
+        void paintOverChildren (juce::Graphics& g) override
+        {
+            if (!inScaleRange) return;
+            const auto face = valueFaceBounds().reduced (1.0f);
+            g.setColour (Palette::accent.withAlpha (0.2f));
+            g.fillRoundedRectangle (face, 5);
+            g.setColour (Palette::accent);
+            g.drawRoundedRectangle (face, 5, 2);
+        }
         void setSoundName (juce::String name)
         {
             if (std::exchange (soundName, name) != name)
@@ -41,10 +53,20 @@ namespace ksh::ui
                           isEnabled() ? Palette::text : Palette::faint);
         }
         juce::MouseCursor getMouseCursor() override { return juce::MouseCursor::NormalCursor; }
-        void mouseDown (const juce::MouseEvent& e) override { armed = isEnabled() && e.mods.isLeftButtonDown(); }
-        void mouseDrag (const juce::MouseEvent&) override {}
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            armed = isEnabled() && e.mods.isLeftButtonDown();
+            selectingRange = armed && beginRange && beginRange (e);
+            if (selectingRange) armed = false;
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (selectingRange && extendRange) extendRange (e);
+        }
         void mouseUp (const juce::MouseEvent& e) override
         {
+            mouseDrag (e);
+            selectingRange = false;
             const bool clicked = armed && e.getDistanceFromDragStart() < 4;
             armed = false;
             if (clicked)
@@ -69,7 +91,7 @@ namespace ksh::ui
         }
     private:
         juce::String soundName;
-        bool armed = false, stackedCcLabel = false;
+        bool armed = false, stackedCcLabel = false, selectingRange = false;
         void choose() { if (isEnabled() && onChoose) onChoose(); }
     };
 
@@ -162,6 +184,15 @@ namespace ksh::ui
         juce::TextButton clearTrack { "Clear Track" }, soundSolo { "Solo" };
         ClearFlash clearFlash { clearTrack };
         SoundPanel soundPanel { SoundPanel::Mode::singleTrack };
+        TrackSound displayedSound;
+        void showPlaybackSound (const TrackSound& value)
+        {
+            if (displayedSound != value)
+            {
+                displayedSound = value;
+                soundPanel.sync (value, findColour (juce::TextButton::buttonOnColourId));
+            }
+        }
         void updateSoundActivity (bool hit, double now)
         {
             if (soundPulse.update (sound.enabled && hit, now))
@@ -175,7 +206,7 @@ namespace ksh::ui
             if (isColourSpecified (juce::TextButton::buttonOnColourId) && findColour (juce::TextButton::buttonOnColourId) == colour)
                 return;
             soundSolo.setColour (juce::TextButton::buttonOnColourId, colour);
-            soundPanel.sync (sound, colour);
+            soundPanel.sync (displayedSound, colour);
             setColour (juce::TextButton::buttonOnColourId, colour);
             repaint();
         }
@@ -188,6 +219,7 @@ namespace ksh::ui
             soundMode.setToggleState (sound.enabled, juce::dontSendNotification);
             soundPanel.setVisible (sound.enabled);
             soundPanel.setEnabled (audioAvailable);
+            displayedSound = sound;
             soundPanel.sync (sound, findColour (juce::TextButton::buttonOnColourId));
             controllerMode = track.controller;
             noteMode.setToggleState (!track.controller && !sound.enabled, juce::dontSendNotification);

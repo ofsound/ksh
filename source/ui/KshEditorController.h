@@ -165,6 +165,16 @@ namespace ksh::ui
         std::vector<Location> selection (bool enabledOnly = false) const;
         std::vector<Location> emptySelection() const;
         Cell cellForRhythmEdit (Location) const;
+        struct LockSelection
+        {
+            int channel = -1, lane = -1;
+            bool melodic = false;
+            std::bitset<Constants::maxSteps> steps;
+        };
+        LockSelection lockSelection;
+        const SoundLocks& selectedLocks (int step) const;
+        std::optional<bool> lockGlideState() const;
+        void toggleLockGlide();
         bool glidesToNext (Location) const;
         void toggleCcGlide (const std::vector<Location>&);
         void selectSource (int sourceIndex, bool copy = false);

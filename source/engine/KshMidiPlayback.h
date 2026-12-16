@@ -26,6 +26,7 @@ struct MidiPlaybackResult
     size_t noteHitCount = 0;
     bool noteHitsDropped = false;
     int currentStepOneBased = 0; ///< Playing step for the UI (0 = stopped).
+    float stepFraction = 0;
     int latestGlobalStep = 0;    ///< Newest global step the audio thread reached.
     bool playing = false;        ///< Whether the transport was advancing this block.
     bool generatedSourcesChanged = false; ///< A refresh window picked new sources this block.
@@ -93,6 +94,16 @@ struct PlaybackPageLoop
     bool operator== (const PlaybackPageLoop&) const = default;
 };
 
+int melodicLockStep (const PlaybackSnapshot&, int globalStep, int source, PlaybackPageLoop);
+
+struct LockRamp
+{
+    SoundLocks start {};
+    std::array<float, SoundLocks {}.size()> base {}, slope {};
+    bool moving = false;
+    SoundLocks at (float fraction) const;
+};
+LockRamp parameterRamp (const PlaybackSnapshot&, int channel, int globalStep, int source, PlaybackPageLoop);
 int soundLockStep (const PlaybackSnapshot&, int channel, int globalStep, int source, PlaybackPageLoop);
 
 /** Audio-thread playback: evaluates {@link PlaybackSnapshot} live at each step boundary. */

@@ -1041,9 +1041,9 @@ namespace ksh::ui
                 if (b.getProperties().contains ("moduleSelector"))
                 {
                     const auto accent = b.findColour (juce::TextButton::buttonOnColourId);
-                    g.setColour (accent.withAlpha (0.24f));
+                    g.setColour (accent.withAlpha (hover || down ? 0.13f : 0.055f));
                     g.fillRoundedRectangle (r, 5);
-                    g.setColour (accent.withAlpha (0.72f));
+                    g.setColour (accent.withAlpha (hover || down ? 0.56f : 0.28f));
                     g.drawRoundedRectangle (r.reduced (0.5f), 5, 1.0f);
                 }
                 return;
@@ -1793,18 +1793,27 @@ namespace ksh::ui
             return std::abs (wheel.deltaY) > std::max (0.00001f, std::abs (wheel.deltaX));
         }
 
+        static bool adjustment (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+        {
+            return vertical (wheel) || (event.mods.isShiftDown() && std::abs (wheel.deltaX) > 0.00001f);
+        }
+
         // JUCE delivers precise macOS scroll distances in units of 512 points.
         // Accumulate sub-steps for fine motion and accelerate longer swipes.
         int readContinuous (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel, int range, int target = 0)
         {
-            if (wheel.isInertial || !vertical (wheel) || event.mods.isAnyMouseButtonDown())
+            if (wheel.isInertial || !adjustment (event, wheel) || event.mods.isAnyMouseButtonDown())
                 return 0;
-            const float delta = flipped (*event.eventComponent) ? -wheel.deltaY : wheel.deltaY;
-            const bool coarse = event.mods.isCommandDown();
+            const bool fine = event.mods.isShiftDown();
+            const float axis = vertical (wheel) ? wheel.deltaY : wheel.deltaX;
+            const float delta = flipped (*event.eventComponent) ? -axis : axis;
+            const bool coarse = !fine && event.mods.isCommandDown();
+            if (fine != lastFine) remainder = 0;
+            lastFine = fine;
             if (!wheel.isSmooth)
             {
                 remainder = 0;
-                const int tick = std::max (1, juce::roundToInt (range * (coarse ? 0.05f : 0.03f)));
+                const int tick = fine ? 1 : std::max (1, juce::roundToInt (range * (coarse ? 0.05f : 0.03f)));
                 return delta > 0 ? tick : -tick;
             }
             const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -1813,8 +1822,8 @@ namespace ksh::ui
             lastTarget = target;
             lastTime = now;
             const float speed = 1.25f + std::min (1.75f, std::abs (delta) * 42.0f);
-            const float step = delta * speed * static_cast<float> (range) * (coarse ? 2.0f : 1.0f);
-            const float limit = std::max (1.0f, range * 0.18f);
+            const float step = fine ? delta * 26.0f : delta * speed * static_cast<float> (range) * (coarse ? 2.0f : 1.0f);
+            const float limit = fine ? 1.0f : std::max (1.0f, range * 0.18f);
             remainder += std::clamp (step, -limit, limit);
             const int whole = static_cast<int> (remainder);
             remainder -= static_cast<float> (whole);
@@ -1840,6 +1849,7 @@ namespace ksh::ui
             return juce::jlimit (-5, 5, steps) * increment;
         }
     private:
+        bool lastFine = false;
         double lastTime = 0;
         float remainder = 0;
         int lastTarget = 0;

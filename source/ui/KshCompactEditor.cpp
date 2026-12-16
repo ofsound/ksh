@@ -256,7 +256,7 @@ namespace ksh::ui
                 sync();
         };
         preferredCompactTracks = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("compactTracks",
-            uiPreferences->getBoolValue ("show16Tracks", false) ? Constants::maxChannels : Layout::defaultVisibleTracks));
+            uiPreferences->getBoolValue ("show16Tracks", controller.processor.usesStarterKit()) ? Constants::maxChannels : Layout::defaultVisibleTracks));
         preferredCompactZoom = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("iphoneVisibleTracks", 8));
         addChildComponent (patternPicker);
         patternPicker.onDismiss = [this]

@@ -9,6 +9,8 @@ KSH by ofsound is a MIDI step sequencer for macOS, iPad, and landscape iPhone. I
 - Use **Generate** to build a drum pattern or **Jam** in standalone to capture one from pads, the computer keyboard, or incoming MIDI.
 - Set **Settings → Recording Settings → Record Quantize** to Off, 25%, 50%, 75% or 100%. **Recording Offset** adjusts timing in milliseconds.
 - Applying an **All Tracks** scale preset switches Sound tracks to the preset’s MIDI outputs. The sound patches remain available when you switch back.
+- To change just a range, hold **Shift** or **Select** and drag vertically across the note or module buttons in the full grid. Check the highlighted track numbers in the scale inspector. Presets start at the first selected track and transpose stays within the range. Click outside or press Escape to clear it.
+- Shift-drag down the power buttons or across **S** buttons to toggle solos live. Drag back to restore tracks as they leave the range.
 - Click the project name or **Load** to browse projects and favorites or edit the current project’s details.
 
 ## Views and Song Mode
@@ -38,8 +40,11 @@ Use the segmented footer to switch between **Grid**, **Melodic**, **Sound Module
 ## Sound parameter locks
 
 - In **Sound Modules**, arm **P-Lock** and move a dial during playback. Each step you pass while adjusting the dial records its value. A second pass overwrites only the controls you move. The base sound stays intact. Leaving the rack disarms recording.
-- Each Sound track has lanes for Sample, Tune, Decay, Filter, Saturation, Reverb, Delay, Pan and Volume. A lock lasts one step. Empty steps can change effects without playing a hit. Sample, Tune and Decay apply when a hit starts.
-- In Grid, click the curve at the right of the track and choose a lane. Draw directly across the row or tap the pencil to enlarge it. Double-click or double-tap a step to remove its lock. Use the parameter name at the left to switch lanes, clear the lane or return to **Steps**.
+- Note tracks share a **Melodic** mixer row. Its Release and Width controls replace Decay and Pan. Select controls across the synth and drum rows to adjust or record them together.
+- Each Sound track has lanes for Sample, Tune, Decay, Filter, EG, Saturation, Reverb, Delay, Sync, Pan and Volume. A lock lasts one step. Empty steps can change effects without playing a hit. Sample, Tune and Decay apply when a hit starts.
+- In Grid, click the curve at the right of the track and choose a lane. Draw directly across the row or reopen the curve menu and choose **Draw** for a larger editor. Double-click or double-tap a step to remove its lock. The same right-hand menu switches lanes, clears a lane or returns to **Steps**.
+- Tap an existing lock to select it without changing its value. Hold **Shift** or **Select** to select several locks. Tap **Glide** in the inspector to connect each selected lock to the next value of that parameter. Right-click a lock to toggle its glide directly. A connecting line shows the ramp. Sample, Tune and Decay use the interpolated value at each hit. Sync moves through the available divisions.
+- For Classic and Ladder, move Filter off centre, then turn **EG** either way to sweep the cutoff with the hit envelope. Larger amounts add resonance on sample modules. **Sync** sets delay time in beats. Reverb uses a quadratic send curve for finer control at low levels.
 
 ## Melodic
 
@@ -52,7 +57,8 @@ With a Note track, use the XY icon in the footer to open Melodic. When the foote
 - **Amp envelope** uses circles for attack, decay and release. Drag right to lengthen a stage. Move the sustain line vertically to change level, or drag the decay circle diagonally to adjust both. Drag a square to bend a ramp. Drag the Attack, Decay, Sustain or Release value vertically under the graph to adjust that stage. Each drag is one undo step.
 - **Noise Spectrum** shapes four noise-driven resonances at the fundamental and its second, third and sixth harmonics. Drag horizontally to change spectral tilt, vertically to scoop or emphasize the mids. The curve displays the spectral shape. Raise Harmonics to hear stronger changes. One drag is one undo step.
 - **Strike** changes the continuous noise feed into a short burst. Raise Resonance to let the notes ring. **Stretch** pushes upper harmonics sharp while keeping the fundamental in tune. **Bloom** fades those harmonics in on the positive side and damps them on the negative side.
-- **Filter Res** controls the peak at the filter cutoff independently of Noise Spectrum resonance. Set **Filter** left for low-pass or right for high-pass. Center bypasses the filter. **Env → Filter** sweeps cutoff up or down by as much as five octaves, following each note’s amp envelope independently. At zero, the original shared filter processes the mix.
+- Adjust **Attack**, **Decay**, **Sustain** and **Release** with the four dials under the envelope or drag the graph directly. The small squares adjust the slope of each time stage.
+- **Filter Res** controls the peak at the filter cutoff independently of Noise Spectrum resonance. Classic and Ladder use low-pass on the left and high-pass on the right with bypass at center. Right-click or hold **Filter** on any module to choose **Bandpass Wide**, **Bandpass Medium**, or **Bandpass Narrow**. The dial sweeps from 62.5 Hz to 16 kHz and stays active at 1 kHz in the center. **Env → Filter** sweeps cutoff up or down by as much as five octaves, following each note’s amp envelope independently. At zero, the original shared filter processes the mix.
 - **Effects** share the sound modules’ menus. Right-click or touch and hold **Filter** for style and filter resonance, **Sat** for soft clip, hard clip or foldback, **Reverb** for room, hall or early reflections, and **Delay** for tempo divisions. Filter resonance is independent of Resonance under Noise Spectrum.
 - **Presets** opens from the sound name. Choose a factory sound or use **Load** and **Save** for your own sounds. Loading a sound turns Melodic on. Use a new name to save a copy. User presets use the `.kshmelodic` extension in the Melodic folder, with their own favorites, folders, author and description. On Mac, the local folder is `Documents/ofsound/KSH/Melodic`. iCloud appears when available.
 - Each project embeds the sound and its on/off state. Moving or deleting a preset leaves existing projects playable. Older projects open with Melodic off.

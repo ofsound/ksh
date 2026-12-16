@@ -80,7 +80,7 @@ namespace ksh::ui
         {
             fullView = useFullView;
             close.setVisible (!fullView);
-            duplicate.setVisible (!fullView);
+            duplicate.setVisible (true);
             stayOpen.setVisible (fullView);
             mute.setTitle (fullView ? "Muted Pattern" : "Mute patterns");
             setOpaque (fullView);
@@ -128,7 +128,6 @@ namespace ksh::ui
                 tile.setEnabled (copySource != i);
                 tile.repaint();
             }
-            duplicate.setVisible (!fullView || copySource >= 0);
             duplicate.setEnabled (copySource < 0 ? controller.source() >= 0 : destination >= 0 && destination != copySource);
             duplicate.setButtonText (copySource < 0 ? controller.source() < 0 ? juce::String ("Duplicate pattern") : "Duplicate P" + juce::String (controller.source() + 1)
                                                    : destination >= 0 ? "Copy to P" + juce::String (destination + 1) : "Choose destination");
@@ -194,7 +193,7 @@ namespace ksh::ui
             g.fillAll (Palette::shell);
             const auto heading = juce::Rectangle<float> (14, 8, static_cast<float> (stayOpen.getX() - 26), 44);
             text (g, title, heading.withHeight (22), 18, Palette::text, true, juce::Justification::centredLeft);
-            text (g, copySource >= 0 ? hint : "Hold a pattern to duplicate it.",
+            text (g, copySource >= 0 ? hint : "Tap Duplicate or hold any pattern.",
                   heading.withTrimmedTop (22), 12, Palette::muted, false, juce::Justification::centredLeft);
         }
         void mouseDown (const juce::MouseEvent& event) override
@@ -251,7 +250,7 @@ namespace ksh::ui
             }
             void mouseDrag (const juce::MouseEvent& event) override
             {
-                if (event.getDistanceFromDragStart() >= 10 || !getLocalBounds().contains (event.getPosition()))
+                if (event.getDistanceFromDragStart() >= 14 || !getLocalBounds().contains (event.getPosition()))
                     cancelHold();
                 if (!held)
                     juce::TextButton::mouseDrag (event);
@@ -309,7 +308,7 @@ namespace ksh::ui
                 if (onHold)
                     onHold();
             }
-            static constexpr int holdMs = 550;
+            static constexpr int holdMs = 400;
             bool held = false;
         };
         EditorController& controller;

@@ -156,21 +156,23 @@ namespace ksh::ui
                     if (lanePicker)
                     {
                         const auto colour = findColour (juce::TextButton::textColourOnId);
-                        const auto bounds = getLocalBounds().toFloat();
-                        if (getButtonText().isNotEmpty())
+                        auto bounds = getLocalBounds().toFloat();
+                        const bool active = getButtonText().isNotEmpty();
+                        if (active)
                         {
                             const auto face = bounds.withSizeKeepingCentre (bounds.getWidth(), std::min (bounds.getHeight(), 44.0f)).reduced (1);
                             g.setColour (colour.withAlpha (hover || down ? 0.32f : 0.16f));
                             g.fillRoundedRectangle (face, 5);
-                            ksh::ui::text (g, getButtonText(), face, 14, colour, true);
-                            return;
+                            bounds = face;
+                            if (bounds.getHeight() >= 32)
+                                ksh::ui::text (g, getButtonText(), bounds.removeFromBottom (13), 12, colour, true);
                         }
                         const float side = std::min ({ 22.0f, bounds.getHeight() - 6, bounds.getWidth() - 6 });
                         const auto icon = bounds.withSizeKeepingCentre (side, side);
                         const auto a = icon.getRelativePoint (0.08f, 0.78f);
                         const auto b = icon.getRelativePoint (0.52f, 0.22f);
                         const auto c = icon.getRelativePoint (0.92f, 0.58f);
-                        g.setColour (down || hasLocks ? colour : hover ? Palette::text : Palette::muted);
+                        g.setColour (down || active || hasLocks ? colour : hover ? Palette::text : Palette::muted);
                         g.drawLine ({ a, b }, 1.8f);
                         g.drawLine ({ b, c }, 1.8f);
                         for (const auto point : { a, b, c })
@@ -215,6 +217,7 @@ namespace ksh::ui
             int endTrack = -1;
             std::optional<EditorController::SoloChannels> initialSolo;
             std::array<TrackControlValue, Constants::maxChannels> initialValues {};
+            std::optional<PerformanceTrackMix> mouseSolo {};
         };
         std::optional<TrackSwipe> trackSwipe;
         static constexpr int soloHoldMs = 450;
@@ -274,7 +277,7 @@ namespace ksh::ui
         std::optional<juce::Point<float>> velocityDrawPoint;
         bool velocityDrawTouchTap = false;
         std::array<int, Constants::maxChannels> lockLanes {}; // One-based, zero shows steps.
-        bool eraseLocks = false;
+        bool eraseLocks = false, selectLocks = false, pendingLockDrag = false;
         void showLockMenu (int);
         void paintLocks (juce::Graphics&, int, juce::Rectangle<float>);
         void drawLocks (juce::Point<float>, juce::Rectangle<float>);

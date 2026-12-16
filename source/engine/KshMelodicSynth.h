@@ -13,7 +13,8 @@ public:
     void prepare (double);
     void reset();
     void render (juce::AudioBuffer<float>&, const MelodicSettings&, const juce::MidiBuffer&,
-                 const juce::MidiBuffer& live, bool forwarded, double bpm = 120);
+                 const juce::MidiBuffer& live, bool forwarded, double bpm = 120, std::span<const MelodicLockEvent> motion = {});
+    std::atomic<bool> noteHit { false };
     std::atomic<uint32_t> keyboard { 0 };
     static constexpr int firstKey = 48;
 

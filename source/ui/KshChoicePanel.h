@@ -72,7 +72,7 @@ namespace ksh::ui
             addAndMakeVisible (button);
         }
 
-        void open (juce::Component& owner, juce::Rectangle<int> target, int columns, int rows, std::function<void (int)> action)
+        void open (juce::Component& owner, juce::Rectangle<int> target, int columns, int rows, std::function<void (int)> action, int gridCount = 0)
         {
             auto* parent = getParentComponent();
             if (!parent) return;
@@ -92,14 +92,16 @@ namespace ksh::ui
             body = body.constrainedWithin (available);
             auto content = body.reduced (10).withTrimmedTop (30);
             const int rowHeight = (content.getHeight() - 12) / (rows + 1);
+            if (!gridCount) gridCount = rows * columns;
             for (int row = 0; row <= rows; ++row)
             {
                 if (row == rows)
                     divider = content.removeFromTop (12).getCentreY();
                 auto line = content.removeFromTop (rowHeight);
-                const int count = row == rows ? choices.size() - rows * columns : columns;
+                const int first = row == rows ? gridCount : row * columns;
+                const int count = row == rows ? choices.size() - first : std::min (columns, gridCount - first);
                 for (int i = 0; i < count; ++i)
-                    choices[row * columns + i]->setBounds (line.removeFromLeft (line.getWidth() / (count - i)));
+                    choices[first + i]->setBounds (line.removeFromLeft (line.getWidth() / (count - i)));
             }
             setVisible (true);
             toFront (false);

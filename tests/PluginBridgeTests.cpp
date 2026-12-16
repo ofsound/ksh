@@ -2271,7 +2271,8 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     set (1, S::tune, -12);
     set (1, S::decay, 37);
     set (1, S::filter, -40);
-    set (1, S::filterType, 2);
+    set (1, S::filterType, 5);
+    set (1, S::filterEnv, -67);
     set (1, S::resonance, 4);
     set (1, S::decaySlope, 3);
     set (1, S::drive, 15);
@@ -2293,10 +2294,10 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK_FALSE (restored.sound.enabled);
     CHECK (restored.sound.selected == 1);
     CHECK (restored.sound.current().sampleIndex == 2);
-    CHECK (restored.sound.patches[3] == S::Patch { 9, -40, 15, -12, 37 });
+    CHECK (restored.sound.patches[3] == S::Patch { 9, -40, 15, -12, 37, -67 });
     CHECK (restored.sound.room == 33);
     CHECK (restored.sound.reverbMode == 2);
-    CHECK (restored.sound.filterMode == 2);
+    CHECK (restored.sound.filterMode == 5);
     CHECK (restored.sound.slope == 3);
     CHECK (restored.sound.resonanceAmount == 4);
     CHECK (restored.sound.driveMode == 1);
@@ -2714,6 +2715,18 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
         const auto down = energy (P::filterEnv, -65);
         CHECK (up > down);
     }
+    p[P::filter] = 0;
+    p[P::filterType] = 0;
+    const float dry = energy (P::filterEnv, 0);
+    for (int style : { 3, 4, 5 })
+    {
+        p[P::filterType] = style;
+        CHECK (ksh::MelodicSettings::parse (settings.json()) == settings);
+        const auto centre = energy (P::filterEnv, 0);
+        CHECK (centre > 0);
+        CHECK (centre < dry);
+        CHECK (std::abs (energy (P::filterEnv, 60) - centre) > 1.0e-6f);
+    }
 }
 
 TEST_CASE ("Solo Melodic silences rack audio while generated notes still play", "[melodic][sound]")
@@ -2775,6 +2788,15 @@ TEST_CASE ("Both ladder slopes reject the opposite frequency band on either side
         CHECK (response (style, 50, 8000) > 5 * response (style, 50, 100));
         CHECK_FALSE (ladder.configure (style, 0, 48000));
     }
+    for (int style : { 3, 4, 5 })
+    {
+        CHECK (response (style, 0, 1000) > 0.095f);
+        CHECK (response (style, 0, 1000) > 3 * response (style, 0, 100));
+        CHECK (response (style, -50, 250) > response (style, -50, 4000));
+        CHECK (response (style, 50, 4000) > response (style, 50, 250));
+    }
+    CHECK (response (3, 0, 500) > response (4, 0, 500));
+    CHECK (response (4, 0, 500) > response (5, 0, 500));
     CHECK (response (2, -50, 8000) < response (1, -50, 8000));
     CHECK (response (2, 50, 100) < response (1, 50, 100));
 }

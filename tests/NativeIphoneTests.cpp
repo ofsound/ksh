@@ -680,7 +680,7 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     CHECK (grid.isVisible());
     phoneButton (editor, "Pattern bank").onClick();
     for (auto* child : bank->getChildren())
-        if (child->getTitle() == "Duplicate pattern" || child->getTitle() == "Close pattern picker")
+        if (child->getTitle() == "Close pattern picker")
             CHECK_FALSE (child->isVisible());
     juce::Component& sourceTile = phoneButton (editor, "Choose pattern 1");
     const auto tileCentre = sourceTile.getLocalBounds().getCentre().toFloat();

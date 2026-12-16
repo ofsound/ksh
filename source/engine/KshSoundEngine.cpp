@@ -92,8 +92,9 @@ const SoundEngine::Waveform& SoundEngine::waveform (size_t index)
     return preview;
 }
 
-void SoundEngine::prepare (double sampleRate)
+void SoundEngine::prepare (double sampleRate, int blockSize)
 {
+    motion.resize (static_cast<size_t> (std::max (512, blockSize)));
     reset();
     rackGain.reset (sampleRate, 0.005);
     masterGain.reset (sampleRate, 0.01);
@@ -156,6 +157,7 @@ void SoundEngine::Block::mixUntil (int end)
 void SoundEngine::Strip::reset()
 {
     hits = {};
+    filterEnvelope = filterFade = 0;
     next = 0;
     delay.reset();
     module = -1;
@@ -190,6 +192,9 @@ SoundEngine::Block::Block (SoundEngine& owner, juce::AudioBuffer<float>& buffer,
 void SoundEngine::Block::setLocks (size_t track, int sampleOffset, const SoundLocks& locks)
 {
     mixUntil (sampleOffset);
+    // Only interpolated controls can fill gaps in a nudged hit's own onset patch.
+    for (size_t lane = 0; lane < 3; ++lane)
+        onsetGlides[track][lane] = locks.glides (lane) ? locks[lane] : 0;
     locked[track] = locks != SoundLocks {};
     if (!locked[track]) return;
     sounds[track] = state.channels[track].sound;
@@ -203,6 +208,7 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
     mixUntil (sampleOffset);
     const auto index = static_cast<size_t> (track);
     auto sound = state.channels[index].sound;
+    sound.applyLocks (onsetGlides[index]);
     if (origin != nullptr) sound.applyLocks (*origin);
     auto& strip = synth.strips[index];
     activity[index].noteOn = true;
@@ -217,6 +223,9 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
     hit.speed = playbackSpeed (patch.semitones);
     if (patch.decayAmount < 100)
         hit.fadeStep = 1.0 / (synth.preparedSampleRate * TrackSound::Patch::decaySeconds (patch.decayAmount));
+    // The most recent hit retriggers the strip filter. At full decay follow the sample duration.
+    strip.filterEnvelope = 1;
+    strip.filterFade = std::max (hit.fadeStep, hit.speed / static_cast<double> (std::max<size_t> (1, sample.size())));
 }
 
 SoundEngine::Activity SoundEngine::takeActivity (size_t track)
@@ -264,17 +273,18 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
                              double rate, double bpm, Activity& activity)
 {
     const auto& patch = sound.current();
-    const float resonance = static_cast<float> (sound.resonanceAmount) / 4;
+    const double depth = patch.tone == 0 && sound.filterMode < TrackSound::firstBandpass ? 0.0 : patch.filterEnvelope * 0.05;
+    const float baseQ = static_cast<float> (sound.resonanceAmount) / 4;
+    const float resonance = baseQ + (1.0f - baseQ) * static_cast<float> (std::abs (depth) * 0.13);
     const bool useLadder = ladder.configure (sound.filterMode, patch.tone, rate, 0.22f + 0.66f * resonance);
     const int classicTone = useLadder ? 0 : patch.tone;
-    const float tone = static_cast<float> (classicTone) * 0.01f;
-    const double cutoff = tone < 0 ? 20000.0 * std::pow (0.003, -tone) : 25.0 * std::pow (600.0, tone);
-    peakFilter.configure (rate, cutoff, classicTone != 0 ? resonance : 0.0f);
-    const float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / rate));
+    const double cutoff = Ladder::frequency (sound.filterMode, patch.tone);
+    if (depth == 0.0 || useLadder) peakFilter.configure (rate, cutoff, classicTone != 0 ? resonance : 0.0f);
+    float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / rate));
     const float drive = static_cast<float> (patch.saturation) * 0.1f;
     const float gain = static_cast<float> (sound.level) / 80.0f;
     const float pan = static_cast<float> (sound.balance) * 0.01f;
-    const float wet = static_cast<float> (sound.room) * 0.01f;
+    const float wet = soundEffects::reverbSend (sound.room);
     const float send = static_cast<float> (sound.echo) * 0.01f;
     delay.setSend (send);
     const auto lag = soundEffects::delaySamples (rate, bpm, sound.sync);
@@ -284,7 +294,19 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
     std::array<float, 256> dry, room;
     while (frames > 0)
     {
-        const int count = std::min (frames, static_cast<int> (dry.size()));
+        const int count = std::min (frames, depth != 0.0 && filterEnvelope > 0.0 ? 8 : static_cast<int> (dry.size()));
+        if (depth != 0.0)
+        {
+            const double hz = std::clamp (cutoff * std::exp2 (depth * decayGain (filterEnvelope, sound.slope)), 20.0, rate * 0.45);
+            if (useLadder)
+                ladder.moveCutoff (static_cast<float> (hz));
+            else
+            {
+                alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * hz / rate));
+                peakFilter.configure (rate, hz, resonance);
+            }
+        }
+        filterEnvelope = std::max (0.0, filterEnvelope - count * filterFade);
         std::fill_n (dry.data(), count, 0.0f);
         for (auto& hit : hits)
         {
@@ -323,7 +345,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
             if (useLadder) x = ladder.mono (x);
             x = peakFilter.process (0, x);
             room[i] = x * wet;
-            delay.process (&x, lag);
+            delay.process (&x, lag, sound.feedbackMode);
         }
         verb.process (room.data(), nullptr, count, sound.room > 0 ? sound.reverbMode : -1);
         for (size_t i = 0; i < static_cast<size_t> (count); ++i)

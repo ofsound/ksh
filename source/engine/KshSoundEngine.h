@@ -33,7 +33,7 @@ public:
     }
 
     // Decode once per audio sample rate, before entering the audio callback.
-    void prepare (double sampleRate);
+    void prepare (double sampleRate, int blockSize = 512);
     void reset();
 
     struct Activity
@@ -49,6 +49,13 @@ public:
     {
     public:
         Block (SoundEngine&, juce::AudioBuffer<float>&, const PlaybackSnapshot&, double bpm);
+        void setMelodicLocks (int offset, const SoundLocks& locks)
+        {
+            if (offset >= output.getNumSamples()) return;
+            if (eventCount && synth.motion[eventCount - 1].offset == offset) --eventCount;
+            if (eventCount < synth.motion.size()) synth.motion[eventCount++] = { offset, locks };
+        }
+        std::span<const MelodicLockEvent> melodicEvents() const { return { synth.motion.data(), eventCount }; }
         void setLocks (size_t track, int sampleOffset, const SoundLocks&);
         void triggerSound (int track, int sampleOffset, int velocity, const SoundLocks* origin = nullptr);
         void finishTracks (bool soloMelodic);
@@ -60,14 +67,17 @@ public:
         juce::AudioBuffer<float>& output;
         const PlaybackSnapshot& state;
         double tempo;
+        size_t eventCount = 0;
         int position = 0;
         std::array<TrackSound, Constants::maxChannels> sounds;
         std::array<bool, Constants::maxChannels> locked {};
+        std::array<SoundLocks, Constants::maxChannels> onsetGlides {};
         const TrackSound& patchFor (size_t i) const { return locked[i] ? sounds[i] : state.channels[i].sound; }
         std::array<Activity, Constants::maxChannels + 1> activity {};
     };
 
 private:
+    std::vector<MelodicLockEvent> motion;
     struct Meter
     {
         std::array<std::atomic<float>, 2> peaks {};
@@ -88,6 +98,7 @@ private:
         };
         std::array<Hit, 12> hits {};
         size_t next = 0;
+        double filterEnvelope = 0, filterFade = 0;
         int module = -1;
         soundEffects::Delay<1> delay;
         soundEffects::Reverb<1> verb;

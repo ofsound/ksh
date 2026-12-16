@@ -97,6 +97,7 @@ struct PlaybackSnapshot : PlaybackMacros
     Song song;
     SongTimeline timeline;
     MelodicSettings melodic {};
+    std::array<std::array<uint16_t, Constants::maxChannels + 1>, Constants::sourceCount> glideLanes {};
     /** Bumped when the message thread deliberately chooses new generated sources;
         the audio thread then adopts {@link generated} instead of its own choices. */
     unsigned long generationVersion = 0;
@@ -111,6 +112,12 @@ struct PlaybackSnapshot : PlaybackMacros
     int stepCount = 16;
     int generatedStepCount = 16;
     int channelCount = Constants::defaultChannelCount;
+    bool hasMelodicRow() const
+    {
+        return melodic.enabled || std::any_of (channels.begin(), channels.begin() + channelCount,
+            [] (const auto& track) { return !track.controller && !track.sound.enabled; });
+    }
+
     int refreshSteps = 16;
     double tempo = 120.0;
     double stepIntervalMs = 125.0;

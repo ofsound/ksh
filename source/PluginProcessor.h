@@ -124,6 +124,7 @@ public:
 
     /** Latest playing step (1-based, 0 = stopped). Published by the audio thread. */
     int getCurrentStepForUi() const { return currentStepForUi.load (std::memory_order_relaxed); }
+    float getStepFractionForUi() const { return stepFractionForUi.load (std::memory_order_relaxed); }
     int getGlobalStepForUi() const { return globalStepForUi.load (std::memory_order_relaxed); }
     /** Drain queued note-hit flashes to the native editor (safe on the message thread). */
     int emitPendingNoteHitsForUi();
@@ -132,10 +133,12 @@ public:
     auto takeMasterPeaks() { return soundEngine.takeActivity (ksh::Constants::maxChannels).peaks; }
     void setMelodicSolo (bool solo) { melodicSolo.store (solo); }
     bool isMelodicSolo() const { return melodicSolo.load(); }
+    bool takeMelodicHit() { return melodicSynth.noteHit.exchange (false, std::memory_order_relaxed); }
     void setMelodicKeys (uint32_t mask) { melodicSynth.keyboard.store (mask); }
     int getMasterLevel() const { return soundEngine.getMasterLevel(); }
     void setMasterLevel (int level) { soundEngine.setMasterLevel (level); }
     [[nodiscard]] bool hasSoundOutput() const;
+    [[nodiscard]] bool usesStarterKit() const { return wrapperType != wrapperType_Undefined && hasSoundOutput(); }
     // Message-thread services supplied by the standalone wrapper, never used by processBlock.
     std::function<void (juce::Component&)> showStandaloneMidiOutputMenu;
     std::function<juce::PopupMenu (juce::Component&)> standaloneMidiMenuItems;
@@ -386,6 +389,7 @@ private:
     // Generated-source choices made by the audio thread, mirrored into the engine for the UI.
     moodycamel::ReaderWriterQueue<ksh::GeneratedSourcesFrame> generatedSourcesForEngine { 16 };
     std::atomic<int> currentStepForUi { 0 };
+    std::atomic<float> stepFractionForUi { 0 };
     std::atomic<int> globalStepForUi { 0 };
     std::atomic<double> pendingHostBpm { 0.0 };
     std::atomic<bool> hostBpmChangePending { false };

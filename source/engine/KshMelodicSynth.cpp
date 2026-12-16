@@ -82,7 +82,8 @@ void MelodicSynth::configure (Voice& voice, bool start)
         voice.envelope.configure (patch, rate);
 
     if (start) voice.burst = 1;
-    const int modeId = voiceFilter ? (p[P::filter] < 0 ? -1 : 1) * (1 + p[P::filterType]) : 0;
+    const bool lowSide = p[P::filterType] < TrackSound::firstBandpass && p[P::filter] < 0;
+    const int modeId = voiceFilter ? (lowSide ? -1 : 1) * (1 + p[P::filterType]) : 0;
     if (start || voice.filterMode != modeId)
     {
         voice.filterMode = modeId;
@@ -164,6 +165,7 @@ void MelodicSynth::event (int channel, int type, int note, int value)
         chosen->pan = static_cast<float> ((note * 7 + 5) % 13 - 6) / 7;
         configure (*chosen, true);
         chosen->envelope.noteOn();
+        noteHit.store (true, std::memory_order_relaxed);
         return;
     }
     if (type == 0xe0)
@@ -232,12 +234,13 @@ MelodicSynth::Stereo MelodicSynth::effects (Stereo sample, size_t lag)
     const float wet = room.getNextValue();
     Stereo tail { wet * sample[0], wet * sample[1] };
     verb.process (&tail[0], &tail[1], 1, wet > 0 ? patch.values[P::reverbType] : -1);
-    delay.process (sample.data(), lag);
+    delay.process (sample.data(), lag, patch.values[P::delayFeedback]);
     return { sample[0] + tail[0], sample[1] + tail[1] };
 }
 
 void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettings& settings,
-                           const juce::MidiBuffer& midi, const juce::MidiBuffer& live, bool forwarded, double bpm)
+                           const juce::MidiBuffer& midi, const juce::MidiBuffer& live, bool forwarded, double bpm,
+                           std::span<const MelodicLockEvent> motion)
 {
     if (!settings.enabled || output.getNumChannels() == 0)
     {
@@ -245,9 +248,12 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             reset();
         return;
     }
-    if (!active || patch != settings.patch)
+    const auto updatePatch = [&] (const SoundLocks& locks)
     {
-        patch = settings.patch;
+        auto next = settings.patch;
+        MelodicRack::apply (next, locks);
+        if (active && patch == next) return;
+        patch = next;
         level.setTargetValue (static_cast<float> (patch.values[P::level]) * 0.0015f);
         width.setTargetValue (static_cast<float> (patch.values[P::width]) * 0.01f);
         drive.setTargetValue (static_cast<float> (patch.values[P::drive]) * 0.1f);
@@ -261,16 +267,17 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         filterQ = static_cast<float> (patch.values[P::filterResonance]) * 0.01f;
         const int toneValue = patch.values[P::filter];
         const double tone = toneValue * 0.01;
-        const double cutoff = tone < 0 ? 20000 * std::pow (0.003, -tone) : 25 * std::pow (600.0, tone);
+        const int style = patch.values[P::filterType];
+        const double cutoff = Ladder::frequency (style, toneValue);
         cutoffHz = static_cast<float> (cutoff);
-        voiceFilter = toneValue != 0 && patch.values[P::filterEnv] != 0;
-        const bool useLadder = ladder.configure (patch.values[P::filterType], voiceFilter ? 0 : toneValue, rate, 0.22f + 0.66f * filterQ);
+        voiceFilter = (toneValue != 0 || style >= TrackSound::firstBandpass) && patch.values[P::filterEnv] != 0;
+        const bool useLadder = ladder.configure (voiceFilter ? 0 : style, toneValue, rate, 0.22f + 0.66f * filterQ);
         if (useLadder || voiceFilter) low = bass = {};
         const bool classic = !voiceFilter && !useLadder;
         peakFilter.configure (rate, cutoff, classic && toneValue != 0 ? filterQ : 0.0f);
         lowPass.setTargetValue (classic && tone < 0 ? coefficient (cutoff) : 1.0f);
         highPass.setTargetValue (classic && tone > 0 ? coefficient (cutoff) : 0.0f);
-        room.setTargetValue (static_cast<float> (patch.values[P::reverb]) * 0.01f);
+        room.setTargetValue (soundEffects::reverbSend (patch.values[P::reverb]));
         delay.setSend (static_cast<float> (patch.values[P::delay]) * 0.01f);
         if (!active)
             for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &strike, &bloom, &depth })
@@ -279,7 +286,13 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             if (voice.envelope.isActive())
                 configure (voice, false);
         active = true;
+    };
+    if (!motion.empty() && motion.front().offset == 0)
+    {
+        updatePatch (motion.front().locks);
+        motion = motion.subspan (1);
     }
+    else updatePatch ({});
     const auto nextKeys = keyboard.load (std::memory_order_relaxed);
     for (uint32_t changed = keys ^ nextKeys; changed; changed &= changed - 1)
     {
@@ -289,12 +302,12 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
     keys = nextKeys;
     auto* left = output.getWritePointer (0);
     auto* right = output.getNumChannels() > 1 ? output.getWritePointer (1) : nullptr;
-    const auto lag = soundEffects::delaySamples (rate, bpm, patch.values[P::division]);
     int position = 0;
-    const auto mix = [&] (int end)
+    const auto mixSegment = [&] (int end)
     {
         if (end <= position)
             return;
+        const auto lag = soundEffects::delaySamples (rate, bpm, patch.values[P::division]);
         std::array<Voice*, polyphony> playing;
         size_t count = 0;
         for (auto& voice : voices)
@@ -303,7 +316,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         for (; position < end; ++position)
         {
             const float impact = strike.getNextValue();
-            const float motion = bloom.getNextValue();
+            const float bloomAmount = bloom.getNextValue();
             const float sweep = depth.getNextValue();
             float mid = 0, side = 0;
             for (size_t i = 0; i < count; ++i)
@@ -326,7 +339,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                     if (partial != 0)
                     {
                         // Negative Bloom damps overtones. Positive Bloom lets them build.
-                        gain *= motion < 0 ? 1 + motion * (1 - mode.brightness) : 1 - motion * mode.brightness;
+                        gain *= bloomAmount < 0 ? 1 + bloomAmount * (1 - mode.brightness) : 1 - bloomAmount * mode.brightness;
                         mode.brightness *= brightnessDecay[partial];
                     }
                     signal += mode.imag * gain;
@@ -346,6 +359,17 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             if (right)
                 right[position] += gain * frame[1];
         }
+    };
+    // Apply step changes before any MIDI event at that sample, including note-offs.
+    const auto mix = [&] (int end)
+    {
+        while (!motion.empty() && motion.front().offset <= end)
+        {
+            mixSegment (motion.front().offset);
+            updatePatch (motion.front().locks);
+            motion = motion.subspan (1);
+        }
+        mixSegment (end);
     };
     auto sequence = midi.begin();
     auto input = live.begin();

@@ -346,8 +346,11 @@ namespace ksh::ui
         {
             if (dragFrom < 0 || e.getDistanceFromDragStart() < 4)
                 return;
-            bitDragging = true;
             const auto point = e.getEventRelativeTo (this).position;
+            // Pencil drift within the pressed beat is still a tap.
+            if (!bitDragging && e.source.isPen() && bits[static_cast<size_t> (dragFrom)].getBounds().toFloat().contains (point))
+                return;
+            bitDragging = true;
             dragTo = -1;
             for (int i = 0; i < juce::jmin (8, cycleLength); ++i)
                 if (bits[static_cast<size_t> (i)].getBounds().toFloat().contains (point))

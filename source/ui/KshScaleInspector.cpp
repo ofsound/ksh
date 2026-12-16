@@ -127,6 +127,8 @@ namespace ksh::ui
         if (namedScaleEpoch != controller.state.documentEpoch)
             namedScale.reset();
         const auto mapping = captureScale (controller.state.playback.channels);
+        const int first = trackRange.getStart();
+        const int end = trackRange.isEmpty() ? Constants::maxChannels : trackRange.getEnd();
         auto presetName = juce::String ("Custom");
         if (namedScale && namedScale->second == mapping)
             presetName = namedScale->first;
@@ -135,11 +137,11 @@ namespace ksh::ui
             {
                 std::optional<int> shift;
                 bool matches = true;
-                for (size_t track = 0; track < mapping.size(); ++track)
+                for (size_t track = static_cast<size_t> (first); track < static_cast<size_t> (end); ++track)
                 {
-                    if (mapping[track].controller || preset.pitches[track] < 0)
+                    if (mapping[track].controller || preset.pitches[track - static_cast<size_t> (first)] < 0)
                         continue;
-                    const int offset = mapping[track].note - preset.pitches[track];
+                    const int offset = mapping[track].note - preset.pitches[track - static_cast<size_t> (first)];
                     if (shift && *shift != offset)
                     {
                         matches = false;
@@ -156,8 +158,8 @@ namespace ksh::ui
         factory.setButtonText (presetName);
         int lowest = 127, highest = 0;
         bool hasNotes = false;
-        for (const auto& track : controller.state.playback.channels)
-            if (!track.controller)
+        for (int i = first; i < end; ++i)
+            if (const auto& track = mapping[static_cast<size_t> (i)]; !track.controller)
             {
                 hasNotes = true;
                 lowest = std::min (lowest, track.note);
@@ -345,7 +347,11 @@ namespace ksh::ui
         }
         if (!saving)
         {
-            text (g, allTracksLabel, caption.toFloat(), compact ? 15.0f : allTracksLabelSize, Palette::text, true, juce::Justification::centredLeft);
+            const auto label = trackRange.isEmpty() ? juce::String (allTracksLabel)
+                : trackRange.getLength() == 1 ? "Track " + juce::String (trackRange.getEnd())
+                : "Tracks " + juce::String (trackRange.getStart() + 1) + "–" + juce::String (trackRange.getEnd());
+            text (g, label, caption.toFloat(), compact ? 15.0f : trackRange.isEmpty() ? allTracksLabelSize : 18.0f,
+                  trackRange.isEmpty() ? Palette::text : Palette::accent, true, juce::Justification::centredLeft);
             const float groupLabelSize = compact ? 13.0f : labelFontSize;
             text (g, "Presets", presetsCaption.toFloat(), groupLabelSize, Palette::muted, true, juce::Justification::centredLeft);
             text (g, "Transpose", transposeCaption.toFloat(), groupLabelSize, Palette::muted, true, juce::Justification::centredLeft);
@@ -443,8 +449,14 @@ namespace ksh::ui
             if (result.wasOk())
             {
                 namedScaleEpoch = controller.state.documentEpoch;
-                namedScale = std::pair { title, mapping };
-                apply (mapping, "Open user scale", true);
+                auto target = mapping;
+                if (!trackRange.isEmpty())
+                {
+                    target = captureScale (controller.state.playback.channels);
+                    std::copy_n (mapping.begin(), trackRange.getLength(), target.begin() + trackRange.getStart());
+                }
+                namedScale = std::pair { title, target };
+                apply (target, "Open user scale", true);
             }
             else
                 setStatus (result.getErrorMessage(), true);
@@ -478,7 +490,16 @@ namespace ksh::ui
             controller.refresh();
             const auto& playback = controller.state.playback;
             const auto& preset = factoryPresets[static_cast<size_t> (selected - 1)];
-            const auto mapping = applyFactoryScale (captureScale (playback.channels), preset.pitches, preset.fixed, playback.channelCount);
+            auto mapping = captureScale (playback.channels);
+            if (trackRange.isEmpty())
+                mapping = applyFactoryScale (mapping, preset.pitches, preset.fixed, playback.channelCount);
+            else
+            {
+                ScaleMapping local {};
+                std::copy_n (mapping.begin() + trackRange.getStart(), trackRange.getLength(), local.begin());
+                local = applyFactoryScale (local, preset.pitches, preset.fixed, trackRange.getLength());
+                std::copy_n (local.begin(), trackRange.getLength(), mapping.begin() + trackRange.getStart());
+            }
             namedScale.reset();
             apply (mapping, "Apply factory scale", true);
         });
@@ -489,8 +510,9 @@ namespace ksh::ui
         controller.refresh();
         auto mapping = captureScale (controller.state.playback.channels);
         const bool transposeNamedScale = namedScale && namedScale->second == mapping;
-        for (auto& track : mapping)
-            if (!track.controller)
+        const int end = trackRange.isEmpty() ? Constants::maxChannels : trackRange.getEnd();
+        for (int i = trackRange.getStart(); i < end; ++i)
+            if (auto& track = mapping[static_cast<size_t> (i)]; !track.controller)
             {
                 const auto pitch = track.note + offset;
                 if (!juce::isPositiveAndBelow (pitch, 128))
@@ -499,7 +521,7 @@ namespace ksh::ui
             }
         if (transposeNamedScale)
             namedScale->second = mapping;
-        apply (mapping, "Transpose all track notes", false);
+        apply (mapping, trackRange.isEmpty() ? "Transpose all track notes" : "Transpose selected tracks", false);
     }
 
     void ScaleInspector::apply (const ScaleMapping& mapping, const juce::String& action, bool preset)

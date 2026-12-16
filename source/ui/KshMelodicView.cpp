@@ -45,8 +45,14 @@ namespace
         DialSpec { Patch::width, "Width" },
         DialSpec { Patch::reverb, "Reverb", TrackSound::reverb, Patch::reverbType },
         DialSpec { Patch::delay, "Delay", TrackSound::delay, Patch::division },
-        DialSpec { Patch::level, "Level" }
+        DialSpec { Patch::division, "Sync", TrackSound::division },
+        DialSpec { Patch::level, "Level" },
+        DialSpec { Patch::attack, "Attack" },
+        DialSpec { Patch::decay, "Decay" },
+        DialSpec { Patch::sustain, "Sustain" },
+        DialSpec { Patch::release, "Release" }
     };
+    constexpr size_t bottomDials = controls.size() - 4;
     constexpr std::array pitchControls { Patch::octaveShift, Patch::semitones };
     constexpr std::array pitchNames { "Octave", "Semitone" };
 }
@@ -117,6 +123,19 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         addAndMakeVisible (dial);
         const auto spec = controls[i];
         dial.configure (spec.dial, spec.label);
+        if (i >= bottomDials)
+        {
+            dial.formatValue = [stage = spec.value] (int value)
+            {
+                if (stage == Patch::sustain)
+                    return value == 0 ? juce::String::fromUTF8 ("−∞ dB") : juce::String (20 * std::log10 (value * 0.01), 1) + " dB";
+                Patch patch;
+                patch.values[stage] = value;
+                const auto seconds = patch.seconds (stage);
+                return seconds < 0.01f ? juce::String (seconds * 1000, 2) + " ms"
+                     : seconds < 1 ? juce::String (juce::roundToInt (seconds * 1000)) + " ms" : juce::String (seconds, 2) + " s";
+            };
+        }
         if (spec.value == Patch::resonance)
             dial.shortCaption = "Res";
         if (spec.value == Patch::harmonics)
@@ -134,11 +153,11 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         if (spec.value == Patch::bloom)
             dial.setTooltip ("Turn left to damp the upper harmonics or right to let them fade in.");
         if (spec.value == Patch::filterResonance)
-            dial.setTooltip ("Emphasize the cutoff of the low-pass or high-pass filter.");
+            dial.setTooltip ("Emphasize the cutoff or tighten the bandpass width.");
         if (spec.value == Patch::filterEnv)
         {
             dial.setName (juce::String::fromUTF8 ("Env → Filter"));
-            dial.setTooltip ("Each note's amp envelope lowers or raises cutoff by up to five octaves. Set Filter away from center to hear it.");
+            dial.setTooltip ("Each note's amp envelope sweeps up to five octaves. Bandpass stays active at center.");
         }
         const auto change = [this] (Patch::Control key, int value, const juce::String& label)
         {
@@ -335,16 +354,20 @@ void MelodicView::resized()
     envelope = area.toFloat().reduced (3).withHeight (static_cast<float> (graphHeight - 6) * 0.5f);
     area.setTop (juce::roundToInt (envelope.getBottom()));
     auto strip = area.removeFromBottom (std::min (dialHeight, std::max (42, area.getHeight() - 60)));
-    // A common baseline keeps all thirteen controls usable on smaller screens.
+    // A common baseline keeps all fourteen controls usable on smaller screens.
     strip = strip.withX (dialRow.getX()).withWidth (dialRow.getWidth());
-    for (size_t i = 0; i < dials.size(); ++i)
+    for (size_t i = 0; i < bottomDials; ++i)
     {
         if (i == 5 || i == 8) strip.removeFromLeft (compact ? 5 : 18);
         const int gaps = (i < 5 ? 2 : i < 8 ? 1 : 0) * (compact ? 5 : 18);
-        dials[i].setBounds (strip.removeFromLeft ((strip.getWidth() - gaps) / static_cast<int> (dials.size() - i)));
+        dials[i].setBounds (strip.removeFromLeft ((strip.getWidth() - gaps) / static_cast<int> (bottomDials - i)));
     }
     const int gap = std::clamp (area.getHeight() - 52, 0, compact ? 6 : 12);
-    envelopeValues = area.withHeight (std::min (72, area.getHeight() - gap)).toFloat().withY (envelope.getBottom() + static_cast<float> (gap));
+    auto fields = area.withTrimmedTop (gap);
+    fields.setHeight (std::min (fields.getHeight(), dialHeight));
+    envelopeValues = fields.toFloat();
+    for (size_t i = bottomDials; i < dials.size(); ++i)
+        dials[i].setBounds (fields.removeFromLeft (fields.getWidth() / static_cast<int> (dials.size() - i)));
     browser.setBounds (getLocalBounds());
 }
 
@@ -459,27 +482,19 @@ void MelodicView::paintEnvelope (juce::Graphics& g)
         g.drawEllipse (node.reduced (0.5f), 1.0f);
 
         const auto square = juce::Rectangle<float> (9.2f, 9.2f).withCentre (graph.at (i, 0.5f));
-        g.setColour (Palette::app);
+        const bool slopeLit = (envelopeDrag ? active : hoveredNode) == static_cast<int> (i) + 4;
+        if (slopeLit)
+        {
+            const auto mid = square.getCentre();
+            g.setGradientFill (juce::ColourGradient (accent.withAlpha (0.65f), mid, accent.withAlpha (0.0f), mid.translated (14, 0), true));
+            g.fillEllipse (square.expanded (10));
+        }
+        g.setColour (slopeLit ? accent : Palette::app);
         g.fillRect (square);
-        g.setColour (accent);
+        g.setColour (slopeLit ? accent.interpolatedWith (juce::Colours::white, 0.75f) : accent);
         g.drawRect (square, 1.7f);
     }
-    constexpr std::array names { "Attack", "Decay", "Sustain", "Release" };
-    auto fields = envelopeValues;
-    const bool compact = fields.getWidth() < 500 || fields.getHeight() < 70;
-    for (size_t i = 0; i < 4; ++i)
-    {
-        const auto stage = graph.stages[i];
-        const auto seconds = patch.seconds (stage);
-        const int level = patch.values[Patch::sustain];
-        const auto value = i == 2 ? (level == 0 ? juce::String::fromUTF8 ("−∞ dB") : juce::String (20 * std::log10 (level * 0.01), 1) + " dB")
-                         : seconds < 0.01f ? juce::String (seconds * 1000, 2) + " ms"
-                         : seconds < 1 ? juce::String (juce::roundToInt (seconds * 1000)) + " ms" : juce::String (seconds, 2) + " s";
-        auto field = fields.removeFromLeft (envelopeValues.getWidth() / 4);
-        field = field.withHeight (std::min (field.getHeight(), compact ? 52.0f : 72.0f));
-        text (g, names[i], field.removeFromTop (field.getHeight() * 0.44f), compact ? 16 : 19, Palette::muted, true);
-        text (g, value, field, compact ? 20 : 26, active >= 0 && active % 4 == static_cast<int> (i) ? Palette::text : accent, true);
-    }
+
 }
 
 void MelodicView::editEnvelope (const juce::MouseEvent& e)
@@ -606,7 +621,7 @@ void MelodicView::mouseMove (const juce::MouseEvent& e)
 {
     const int hit = !e.source.isTouch() && envelope.contains (e.position)
                   ? EnvelopeGraph (envelope, controller.state.playback.melodic.patch).hit (e.position) : -1;
-    const int node = hit == 0 || hit == 1 || hit == 3 ? hit : -1;
+    const int node = hit == 2 ? -1 : hit;
     if (hoveredNode != node)
     {
         hoveredNode = node;

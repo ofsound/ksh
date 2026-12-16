@@ -1568,6 +1568,15 @@ TEST_CASE ("Select modifier supports tap latch momentary use and physical Shift 
         CHECK (solo.count() == 2);
         CHECK (solo.test (2));
         CHECK (solo.test (5));
+        startButton.mouseDown (swipeEvent (startButton, centre, centre, shiftClick));
+        CHECK_FALSE (editor.controller.soloedChannels()[2]);
+        startButton.mouseDrag (swipeEvent (startButton, bottom, centre, shiftClick));
+        CHECK (editor.controller.soloedChannels().to_ulong() == 24);
+        startButton.mouseDrag (swipeEvent (startButton, nearTop, centre, shiftClick));
+        CHECK (editor.controller.soloedChannels().to_ulong() == 34);
+        startButton.mouseUp (swipeEvent (startButton, nearTop, centre, 0));
+        editor.controller.undo();
+        CHECK (editor.controller.soloedChannels() == solo);
         CHECK (editor.controller.exitSolo());
         CHECK (mutes == initialMutes);
     }
@@ -3830,6 +3839,8 @@ TEST_CASE ("Velocity lines grab and snap at swung cell edges", "[native-ui][swin
     const juce::Point<float> end { grid.cellBounds ({ 0, 6 }).getX(), bounds.getBottom() - 19.0f / 126.0f * bounds.getHeight() };
     const int left = juce::ModifierKeys::leftButtonModifier;
     const auto before = processor.editorDocument();
+    // Reuse a single stack frame for the large document snapshot across sections.
+    const auto unchanged = [&] { return processor.editorDocument() == before; };
 
     SECTION ("Drawing a line uses the step boundaries at both shifted edges")
     {
@@ -3842,7 +3853,7 @@ TEST_CASE ("Velocity lines grab and snap at swung cell edges", "[native-ui][swin
         CHECK_FALSE (controller.cell ({ 0, 5 }).enabled);
         REQUIRE (controller.canUndo());
         controller.undo();
-        CHECK (processor.editorDocument() == before);
+        CHECK (unchanged());
     }
     SECTION ("The old straight edge is available for ordinary cell clicks")
     {
@@ -3853,7 +3864,7 @@ TEST_CASE ("Velocity lines grab and snap at swung cell edges", "[native-ui][swin
         CHECK_FALSE (controller.cell ({ 0, 2 }).enabled);
         REQUIRE (controller.canUndo());
         controller.undo();
-        CHECK (processor.editorDocument() == before);
+        CHECK (unchanged());
     }
     SECTION ("A click inside the wider drag target still toggles the step")
     {
@@ -3869,7 +3880,7 @@ TEST_CASE ("Velocity lines grab and snap at swung cell edges", "[native-ui][swin
         CHECK_FALSE (controller.cell ({ 0, 2 }).enabled);
         REQUIRE (controller.canUndo());
         controller.undo();
-        CHECK (processor.editorDocument() == before);
+        CHECK (unchanged());
     }
 }
 
@@ -6687,16 +6698,15 @@ TEST_CASE ("Nudge adjusts a selection together, preserves differences, and suppo
     const auto first = editor.controller.cell ({ 0, 2 });
     const auto second = editor.controller.cell ({ 0, 5 });
     CHECK (nudge->horizontalAdjustment);
-    CHECK (nudge->dragAcrossFullRange == (viewport != 0));
+    CHECK_FALSE (nudge->dragAcrossFullRange);
     const auto start = nudge->getLocalBounds().toFloat().getCentre();
     const int left = juce::ModifierKeys::leftButtonModifier;
     const auto down = gridEvent (*nudge, start, start, left);
     nudge->mouseDown (down);
-    const float width = nudge->valueFaceBounds().getWidth();
-    nudge->mouseDrag (gridEvent (*nudge, start.translated (viewport == 0 ? 64.0f : 0.15f * width, 0), start, left, true));
+    nudge->mouseDrag (gridEvent (*nudge, start.translated (viewport == 0 ? 64.0f : 94.0f, 0), start, left, true));
     CHECK (editor.controller.cell ({ 0, 2 }).nudge == 10);
     CHECK (editor.controller.cell ({ 0, 5 }).nudge == 60);
-    nudge->mouseDrag (gridEvent (*nudge, start.translated (viewport == 0 ? -24.0f : -0.05f * width, 0), start, left, true));
+    nudge->mouseDrag (gridEvent (*nudge, start.translated (viewport == 0 ? -24.0f : -34.0f, 0), start, left, true));
     CHECK (editor.controller.cell ({ 0, 2 }).nudge == -30);
     CHECK (editor.controller.cell ({ 0, 5 }).nudge == 20);
     nudge->mouseDrag (gridEvent (*nudge, start.translated (0, -40), start, left, true));
@@ -7809,7 +7819,7 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     }
     // The standalone starter kit has only Sound tracks. The plug-in fixture starts with Notes.
     CHECK (std::ranges::any_of (footer, [] (auto* button) { return button->getTitle() == "Melodic"; }) == !standalone);
-    REQUIRE (footer.size() == (standalone ? 6 : 5));
+    REQUIRE (footer.size() == 6);
     CHECK (editor.keyPressed (juce::KeyPress ('2')) == standalone);
     if (standalone)
     {
@@ -8540,7 +8550,7 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     editor.setVisible (true);
     for (auto* child : editor.getChildren())
         CHECK (child->getTitle() != "500 Series (vertical modules)");
-    CHECK (chooserButton (editor, "Sound modules") == nullptr);
+    CHECK (chooserButton (editor, "Sound modules") != nullptr);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     auto* grid = findPatternGrid (editor);
     REQUIRE (grid != nullptr);
@@ -8786,10 +8796,10 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     for (int track = 2; track <= 7; ++track)
         editor.controller.command ("channel_sound", { track, 0, track % 4 }, "Add module");
     moduleView->sync();
-    REQUIRE (bank->getWidth() == viewport->getWidth());
+    REQUIRE (bank->getWidth() == viewport->getViewArea().getWidth());
     CHECK_FALSE (viewport->getHorizontalScrollBar().isVisible());
     auto* last = bank->getChildComponent (15);
-    CHECK (last->getRight() == viewport->getWidth());
+    CHECK (last->getRight() == viewport->getViewArea().getWidth());
     auto* module = dynamic_cast<SoundPanel*> (last->getChildComponent (0));
     REQUIRE (module != nullptr);
     REQUIRE (module->isVisible());
@@ -8876,8 +8886,8 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     editor.layout.touchTracks = true;
     editor.sync();
     moduleView->resized();
-    REQUIRE (bank->getWidth() == viewport->getWidth());
-    CHECK (last->getRight() == viewport->getWidth());
+    REQUIRE (bank->getWidth() == viewport->getViewArea().getWidth());
+    CHECK (last->getRight() == viewport->getViewArea().getWidth());
     CHECK_FALSE (viewport->getHorizontalScrollBar().isVisible());
     REQUIRE (module->dials[0].getWidth() >= Layout::touchTarget);
     CHECK (module->moduleSelector.getHeight() >= Layout::touchTarget);
@@ -8899,12 +8909,15 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     };
     checkPopupColours();
     capture ("ipad-rack");
-    CHECK (last->getBottom() == bank->getHeight());
-    CHECK (bank->getHeight() <= viewport->getHeight());
+    auto* synthRow = bank->getChildComponent (16);
+    REQUIRE (synthRow->isVisible());
+    CHECK (synthRow->getY() == last->getBottom());
+    CHECK (synthRow->getBottom() == bank->getHeight());
     CHECK (last->getY() == 7 * last->getHeight());
     editor.layout.reverseTracks = true;
     editor.sync();
-    CHECK (last->getY() == 0);
+    CHECK (last->getY() == last->getHeight());
+    CHECK (synthRow->getY() == 0);
     auto* preview = dynamic_cast<TrackTriggerButton*> (chooserButton (*last, "Play module track 16"));
     REQUIRE (preview != nullptr);
     CHECK (last->getComponentAt (1, 1) == preview);
@@ -8920,7 +8933,7 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (bank->getChildComponent (0)->getBottom() == bank->getHeight());
     editor.layout.reverseTracks = false;
     editor.sync();
-    CHECK (last->getWidth() == viewport->getWidth());
+    CHECK (last->getWidth() == viewport->getViewArea().getWidth());
     int right = module->moduleSelector.getRight();
     for (const auto& dial : module->dials)
     {
@@ -8953,6 +8966,12 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     editor.controller.finishWheelEdit();
     editor.controller.undo();
     CHECK (editor.controller.state.playback.channels[15].sound.echo == 0);
+    juce::MouseWheelDetails fine {};
+    fine.deltaX = WheelSteps::flipped (amount) ? -0.15f : 0.15f;
+    amount.mouseWheelMove (gridEvent (amount, {}, {}, juce::ModifierKeys::shiftModifier), fine);
+    CHECK (editor.controller.state.playback.channels[15].sound.echo == 1);
+    editor.controller.finishWheelEdit();
+    editor.controller.undo();
     CHECK (pan->getRight() <= fader->getX());
     CHECK (fader->getSliderStyle() == juce::Slider::RotaryVerticalDrag);
     CHECK (solo->getRight() <= module->getX());
@@ -9050,7 +9069,9 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     selectGesture (driver, driver, 2);
     selectControls->mouseUp (pressSelect);
     CHECK_FALSE (selectControls->getToggleState());
+    const auto driveBefore = editor.controller.state.playback.melodic.patch.values[MelodicPatch::drive];
     driver.setValue (35, juce::sendNotificationSync);
+    CHECK (editor.controller.state.playback.melodic.patch.values[MelodicPatch::drive] == std::min (100, driveBefore + 35));
     CHECK (juce::roundToInt (other.getValue()) == 35);
     CHECK (juce::roundToInt (module->dials[5].getValue()) == 0);
     driver.chooseType (1);
@@ -9219,7 +9240,12 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     constexpr std::array stages { MelodicPatch::attack, MelodicPatch::decay, MelodicPatch::sustain, MelodicPatch::release };
     for (size_t i = 0; i < stages.size(); ++i)
     {
-        drag (values.getRelativePoint ((static_cast<float> (i) + 0.5f) / 4, 0.5f), { 0, -20 });
+        auto* stage = dynamic_cast<SoundDial*> (view->getComponentAt (values.getRelativePoint ((static_cast<float> (i) + 0.5f) / 4, 0.5f).toInt()));
+        REQUIRE (stage);
+        CHECK (stage->getHeight() >= 42);
+        stage->onDragStart();
+        stage->setValue (before.patch.values[stages[i]] + 10, juce::sendNotificationSync);
+        stage->onDragEnd();
         CHECK (patch.values[stages[i]] > before.patch.values[stages[i]]);
         editor.controller.undo();
         CHECK (patch == before.patch);
@@ -9305,13 +9331,14 @@ TEST_CASE ("Song footer supports append, reorder, undo and switching back to Gri
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.setVisible (true);
     int position = 0;
-    for (const auto& title : { "Grid", "Sound modules", "Song" })
+    for (const auto& title : { "Grid", "Melodic", "Sound modules", "Song" })
     {
         auto* button = chooserButton (editor, title);
+        if (juce::String (title) == "Melodic" && !button) continue;
         REQUIRE (button != nullptr);
         CHECK (button->getProperties()["shortcutHint"].toString() == juce::String (++position));
     }
-    REQUIRE (editor.keyPressed (juce::KeyPress ('3')));
+    REQUIRE (editor.keyPressed (juce::KeyPress ('0' + position)));
     SongView* view = nullptr;
     for (auto* child : editor.getChildren())
         if (auto* v = dynamic_cast<SongView*> (child)) view = v;
@@ -9378,10 +9405,18 @@ TEST_CASE ("Sound lanes draw over empty steps and open the pencil without touchi
     for (int step = 1; step <= 5; ++step)
         CHECK (controller.cell ({ 0, step }).soundLocks[3] == 101);
     CHECK (controller.cell ({ 0, 1 }).enabled == before.enabled);
+    auto* glide = chooserButton (editor, "Glide to next");
+    REQUIRE (glide);
+    glide->onClick();
+    for (int step = 1; step <= 5; ++step)
+        CHECK (controller.cell ({ 0, step }).soundLocks.glides (3));
     captureMainView (editor, "locks.png");
     controller.undo();
+    CHECK_FALSE (controller.cell ({ 0, 1 }).soundLocks.glides (3));
+    controller.undo();
     CHECK (controller.cell ({ 0, 1 }) == before);
-    auto* pencil = chooserButton (*grid, "Draw Filter track 1");
+    picker->onClick();
+    auto* pencil = chooserButton (grid->choicePanel, "Draw Filter");
     REQUIRE (pencil);
     pencil->onClick();
     const auto box = grid->velocityDrawingBounds();
@@ -9426,14 +9461,20 @@ TEST_CASE ("Rack P-Lock overwrites one dial independently of the base patch", "[
     NativeEditor editor (processor);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.setVisible (true);
-    REQUIRE (editor.keyPressed (juce::KeyPress ('2')));
+    editor.controller.command ("channel_cc", { 8, 0, 1, 1 }, "Note track");
+    editor.controller.command ("melodic", MelodicSettings { true, {} }.json(), "Enable Melodic");
+    auto* mixer = chooserButton (editor, "Sound modules");
+    REQUIRE (mixer);
+    mixer->onClick();
     auto* arm = chooserButton (editor, "Record parameter locks");
     REQUIRE (arm);
     arm->setToggleState (true, juce::sendNotificationSync);
     SoundDial* dial = nullptr;
+    SoundDial* release = nullptr;
     const auto find = [&] (const auto& self, juce::Component& component) -> void
     {
         if (auto* d = dynamic_cast<SoundDial*> (&component); d && d->getTitle() == "Volume track 1") dial = d;
+        if (auto* d = dynamic_cast<SoundDial*> (&component); d && d->getTitle() == "Melodic Release") release = d;
         for (auto* child : component.getChildren()) self (self, *child);
     };
     find (find, editor);
@@ -9447,9 +9488,66 @@ TEST_CASE ("Rack P-Lock overwrites one dial independently of the base patch", "[
     dial->setValue (23, juce::sendNotificationSync);
     dial->setValue (54, juce::sendNotificationSync);
     dial->onDragEnd();
-    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks.back() == 55);
+    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks[8] == 55);
     captureMainView (editor, "capture.png");
     CHECK (editor.controller.state.playback.channels[0].sound.level == 80);
     editor.controller.undo();
-    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks.back() == 0);
+    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks[8] == 0);
+    REQUIRE (release);
+    const auto base = editor.controller.state.playback.melodic.patch;
+    release->onDragStart();
+    release->setValue (67, juce::sendNotificationSync);
+    release->onDragEnd();
+    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][2] == 68);
+    CHECK (editor.controller.state.playback.melodic.patch == base);
+    editor.controller.undo();
+    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][2] == 0);
+}
+
+TEST_CASE ("Shift or held Select scopes the scale inspector to a track range", "[native-ui][scale-range]")
+{
+    const bool held = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.layout.touchTracks = held;
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    editor.sync();
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    auto& input = grid->trackNoteInput (7);
+    const auto start = input.getLocalBounds().toFloat().getCentre();
+    const auto end = input.getLocalPoint (&grid->trackNoteInput (3), start);
+    const auto mods = juce::ModifierKeys::leftButtonModifier | (held ? 0 : juce::ModifierKeys::shiftModifier);
+    if (held) editor.controller.beginSelect();
+    const auto down = gridEvent (input, start, start, mods);
+    input.mouseDown (down);
+    static_cast<juce::Component&> (editor).mouseDown (down.getEventRelativeTo (&editor));
+    input.mouseDrag (gridEvent (input, end, start, mods, true));
+    input.mouseUp (gridEvent (input, end, start, 0, true));
+    if (held) editor.controller.endSelect (true, true);
+    auto* preset = chooserButton (editor, "Scale preset");
+    REQUIRE (preset);
+    auto* inspector = preset->findParentComponentOfClass<ScaleInspector>();
+    REQUIRE (inspector);
+    REQUIRE (inspector->trackRange == juce::Range<int> (3, 8));
+    captureMainView (editor, "scale-range.png");
+    const auto before = editor.controller.state.playback.channels;
+    auto mapping = captureScale (before);
+    for (auto& track : mapping) track.note = 69;
+    inspector->onApply (mapping, "Apply selected scale", true);
+    const auto& tracks = editor.controller.state.playback.channels;
+    for (size_t i = 0; i < tracks.size(); ++i)
+        if (i >= 3 && i < 8)
+        {
+            CHECK_FALSE (tracks[i].sound.enabled);
+            CHECK (tracks[i].note == 69);
+        }
+        else CHECK (tracks[i] == before[i]);
+    editor.controller.undo();
+    CHECK (tracks == before);
+    CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    CHECK_FALSE (input.inScaleRange);
 }

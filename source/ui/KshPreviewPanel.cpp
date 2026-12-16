@@ -375,7 +375,10 @@ namespace ksh::ui
         glide.onClick = [this]
         {
             controller.refresh();
-            controller.toggleCcGlide (controller.selection (true));
+            if (controller.lockGlideState().has_value())
+                controller.toggleLockGlide();
+            else
+                controller.toggleCcGlide (controller.selection (true));
         };
         addAndMakeVisible (probability);
         addAndMakeVisible (nudge);
@@ -745,8 +748,9 @@ namespace ksh::ui
         if (std::exchange (touchRhythm, usePopup) == usePopup)
             return;
         closeStepPopup();
-        for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
+        for (auto* control : { &velocity, &probability, &span, &roll })
             control->dragAcrossFullRange = usePopup;
+        nudge.sensitivity = usePopup ? 3.0f : 2.0f;
         velocity.horizontalDragOnTouch = probability.horizontalDragOnTouch = span.horizontalDragOnTouch = !usePopup;
         auto& parent = usePopup ? static_cast<juce::Component&> (stepPopup) : *this;
         parent.addChildComponent (span);
@@ -1066,14 +1070,18 @@ namespace ksh::ui
         const auto ccCount = std::ranges::count_if (selected, [this] (Location location) { return controller.isControllerTrack (location.channel); });
         const bool ccOnly = active && ccCount == static_cast<ptrdiff_t> (selected.size());
         const bool mixedTypes = ccCount > 0 && !ccOnly;
-        const bool showGlide = ccCount > 0 && stepInspectorVisible;
+        const auto lockGlide = controller.lockGlideState();
+        const bool showGlide = (lockGlide.has_value() || ccCount > 0) && stepInspectorVisible;
+        glide.setTooltip (lockGlide ? "Glide to the next lock on this parameter" : "Glide from this CC step to the next");
         if (glide.isVisible() != showGlide)
         {
             glide.setVisible (showGlide);
             resized();
             repaint();
         }
-        if (showGlide)
+        if (lockGlide)
+            glide.setToggleState (*lockGlide, juce::dontSendNotification);
+        else if (showGlide)
             glide.setToggleState (std::ranges::all_of (selected, [this] (Location location)
                 { return !controller.isControllerTrack (location.channel) || controller.glidesToNext (location); }), juce::dontSendNotification);
         if (std::exchange (ccValueInspector, ccOnly) != ccOnly)
@@ -1120,7 +1128,8 @@ namespace ksh::ui
             stepPopup.repaint();
             repaint();
         }
-        const auto glideAccent = trackAccent.value_or (Palette::accent);
+        const auto glideAccent = lockGlide && !controller.lockSelection.melodic
+            ? Palette::channel (controller.lockSelection.channel, controller.drumColors) : trackAccent.value_or (Palette::accent);
         if (std::exchange (glide.accent, glideAccent) != glideAccent)
             glide.repaint();
         cycle.setBeatAccent (trackAccent);

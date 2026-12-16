@@ -494,6 +494,7 @@ TEST_CASE ("Songs and independent sound locks round trip in v1 projects", "[engi
     auto state = engine.serializeForPersistence();
     CHECK_FALSE (state.contains ("song"));
     CHECK_FALSE (state.contains ("soundLocks"));
+    state["melodicLocks"] = { { 0, 1, 2, 68, true } };
     state["song"] = { { "enabled", true }, { "blocks", { { 15, 1 }, { 2, 8 } } } };
     Cell cell;
     for (size_t i = 0; i < TrackSound::lanes.size(); ++i)
@@ -502,15 +503,18 @@ TEST_CASE ("Songs and independent sound locks round trip in v1 projects", "[engi
         cell.soundLocks[i] = lane.encode (i % 2 ? lane.low : lane.high);
         state["soundLocks"].push_back ({ 15, 3, 63, i, cell.soundLocks[i] });
     }
+    state["soundLocks"][9].push_back (true);
+    cell.soundLocks.setGlide (9, true);
     REQUIRE (engine.deserializeForPersistence (state));
     CHECK (engine.sourceCellAt (15, 3, 63).soundLocks == cell.soundLocks);
     CHECK_FALSE (engine.sourceCellAt (15, 3, 63).enabled);
     const auto saved = engine.serializeForPersistence();
     CHECK (saved["soundLocks"] == state["soundLocks"]);
+    CHECK (saved["melodicLocks"] == state["melodicLocks"]);
     CHECK (saved["song"] == state["song"]);
     state["song"]["blocks"][0][1] = 0;
     CHECK_FALSE (engine.deserializeForPersistence (state));
     state["song"] = saved["song"];
-    state["soundLocks"][0][3] = 9;
+    state["soundLocks"][0][3] = 11;
     CHECK_FALSE (engine.deserializeForPersistence (state));
 }

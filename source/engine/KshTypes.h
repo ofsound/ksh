@@ -121,7 +121,24 @@ private:
 };
 
 // Zero is unlocked. The remaining codes store offsets from the dial minimum.
-using SoundLocks = std::array<uint8_t, 9>;
+struct SoundLocks : std::array<uint8_t, 11>
+{
+    // Byte alignment keeps the flags inside the existing Cell padding.
+    std::array<uint8_t, 2> glideBits {};
+    bool operator== (const SoundLocks&) const = default;
+    bool glides (size_t lane) const { return (*this)[lane] && (glideBits[lane / 8] & (1 << (lane % 8))); }
+    void setGlide (size_t lane, bool on)
+    {
+        const int bit = 1 << (lane % 8);
+        auto& byte = glideBits[lane / 8];
+        byte = static_cast<uint8_t> (on && (*this)[lane] ? byte | bit : byte & ~bit);
+    }
+    void write (size_t lane, uint8_t value)
+    {
+        (*this)[lane] = value;
+        if (!value) setGlide (lane, false);
+    }
+};
 
 struct Cell
 {
@@ -267,7 +284,7 @@ inline bool Cell::unconditional() const
 
 struct TrackSound
 {
-    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance };
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, noiseResonance, harmonics, release, width, delayFeedback };
     struct Lane
     {
         Control control;
@@ -279,7 +296,8 @@ struct TrackSound
     static constexpr std::array<Lane, SoundLocks {}.size()> lanes {{
         { sample, "Sample", 0, 9 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
         { filter, "Filter", -100, 100 }, { drive, "Saturation", 0, 100 }, { reverb, "Reverb", 0, 100 },
-        { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 }
+        { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 },
+        { filterEnv, "EG", -100, 100 }, { division, "Sync", 0, 5 }
     }};
     void applyLocks (const SoundLocks& locks)
     {
@@ -290,17 +308,21 @@ struct TrackSound
 
     static constexpr std::array slopeNames { "Natural", "Linear", "Fast", "Extra fast" };
     static constexpr std::array resonanceNames { "Original", "Light", "Medium", "Strong", "Peak" };
-    static constexpr std::array filterNames { "Classic", "Ladder 12 dB", "Ladder 24 dB" };
+    static constexpr int firstBandpass = 3;
+    static constexpr std::array filterNames { "Classic", "Ladder 12 dB", "Ladder 24 dB",
+                                              "Bandpass Wide", "Bandpass Medium", "Bandpass Narrow" };
+    static constexpr int lastFilter = static_cast<int> (filterNames.size()) - 1;
     static constexpr std::array driveNames { "Soft clip", "Hard clip", "Foldback" };
     static constexpr std::array reverbNames { "Room", "Hall", "Early reflections" };
     static constexpr std::array names { "Kick", "Snare", "Hat", "FX" };
+    static constexpr std::array feedbackNames { "Single", "Short", "Medium", "Long" };
     static constexpr std::array divisions { "1/32", "1/16", "1/8 T", "1/8", "1/8 D", "1/4" };
     static constexpr std::array beats { 0.125, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0 };
 
     struct Patch
     {
         int sampleIndex = 0, tone = 0, saturation = 0;
-        int semitones = 0, decayAmount = 100;
+        int semitones = 0, decayAmount = 100, filterEnvelope = 0;
         // Full leaves the original recording untouched. Each ten steps doubles fade time.
         static double decaySeconds (int amount) { return 0.008 * std::exp2 (amount / 10.0); }
         bool operator== (const Patch&) const = default;
@@ -308,7 +330,7 @@ struct TrackSound
     bool enabled = false;
     int selected = 0;
     std::array<Patch, 4> patches {};
-    int room = 0, echo = 0, sync = 3, level = 80, balance = 0;
+    int room = 0, echo = 0, sync = 3, feedbackMode = 2, level = 80, balance = 0;
     int driveMode = 0, reverbMode = 0, filterMode = 0, slope = 0, resonanceAmount = 0;
     bool operator== (const TrackSound&) const = default;
     const Patch& current() const { return patches[static_cast<size_t> (selected)]; }
@@ -329,14 +351,16 @@ struct TrackSound
             case tune: patch.semitones = std::clamp (value, -24, 24); break;
             case decay: patch.decayAmount = std::clamp (value, 0, 100); break;
             case filter: patch.tone = std::clamp (value, -100, 100); break;
+            case filterEnv: patch.filterEnvelope = std::clamp (value, -100, 100); break;
             case drive: patch.saturation = std::clamp (value, 0, 100); break;
             case reverb: room = std::clamp (value, 0, 100); break;
             case delay: echo = std::clamp (value, 0, 100); break;
+            case delayFeedback: feedbackMode = std::clamp (value, 0, 3); break;
             case division: sync = std::clamp (value, 0, 5); break;
             case volume: level = std::clamp (value, 0, 100); break;
             case decaySlope: slope = std::clamp (value, 0, 3); break;
             case resonance: resonanceAmount = std::clamp (value, 0, 4); break;
-            case filterType: filterMode = std::clamp (value, 0, 2); break;
+            case filterType: filterMode = std::clamp (value, 0, lastFilter); break;
             case driveType: driveMode = std::clamp (value, 0, 2); break;
             case reverbType: reverbMode = std::clamp (value, 0, 2); break;
             case pan: balance = std::clamp (value, -100, 100); break;
@@ -395,6 +419,8 @@ struct LoopRange
 
 struct SourceSettings
 {
+    // One shared instrument follows the pattern clock, independently of individual note loops.
+    std::array<SoundLocks, Constants::maxSteps> melodicLocks {};
     int stepCount = 16;
     std::string rate = std::string { Constants::defaultRate };
     std::array<LoopRange, Constants::maxChannels> loopRanges {};

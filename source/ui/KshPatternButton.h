@@ -45,9 +45,9 @@ namespace ksh::ui
         }
         void mouseDrag (const juce::MouseEvent& e) override
         {
-            if (e.getDistanceFromDragStart() >= 6 || !getLocalBounds().contains (e.getPosition()))
+            if (e.getDistanceFromDragStart() >= (holdEnabled ? 14 : 6) || !getLocalBounds().contains (e.getPosition()))
                 stopTimer();
-            if (!dragged && !held && armed && isEnabled() && e.mods.isLeftButtonDown() && e.getDistanceFromDragStart() >= 6 && onDrag)
+            if (!dragged && !held && armed && isEnabled() && e.mods.isLeftButtonDown() && e.getDistanceFromDragStart() >= (holdEnabled ? 14 : 6) && onDrag)
             {
                 dragged = true;
                 setState (juce::Button::buttonNormal);
@@ -88,7 +88,7 @@ namespace ksh::ui
             setState (juce::Button::buttonNormal);
             onHold();
         }
-        static constexpr int holdMs = 550;
+        static constexpr int holdMs = 400;
         bool armed = false, dragged = false, held = false, occupied = false;
     };
 }

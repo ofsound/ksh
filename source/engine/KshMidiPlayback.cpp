@@ -187,9 +187,72 @@ bool sourceIsEmpty (const PlaybackSnapshot& snapshot, int source)
 }
 } // namespace
 
+int melodicLockStep (const PlaybackSnapshot& snapshot, int globalStep, int source, PlaybackPageLoop loop)
+{
+    if (loop.appliesTo (source))
+        return clampInt (loop.firstStep + mod (globalStep, loop.stepCount), 0, Constants::maxSteps - 1);
+    return mod (globalStep, clampInt (snapshot.sourceSettings[static_cast<size_t> (source)].stepCount, 1, Constants::maxSteps));
+}
+
 int soundLockStep (const PlaybackSnapshot& snapshot, int channel, int globalStep, int source, PlaybackPageLoop loop)
 {
     return playbackStepForChannel (snapshot, channel, globalStep, source, loop).step;
+}
+
+SoundLocks LockRamp::at (float fraction) const
+{
+    auto result = start;
+    if (moving)
+        for (size_t i = 0; i < result.size(); ++i)
+            if (std::abs (slope[i]) > 0.0f)
+                result[i] = static_cast<uint8_t> (std::lround (base[i] + slope[i] * fraction));
+    return result;
+}
+
+LockRamp parameterRamp (const PlaybackSnapshot& state, int channel, int global, int source, PlaybackPageLoop loop)
+{
+    LockRamp ramp;
+    const auto src = static_cast<size_t> (source), ch = static_cast<size_t> (channel);
+    const bool melodic = channel == Constants::maxChannels;
+    const auto stepAt = [&] (int offset)
+    {
+        return melodic ? melodicLockStep (state, global + offset, source, loop)
+                       : soundLockStep (state, channel, global + offset, source, loop);
+    };
+    const auto& settings = state.sourceSettings[src];
+    const auto locksAt = [&] (int step) -> const SoundLocks&
+    {
+        const auto index = static_cast<size_t> (step);
+        return melodic ? settings.melodicLocks[index] : state.sources[src][ch][index].soundLocks;
+    };
+    const int current = stepAt (0);
+    if (current < 0) return ramp;
+    ramp.start = locksAt (current);
+    const auto mask = state.glideLanes[src][ch];
+    if (!mask) return ramp;
+    // Resolve from the playback order so seeks, reversed tracks and page loops agree.
+    const int period = loop.appliesTo (source) ? loop.stepCount
+        : melodic ? settings.stepCount : playbackStepForChannel (state, channel, global, source, loop).loop.loopLength;
+    const int limit = 2 * period;
+    for (size_t lane = 0; lane < ramp.start.size(); ++lane)
+    {
+        if (!(mask & (1 << lane))) continue;
+        int back = 0, from = current;
+        while (from >= 0 && !locksAt (from)[lane] && back < limit)
+            from = stepAt (-(++back));
+        if (from < 0 || !locksAt (from).glides (lane)) continue;
+        int ahead = 1, to = stepAt (1);
+        while (to >= 0 && !locksAt (to)[lane] && ahead < limit)
+            to = stepAt (++ahead);
+        if (to < 0 || to == from || !locksAt (to)[lane]) continue;
+        const float a = locksAt (from)[lane], b = locksAt (to)[lane];
+        ramp.slope[lane] = (b - a) / static_cast<float> (back + ahead);
+        ramp.base[lane] = a + ramp.slope[lane] * static_cast<float> (back);
+        ramp.start[lane] = static_cast<uint8_t> (std::lround (ramp.base[lane]));
+        ramp.start.setGlide (lane, true);
+        ramp.moving |= locksAt (from)[lane] != locksAt (to)[lane];
+    }
+    return ramp;
 }
 
 void MidiPlaybackRunner::prepare (double sampleRateIn)
@@ -1240,6 +1303,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     // The logical playhead follows the host, even when notes have been scheduled ahead.
     lastEmittedGlobalStep = std::max (lastEmittedGlobalStep.value_or (globalStepStart - 1), globalStepEnd);
     result.latestGlobalStep = std::max (globalStepStart, globalStepEnd);
+    result.stepFraction = static_cast<float> (std::clamp (blockLastSamplePpq / beatsPerStep - result.latestGlobalStep, 0.0, 1.0));
 
     if (hasEarlyHits && hostLoopValid && ppqPosition < hostLoop.endPpq
         && blockLastSamplePpq + lookaheadSteps * beatsPerStep >= hostLoop.endPpq)
@@ -1271,37 +1335,59 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     renderControllers (snapshot, macros, patternSelections, sourceAtBlockStart, numSamples, spanEndSample, midiOut);
     // Merge step boundaries with sorted attacks. Empty steps can change a ringing
     // voice or its effects, and an unlocked step restores the underlying patch.
-    int nextStep = globalStepStart;
-    int boundary = 0;
+    int nextStep = globalStepStart, boundary = 0, nextBoundary = 0;
+    std::array<LockRamp, Constants::maxChannels + 1> ramps {};
+    bool moving = false;
     renderAttacksAndGates (snapshot, numSamples, midiOut, soundEngine, [&] (int until)
     {
-        while (soundEngine && nextStep <= globalStepEnd && boundary <= until)
+        while (soundEngine && nextStep <= globalStepEnd && boundary <= until && boundary < numSamples)
         {
-            int source = selectionAt (boundary).source;
-            int localStep = nextStep;
-            if (songActive)
+            const bool newStep = boundary == nextBoundary;
+            if (newStep)
             {
-                const auto pos = snapshot.timeline.at (snapshot.song, nextStep);
-                source = pos.source;
-                localStep = pos.step;
+                moving = false;
+                int source = selectionAt (boundary).source;
+                int localStep = nextStep;
+                if (songActive)
+                {
+                    const auto pos = snapshot.timeline.at (snapshot.song, nextStep);
+                    source = pos.source;
+                    localStep = pos.step;
+                }
+                for (int ch = 0; ch <= Constants::maxChannels; ++ch)
+                {
+                    const auto index = static_cast<size_t> (ch);
+                    const bool synth = ch == Constants::maxChannels;
+                    if (synth ? !snapshot.melodic.enabled : ch >= snapshot.channelCount || !snapshot.channels[index].sound.enabled) continue;
+                    auto& ramp = ramps[index];
+                    if (source >= 0)
+                        ramp = parameterRamp (snapshot, ch, localStep, source, songActive ? PlaybackPageLoop {} : pageLoop);
+                    else
+                    {
+                        ramp = {};
+                        if (!synth && source != Constants::mutedStaticSource)
+                            ramp.start = playbackCell (snapshot, ch, source, nextStep).second.soundLocks;
+                    }
+                    moving |= ramp.moving;
+                }
+                nextBoundary = nextStep == globalStepEnd ? numSamples : sampleForBeat ((nextStep + 1.0) * beatsPerStep);
             }
+            const float fraction = static_cast<float> (std::clamp ((ppqPosition + boundary * beatsPerSample) / beatsPerStep - nextStep, 0.0, 1.0));
             for (int ch = 0; ch < snapshot.channelCount; ++ch)
             {
-                const auto index = static_cast<size_t> (ch);
-                if (!snapshot.channels[index].sound.enabled) continue;
-                SoundLocks locks {};
-                if (source >= 0)
-                {
-                    const int step = soundLockStep (snapshot, ch, localStep, source, pageLoop);
-                    if (step >= 0)
-                        locks = snapshot.sources[static_cast<size_t> (source)][index][static_cast<size_t> (step)].soundLocks;
-                }
-                else if (source != Constants::mutedStaticSource)
-                    locks = playbackCell (snapshot, ch, source, nextStep).second.soundLocks;
-                soundEngine->setLocks (index, boundary, locks);
+                const auto i = static_cast<size_t> (ch);
+                if (snapshot.channels[i].sound.enabled && (newStep || ramps[i].moving))
+                    soundEngine->setLocks (i, boundary, ramps[i].at (fraction));
             }
-            if (nextStep == globalStepEnd) { boundary = numSamples; break; }
-            boundary = sampleForBeat (++nextStep * beatsPerStep);
+            if (snapshot.melodic.enabled && (newStep || ramps.back().moving))
+                soundEngine->setMelodicLocks (boundary, ramps.back().at (fraction));
+            if (moving && boundary + 32 < nextBoundary)
+                boundary += 32;
+            else
+            {
+                boundary = nextBoundary;
+                ++nextStep;
+            }
         }
     });
     return result;

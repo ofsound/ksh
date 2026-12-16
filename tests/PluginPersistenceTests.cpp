@@ -1205,8 +1205,9 @@ TEST_CASE ("projects saved with retired editor keys still load", "[plugin][persi
 
     PluginProcessor restored;
     setPluginStateText (restored, payload.dump());
-    CHECK (restored.engineStateSnapshot().sources[0][1][4].enabled);
-    CHECK (std::abs (restored.engineStateSnapshot().tempo - source.engineStateSnapshot().tempo) < 0.001);
+    const auto state = restored.engineStateSnapshot();
+    CHECK (state.sources[0][1][4].enabled);
+    CHECK (std::abs (state.tempo - source.engineStateSnapshot().tempo) < 0.001);
 }
 
 TEST_CASE ("resetProject restores default project-owned state", "[plugin][persistence]")
