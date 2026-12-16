@@ -223,9 +223,9 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
     hit.speed = playbackSpeed (patch.semitones);
     if (patch.decayAmount < 100)
         hit.fadeStep = 1.0 / (synth.preparedSampleRate * TrackSound::Patch::decaySeconds (patch.decayAmount));
-    // The most recent hit retriggers the strip filter. At full decay follow the sample duration.
+    // Retrigger a short filter envelope independently of sample tuning and amplitude decay.
     strip.filterEnvelope = 1;
-    strip.filterFade = std::max (hit.fadeStep, hit.speed / static_cast<double> (std::max<size_t> (1, sample.size())));
+    strip.filterFade = 1.0 / (synth.preparedSampleRate * 0.150);
 }
 
 SoundEngine::Activity SoundEngine::takeActivity (size_t track)
@@ -297,7 +297,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         const int count = std::min (frames, depth != 0.0 && filterEnvelope > 0.0 ? 8 : static_cast<int> (dry.size()));
         if (depth != 0.0)
         {
-            const double hz = std::clamp (cutoff * std::exp2 (depth * decayGain (filterEnvelope, sound.slope)), 20.0, rate * 0.45);
+            const double hz = std::clamp (cutoff * std::exp2 (depth * filterEnvelope * filterEnvelope), 20.0, rate * 0.45);
             if (useLadder)
                 ladder.moveCutoff (static_cast<float> (hz));
             else

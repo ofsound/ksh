@@ -1072,7 +1072,7 @@ namespace ksh::ui
         const bool mixedTypes = ccCount > 0 && !ccOnly;
         const auto lockGlide = controller.lockGlideState();
         const bool showGlide = (lockGlide.has_value() || ccCount > 0) && stepInspectorVisible;
-        glide.setTooltip (lockGlide ? "Glide to the next lock on this parameter" : "Glide from this CC step to the next");
+        glide.setTooltip (lockGlide ? "Glide to the next Mod value on this parameter" : "Glide from this CC step to the next");
         if (glide.isVisible() != showGlide)
         {
             glide.setVisible (showGlide);

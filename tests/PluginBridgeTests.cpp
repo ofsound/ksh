@@ -2002,6 +2002,7 @@ TEST_CASE ("Standalone metronome clicks at quarter notes across audio callbacks"
     CHECK_FALSE (processor.isMidiEffect());
     processor.setStandaloneTempoBpm (120.0);
     processor.prepareToPlay (48000.0, blockSize);
+    REQUIRE (processor.dispatchUiEngineCommand ("melodic", ksh::MelodicSettings {}.json()));
     processor.setStandaloneMetronomeEnabled (true);
     juce::AudioBuffer<float> audio (2, blockSize);
     juce::MidiBuffer midi;
@@ -2281,6 +2282,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     set (1, S::driveType, 1);
     set (1, S::delay, 40);
     set (1, S::division, 4);
+    set (1, S::delayFeedback, 3);
     set (1, S::volume, 55);
     set (1, S::module, 1);
     set (1, S::sample, 2);
@@ -2303,6 +2305,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK (restored.sound.driveMode == 1);
     CHECK (restored.sound.echo == 40);
     CHECK (restored.sound.sync == 4);
+    CHECK (restored.sound.feedbackMode == 3);
     CHECK (restored.sound.level == 55);
     CHECK (restored.sound.balance == -100);
 }
@@ -2381,6 +2384,16 @@ TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "
     CHECK (shortHit.getSample (0, 37 + 192) == Catch::Approx (0.25f * dry.getSample (0, 37 + 192)).margin (1.0e-6));
     CHECK (shortHit.getMagnitude (0, 37 + 385, 5000) == 0.0f);
     CHECK (dry.getMagnitude (0, 37 + 385, 5000) > 0.01f);
+    for (int mode = 0; mode < 4; ++mode)
+    {
+        sound.set (S::delay, 100);
+        sound.set (S::delayFeedback, mode);
+        const auto repeats = render (120);
+        constexpr std::array ratios { 0.0f, 0.325f, 0.65f, 0.8775f };
+        CHECK (repeats.getMagnitude (0, 24000, 1000) / repeats.getMagnitude (0, 12000, 1000)
+               == Catch::Approx (ratios[static_cast<size_t> (mode)]));
+    }
+    sound.set (S::delayFeedback, 2);
     sound.set (S::decay, 100);
     sound.set (S::delay, 100);
     for (const int bpm : { 60, 120 })
@@ -2489,8 +2502,9 @@ TEST_CASE ("Melodic plays generated VST3 notes without consuming MIDI", "[melodi
         REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { track, 60 + track }));
         REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, track, 1, 1, 100, 100, 1 }));
     }
-    const auto original = processor.enginePersistenceState();
-    REQUIRE_FALSE (original.contains ("melodic"));
+    auto original = processor.enginePersistenceState();
+    REQUIRE (original.at ("melodic").at ("enabled") == true);
+    original.erase ("melodic"); // Exercise migration from a project without a synth.
     ksh::MelodicSettings settings { true, {} };
     settings.patch.values[0] = 87;
     REQUIRE (processor.dispatchUiEngineCommand ("melodic", settings.json()));

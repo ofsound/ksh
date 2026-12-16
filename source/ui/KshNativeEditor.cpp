@@ -526,6 +526,14 @@ namespace ksh::ui
             if (layout.hasFooter() && !syncing) sync();
         };
         addChildComponent (moduleView);
+        melodicView.captureControl = [this] (MelodicPatch::Control key, int value)
+        {
+            for (size_t i = 0; i < MelodicRack::controls.size(); ++i)
+                if (MelodicRack::controls[i] == key)
+                    return moduleView.captureControl (melodicView.recordMod, Constants::maxChannels, MelodicRack::lanes[i].control, value);
+            return false;
+        };
+        melodicView.endControlGesture = [this] { moduleView.endControlGesture(); };
         moduleView.openMelodic = [this] { melodicButton.onClick(); };
         addChildComponent (moduleToggle);
         moduleToggle.setTitle ("Sound modules");
@@ -664,7 +672,7 @@ namespace ksh::ui
             if (start)
                 controller.begin ("Adjust sound");
             else
-                controller.commit();
+                moduleView.endControlGesture();
         };
         noteChooser.soundPanel.change = [this] (int control, int value)
         {
@@ -672,6 +680,8 @@ namespace ksh::ui
             if (!noteChooserMatches())
                 return;
             const juce::ScopedValueSetter<bool> editing (noteChooserEditing, true);
+            if (moduleView.captureControl (noteChooser.recordMod, static_cast<size_t> (noteChooserChannel), control, value))
+                return;
             const bool enteringSoundMode = control == TrackSound::module && !noteChooserOriginal.sound.enabled;
             controller.command ("channel_sound", { noteChooserChannel + 1, control, value }, "Change sound");
             noteChooserOriginal = controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)];
@@ -689,6 +699,7 @@ namespace ksh::ui
         };
         noteChooser.onDismiss = [this]
         {
+            noteChooser.recordMod.setToggleState (false, juce::dontSendNotification);
             grid.setTrackOutlinesVisible (true);
             if (layout.phoneTrackControls)
             {
@@ -1489,6 +1500,8 @@ namespace ksh::ui
     {
         noteChooser.clearTrack.setVisible (layout.touchTracks && !layout.phoneTrackControls);
         noteChooser.clearTrack.setEnabled (controller.source() >= 0);
+        noteChooser.recordMod.setEnabled (controller.source() >= 0 && !grid.isMuteMode() && noteChooser.audioAvailable);
+        if (!noteChooser.recordMod.isEnabled()) noteChooser.recordMod.setToggleState (false, juce::dontSendNotification);
         noteChooser.soundSolo.setEnabled (controller.source() >= 0);
         noteChooser.soundSolo.setToggleState (grid.moduleMix().solo[static_cast<size_t> (noteChooserChannel)], juce::dontSendNotification);
         noteChooser.setAccent (Palette::channel (noteChooserChannel, controller.drumColors));
@@ -1752,7 +1765,7 @@ namespace ksh::ui
         midiOutput.setVisible (false); // Compact menus place their own MIDI tab.
         settings.setVisible (!layout.compact);
         const bool hasModules = controller.processor.hasSoundOutput()
-            && (p.hasMelodicRow() || std::any_of (p.channels.begin(), p.channels.begin() + p.channelCount, [] (const auto& track) { return track.sound.enabled; }));
+            && (p.melodic.enabled || std::any_of (p.channels.begin(), p.channels.begin() + p.channelCount, [] (const auto& track) { return track.sound.enabled; }));
         const bool showModules = hasModules && (layout.hasFooter() || (layout.compact && moduleView.isVisible()));
         const bool showMelodic = layout.hasFooter() && controller.processor.hasSoundOutput()
             && (melodicView.isVisible() || p.hasMelodicRow());
@@ -1774,7 +1787,11 @@ namespace ksh::ui
         if (moduleView.isVisible())
             moduleView.sync();
         if (melodicView.isVisible())
+        {
+            melodicView.recordMod.setEnabled (controller.source() >= 0 && !grid.isMuteMode() && p.melodic.enabled);
+            if (!melodicView.recordMod.isEnabled()) melodicView.recordMod.setToggleState (false, juce::dontSendNotification);
             melodicView.sync();
+        }
         compactTracks.setValue (preferredCompactTracks, juce::dontSendNotification);
         trackZoom.setRange (4, juce::jmax (5, layout.channels), 1);
         trackZoom.setEnabled (layout.channels > 4);
@@ -3632,10 +3649,9 @@ namespace ksh::ui
         moduleView.updateActivity();
         if (noteChooser.isVisible() && !moduleView.isVisible() && juce::isPositiveAndBelow (noteChooserChannel, Constants::maxChannels))
         {
-            const auto activity = controller.processor.takeSoundActivity (static_cast<size_t> (noteChooserChannel));
+            controller.processor.takeSoundActivity (static_cast<size_t> (noteChooserChannel));
             if (noteChooserOriginal.sound.enabled && !noteChooserEditing && !controller.editing())
                 noteChooser.showPlaybackSound (moduleView.displayedSound (static_cast<size_t> (noteChooserChannel)));
-            noteChooser.updateSoundActivity (activity.noteOn, juce::Time::getMillisecondCounterHiRes());
         }
         controller.poll();
         if (songView.isVisible()) songView.updatePlayback();

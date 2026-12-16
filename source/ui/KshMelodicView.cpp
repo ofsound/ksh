@@ -12,6 +12,7 @@ namespace
         Patch patch;
         constexpr Factory (const char* title, Patch sound) : name (title), patch (sound)
         {
+            patch.values[Patch::delayFeedback] = Patch {}.values[Patch::delayFeedback];
             patch.values[Patch::division] = Patch {}.values[Patch::division];
         }
     };
@@ -41,10 +42,10 @@ namespace
         DialSpec { Patch::filter, "Filter", TrackSound::filter, Patch::filterType },
         DialSpec { Patch::filterResonance, "Filter Res" },
         DialSpec { Patch::filterEnv, "Env > Filter" },
-        DialSpec { Patch::drive, "Sat", TrackSound::drive, Patch::driveType },
+        DialSpec { Patch::drive, "Drive", TrackSound::drive, Patch::driveType },
         DialSpec { Patch::width, "Width" },
         DialSpec { Patch::reverb, "Reverb", TrackSound::reverb, Patch::reverbType },
-        DialSpec { Patch::delay, "Delay", TrackSound::delay, Patch::division },
+        DialSpec { Patch::delay, "Delay", TrackSound::delay, Patch::delayFeedback },
         DialSpec { Patch::division, "Sync", TrackSound::division },
         DialSpec { Patch::level, "Level" },
         DialSpec { Patch::attack, "Attack" },
@@ -57,28 +58,160 @@ namespace
     constexpr std::array pitchNames { "Octave", "Semitone" };
 }
 
+// Render a separate voice off the message and audio threads. The timer coalesces
+// edits and publishes completed peaks only after the worker has stopped.
+class MelodicView::PluckPreview final : public juce::Component, private juce::Timer, private juce::Thread
+{
+public:
+    PluckPreview() : juce::Thread ("KSH pluck preview")
+    {
+        setTitle ("C3 pluck waveform");
+        setInterceptsMouseClicks (false, false);
+    }
+
+    ~PluckPreview() override
+    {
+        stopTimer();
+        stopThread (-1);
+    }
+
+    void request (const Patch& patch, double tempo)
+    {
+        tempo = patch.values[Patch::delay] ? std::clamp (tempo, 20.0, 300.0) : 120.0;
+        if (wanted && *wanted == patch && std::abs (bpm - tempo) < 0.1) return;
+        wanted = patch;
+        bpm = tempo;
+        dirty = true;
+        // Keep the current render alive. Only the newest pending edit needs a turn.
+        if (!isTimerRunning())
+        {
+            startTimerHz (60);
+            startRender();
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto box = getLocalBounds().toFloat();
+        g.setColour (Palette::app);
+        g.fillRoundedRectangle (box, 9);
+        box.reduce (9, 6);
+        text (g, "C3", box.removeFromTop (16), 14, Palette::muted, true);
+        const auto mid = box.getCentreY();
+        g.setColour (Palette::accent.withAlpha (0.28f));
+        g.drawHorizontalLine (juce::roundToInt (mid), box.getX(), box.getRight());
+        g.setColour (Palette::accent);
+        const int w = juce::roundToInt (box.getWidth());
+        for (int x = 0; x < w; ++x)
+        {
+            const auto a = static_cast<size_t> (x) * peaks.size() / static_cast<size_t> (w);
+            const auto b = static_cast<size_t> (x + 1) * peaks.size() / static_cast<size_t> (w);
+            auto range = peaks[a];
+            for (size_t i = a + 1; i < b; ++i)
+            {
+                range.high = std::max (range.high, peaks[i].high);
+                range.low = std::min (range.low, peaks[i].low);
+            }
+            const float h = box.getHeight() * 0.44f;
+            if (range.high > range.low) g.drawVerticalLine (9 + x, mid - range.high * h, mid - range.low * h);
+        }
+    }
+
+private:
+    std::optional<Patch> wanted;
+    Patch rendering;
+    double bpm = 120, renderBpm = 120;
+    bool dirty = false;
+    struct Peak { float low = 0, high = 0; };
+    std::array<Peak, 512> peaks {}, rendered {};
+
+    void timerCallback() override
+    {
+        if (isThreadRunning()) return;
+        peaks = rendered;
+        repaint();
+        if (dirty) startRender();
+        else stopTimer();
+    }
+
+    void startRender()
+    {
+        rendering = *wanted;
+        renderBpm = bpm;
+        dirty = false;
+        if (!startThread (juce::Thread::Priority::low)) stopTimer();
+    }
+
+    void run() override
+    {
+        constexpr int rate = 48000, gate = 6000, block = 512;
+        const MelodicSettings settings { true, rendering };
+        const auto& values = rendering.values;
+        const double tail = std::max (values[Patch::reverb] ? 2.0 : 0.0,
+            values[Patch::delay] ? 4.0 * TrackSound::beats[static_cast<size_t> (values[Patch::division])] * 60.0 / renderBpm : 0.0);
+        const int frames = gate + juce::roundToInt (rate * (rendering.seconds (Patch::release) + tail + 0.025));
+        MelodicSynth synth;
+        synth.prepare (rate);
+        juce::AudioBuffer<float> audio (2, block);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 48, 0.85f), 0);
+        rendered.fill ({});
+        float scale = 0.01f;
+        for (int offset = 0; offset < frames; offset += block)
+        {
+            if (threadShouldExit()) return;
+            if (offset <= gate && gate < offset + block)
+                midi.addEvent (juce::MidiMessage::noteOff (1, 48), gate - offset);
+            audio.clear();
+            synth.render (audio, settings, midi, {}, false, renderBpm);
+            midi.clear();
+            for (int i = 0; i < std::min (block, frames - offset); ++i)
+            {
+                auto& peak = rendered[static_cast<size_t> (offset + i) * rendered.size() / static_cast<size_t> (frames)];
+                peak.low = std::min ({ peak.low, audio.getSample (0, i), audio.getSample (1, i) });
+                peak.high = std::max ({ peak.high, audio.getSample (0, i), audio.getSample (1, i) });
+                scale = std::max ({ scale, peak.high, -peak.low });
+            }
+        }
+        // Preserve the output level when fitting the shape to the preview.
+        const float amplitude = static_cast<float> (values[Patch::level]) * 0.01f / scale;
+        for (auto& peak : rendered)
+        {
+            peak.low *= amplitude;
+            peak.high *= amplitude;
+        }
+    }
+};
+
 MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     : controller (editor), browser (prefs, editor.processor, true)
 {
     setWantsKeyboardFocus (true);
     setTitle ("Melodic synth");
+    previewWave = std::make_unique<PluckPreview>();
+    addAndMakeVisible (*previewWave);
     addChildComponent (browser);
     browser.onDismiss = [this] (const juce::File& folder)
     {
         lastFolder = folder;
         if (isShowing()) grabKeyboardFocus();
     };
-    for (auto* button : { &power, &solo, &undo, &redo, &presets, &load, &save, &done })
+    for (auto* button : { &power, &solo, &recordMod, &undo, &redo, &presets, &load, &save, &done })
     {
         addAndMakeVisible (button);
         button->setTitle (button->getButtonText());
     }
+    recordMod.setTitle ("Record Melodic modulation");
+    recordMod.setClickingTogglesState (true);
+    recordMod.setColour (juce::TextButton::buttonOnColourId, Palette::recording);
+    recordMod.setTooltip ("Record shared rack controls during playback, including Release, Filter, EG and Sync.");
     power.setToggleable (true);
     power.setTooltip ("Play all Note tracks and incoming MIDI through Melodic.");
     power.onClick = [this]
     {
         auto settings = controller.state.playback.melodic;
         settings.enabled = !settings.enabled;
+        settings.muted = false;
         apply (settings, "Toggle Melodic");
     };
     solo.setToggleable (true);
@@ -86,8 +219,9 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     solo.setTooltip ("Hear Melodic alone until you leave this view.");
     solo.onClick = [this]
     {
-        if (!controller.state.playback.melodic.enabled)
-            power.onClick();
+        auto settings = controller.state.playback.melodic;
+        if (!settings.enabled || settings.muted)
+            apply ({ true, settings.patch }, "Enable Melodic");
         controller.processor.setMelodicSolo (!controller.processor.isMelodicSolo());
         sync();
     };
@@ -128,7 +262,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
             dial.formatValue = [stage = spec.value] (int value)
             {
                 if (stage == Patch::sustain)
-                    return value == 0 ? juce::String::fromUTF8 ("−∞ dB") : juce::String (20 * std::log10 (value * 0.01), 1) + " dB";
+                    return value == 0 ? juce::String ("Silent") : juce::String (20 * std::log10 (value * 0.01), 1) + " dB";
                 Patch patch;
                 patch.values[stage] = value;
                 const auto seconds = patch.seconds (stage);
@@ -163,6 +297,11 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         {
             auto settings = controller.state.playback.melodic;
             settings.patch.values[key] = value;
+            if (captureControl && captureControl (key, value))
+            {
+                previewWave->request (settings.patch, controller.state.playback.tempo);
+                return;
+            }
             apply (settings, "Melodic " + label);
         };
         if (spec.menu != Patch::count)
@@ -172,7 +311,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         dial.setDoubleClickReturnValue (true, Patch {}.values[controls[i].value]);
         dial.wheelController = &controller;
         dial.onDragStart = [this, i] { controller.begin ("Melodic " + juce::String (controls[i].label)); };
-        dial.onDragEnd = [this] { controller.commit(); sync(); };
+        dial.onDragEnd = [this] { if (endControlGesture) endControlGesture(); else controller.commit(); sync(); };
         dial.onValueChange = [change, spec, &dial] { change (spec.value, juce::roundToInt (dial.getValue()), spec.label); };
     }
 }
@@ -201,15 +340,17 @@ void MelodicView::sync()
     if (epoch != controller.state.documentEpoch)
     {
         controller.processor.setMelodicSolo (false);
+        recordMod.setToggleState (false, juce::dontSendNotification);
         epoch = controller.state.documentEpoch;
         current = juce::File();
         selected = {};
         xyPointer.reset();
         envelopeDrag.reset();
     }
+    if (isVisible()) previewWave->request (controller.state.playback.melodic.patch, controller.state.playback.tempo);
     browser.refreshCurrentProject();
     const auto& settings = controller.state.playback.melodic;
-    if (!settings.enabled)
+    if (!settings.enabled || settings.muted)
         controller.processor.setMelodicSolo (false);
     solo.setToggleState (controller.processor.isMelodicSolo(), juce::dontSendNotification);
     for (size_t i = 0; i < pitchControls.size(); ++i)
@@ -323,12 +464,14 @@ void MelodicView::resized()
 {
     auto area = getLocalBounds().reduced (getHeight() < 500 ? 8 : 18);
     const bool compact = area.getWidth() < 1200;
-    const bool narrow = area.getWidth() < 760;
+    const bool narrow = area.getWidth() < 880;
     const int side = compact ? 42 : Layout::touchTarget;
     auto header = area.removeFromTop (side);
     const auto place = [&] (juce::TextButton& button, int w) { button.setBounds (header.removeFromLeft (w).reduced (2, 0)); };
     place (power, narrow ? 84 : compact ? 96 : 112);
     place (solo, compact ? 50 : 76);
+    recordMod.setButtonText (compact ? "Rec Mod" : "Record Mod");
+    place (recordMod, narrow ? 74 : compact ? 84 : 122);
     place (undo, side + 4);
     place (redo, side + 4);
     for (size_t i = 0; i < pitchControls.size(); ++i)
@@ -365,6 +508,11 @@ void MelodicView::resized()
     const int gap = std::clamp (area.getHeight() - 52, 0, compact ? 6 : 12);
     auto fields = area.withTrimmedTop (gap);
     fields.setHeight (std::min (fields.getHeight(), dialHeight));
+    auto wave = area.removeFromBottom (std::min (96, fields.getHeight()));
+    wave = wave.removeFromRight (std::min (240, fields.getWidth() / 4));
+    if (fields.getBottom() > wave.getY())
+        fields.setRight (wave.getX());
+    previewWave->setBounds (wave.reduced (3));
     envelopeValues = fields.toFloat();
     for (size_t i = bottomDials; i < dials.size(); ++i)
         dials[i].setBounds (fields.removeFromLeft (fields.getWidth() / static_cast<int> (dials.size() - i)));
@@ -404,7 +552,10 @@ namespace
             const float d = 0.02f + travel * norm (Patch::decay);
             const float r = 0.02f + travel * norm (Patch::release);
             const float end = endPosition (a + d + r);
-            const float y = 1 - std::sqrt (norm (Patch::sustain));
+            // A square root puts the first 1% step ten percent above silence.
+            // Keep the low end linear and preserve the upper curve.
+            const float sustain = norm (Patch::sustain);
+            const float y = 1 - (sustain < 0.16f ? sustain * 2.5f : std::sqrt (sustain));
             nodes = { plot.getBottomLeft(), plot.getRelativePoint (a, 0.0f), plot.getRelativePoint (a + d, y),
                       plot.getRelativePoint (end - r, y), plot.getRelativePoint (end, 1.0f) };
             // Stored bends describe vertical deflection. Display slopes in
@@ -550,8 +701,13 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
         if (i == 1 || i == 2)
         {
             const float level = std::clamp ((graph.plot.getBottom() - graph.nodes[2].y - drag.y) / graph.plot.getHeight(), 0.0f, 1.0f);
-            settings.patch.values[Patch::sustain] = juce::roundToInt (100 * level * level);
+            settings.patch.values[Patch::sustain] = juce::roundToInt (level < 0.4f ? 40 * level : 100 * level * level);
         }
+    }
+    if (handle == 3 && captureControl && captureControl (Patch::release, settings.patch.values[Patch::release]))
+    {
+        previewWave->request (settings.patch, controller.state.playback.tempo);
+        return;
     }
     apply (settings, "Melodic envelope");
 }
@@ -678,7 +834,7 @@ void MelodicView::mouseUp (const juce::MouseEvent& e)
     {
         envelopeDrag.reset();
         xyPointer.reset();
-        controller.commit();
+        if (endControlGesture) endControlGesture(); else controller.commit();
         sync();
         mouseMove (e);
     }
@@ -686,9 +842,11 @@ void MelodicView::mouseUp (const juce::MouseEvent& e)
 
 void MelodicView::visibilityChanged()
 {
+    if (isVisible()) previewWave->request (controller.state.playback.melodic.patch, controller.state.playback.tempo);
     if (onVisibility) onVisibility (isVisible());
     if (!isVisible())
     {
+        recordMod.setToggleState (false, juce::dontSendNotification);
         hoveredNode = -1;
         controller.processor.setMelodicSolo (false);
         if (xyPointer || envelopeDrag)

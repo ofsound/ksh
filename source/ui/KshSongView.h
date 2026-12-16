@@ -52,12 +52,12 @@ class SongView final : public juce::Component
         for (int step = 0; step < steps; step += 4)
             g.fillRect (mini.getX() + dx * static_cast<float> (step), mini.getY(), dx, mini.getHeight());
 
-        g.setColour (Palette::accent.interpolatedWith (juce::Colours::white, 0.38f));
         for (int ch = 0; ch < playback.channelCount; ++ch)
         {
             const auto channel = static_cast<size_t> (ch);
+            g.setColour (Palette::channel (ch, controller.drumColors));
             const auto& loop = settings.loopRanges[channel];
-            const float y = mini.getY() + dy * static_cast<float> (gridLayout.displayTrack (ch));
+            const float y = mini.getY() + dy * static_cast<float> (gridLayout.reverseTracks ? playback.channelCount - 1 - ch : ch);
             for (int step = 0; step < steps; ++step)
             {
                 const int column = step % settings.stepCount;

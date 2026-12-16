@@ -83,6 +83,7 @@ namespace ksh::ui
             visit (target.velocityHumanize, a.velocityHumanize, b.velocityHumanize);
             visit (target.timingHumanize, a.timingHumanize, b.timingHumanize);
             visit (target.song, a.song, b.song);
+            visit (target.melodic.muted, a.melodic.muted, b.melodic.muted);
             visit (target.melodic.enabled, a.melodic.enabled, b.melodic.enabled);
             for (size_t i = 0; i < MelodicPatch::count; ++i)
                 visit (target.melodic.patch.values[i], a.melodic.patch.values[i], b.melodic.patch.values[i]);
@@ -252,7 +253,7 @@ namespace ksh::ui
         if (!glide || editing()) return;
         const auto selection = lockSelection;
         const auto lane = static_cast<size_t> (selection.lane);
-        begin ("Glide to next lock");
+        begin ("Glide to next Mod value");
         auto edits = nlohmann::json::array();
         for (int step = 0; step < state.playback.stepCount; ++step)
         {

@@ -26,10 +26,15 @@ public:
     juce::Rectangle<float> spectrumBounds() const { return spectrum; }
     bool browsing() const { return browser.isVisible(); }
     std::function<void(bool)> onVisibility;
+    juce::TextButton recordMod { "Record Mod" };
+    std::function<bool (MelodicPatch::Control, int)> captureControl;
+    std::function<void()> endControlGesture;
 
 private:
     EditorController& controller;
     ProjectBrowser browser;
+    class PluckPreview;
+    std::unique_ptr<PluckPreview> previewWave;
     juce::TextButton power { "Melodic" }, undo, redo, presets, load { "Load" }, save { "Save" }, done { "Done" };
     ChoiceList factoryList { presets };
     juce::TextButton solo { "Solo" };

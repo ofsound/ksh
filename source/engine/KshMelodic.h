@@ -94,15 +94,22 @@ struct MelodicSettings
 {
     bool enabled = false;
     MelodicPatch patch;
+    bool muted = false;
     bool operator== (const MelodicSettings&) const = default;
 
-    nlohmann::json json() const { return { { "enabled", enabled }, { "patch", patch.values } }; }
+    nlohmann::json json() const
+    {
+        nlohmann::json result { { "enabled", enabled }, { "patch", patch.values } };
+        if (muted) result["muted"] = true;
+        return result;
+    }
     static std::optional<MelodicSettings> parse (const nlohmann::json& data)
     {
         if (!data.is_object() || !data.contains ("enabled") || !data["enabled"].is_boolean() || !data.contains ("patch"))
             return {};
+        if (data.contains ("muted") && !data["muted"].is_boolean()) return {};
         if (const auto patch = MelodicPatch::parse (data["patch"]))
-            return MelodicSettings { data["enabled"].get<bool>(), *patch };
+            return MelodicSettings { data["enabled"].get<bool>(), *patch, data.value ("muted", false) };
         return {};
     }
 };

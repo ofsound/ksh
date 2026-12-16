@@ -121,6 +121,11 @@ namespace ksh::ui
             clearTrack.setTitle ("Clear track");
             clearTrack.setTooltip ("Double-tap to clear this track");
             addChildComponent (soundPanel);
+            addChildComponent (recordMod);
+            recordMod.setTitle ("Record sound modulation");
+            recordMod.setClickingTogglesState (true);
+            recordMod.setColour (juce::TextButton::buttonOnColourId, Palette::recording);
+            recordMod.setTooltip ("During playback, turn a dial to record modulation until release.");
             addChildComponent (soundSolo);
             soundSolo.setTitle ("Solo sound track");
             soundSolo.setToggleable (true);
@@ -181,7 +186,7 @@ namespace ksh::ui
         std::function<void (int)> onChoose, onNavigate;
         std::function<void (bool, int, int)> onControllerChange;
         std::function<void()> onDismiss;
-        juce::TextButton clearTrack { "Clear Track" }, soundSolo { "Solo" };
+        juce::TextButton clearTrack { "Clear Track" }, soundSolo { "Solo" }, recordMod { "Record Mod" };
         ClearFlash clearFlash { clearTrack };
         SoundPanel soundPanel { SoundPanel::Mode::singleTrack };
         TrackSound displayedSound;
@@ -193,12 +198,6 @@ namespace ksh::ui
                 soundPanel.sync (value, findColour (juce::TextButton::buttonOnColourId));
             }
         }
-        void updateSoundActivity (bool hit, double now)
-        {
-            if (soundPulse.update (sound.enabled && hit, now))
-                repaint (panel.expanded (4));
-        }
-
         bool audioAvailable = false;
         juce::Component::SafePointer<juce::Component> gridToggle, songToggle, mixerToggle, melodicToggle, undoButton, redoButton;
         void setAccent (juce::Colour colour)
@@ -266,7 +265,7 @@ namespace ksh::ui
         {
             cancelControllerGestures();
             clearFlash.cancel();
-            soundPulse = {};
+            recordMod.setToggleState (false, juce::dontSendNotification);
             returnFocus = input;
             setDescription ("Editing track " + trackName + ". Up and Down switch tracks.");
             setTrackOutput (track);
@@ -386,10 +385,15 @@ namespace ksh::ui
             noteMode.setBounds (modeBounds.withWidth (std::min (modeBounds.getWidth(), segmentWidth + 1)));
             ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth).withWidth (segmentWidth));
             soundMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth * 2 + 4));
+            auto header = menuPage ? content.withTrimmedLeft (modeBounds.getWidth() + 8).withHeight (42)
+                                   : content.withTrimmedTop (8).withHeight (42);
             soundSolo.setVisible (sound.enabled && !menuPage);
-            soundSolo.setBounds (modeBounds.withX (modeBounds.getRight() + 10).withWidth (80));
+            recordMod.setVisible (sound.enabled);
+            if (!sound.enabled) recordMod.setToggleState (false, juce::dontSendNotification);
+            if (!menuPage) soundSolo.setBounds (header.removeFromLeft (86).withWidth (80));
+            recordMod.setBounds (header.removeFromLeft (116));
             clearTrack.setBounds (modeBounds.withRight (panel.getRight()).withLeft (panel.getRight() - 132));
-            soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.reduced (0, 12));
+            soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.withTrimmedTop (54).withTrimmedBottom (8));
             const int controlsWidth = std::min (304, content.getWidth());
             auto controls = menuPage ? content.withY (modeBounds.getBottom() + 26).withSize (controlsWidth, 77)
                                      : content.withSizeKeepingCentre (controlsWidth, 77);
@@ -434,13 +438,6 @@ namespace ksh::ui
             const auto r = panel.toFloat();
             if (!menuPage)
                 paintPopupPanel (g, panelOutline, accent, panelGlow);
-            if (sound.enabled && soundPulse.intensity > 0)
-            {
-                if (menuPage)
-                    soundPulse.paint (g, popupPanelOutline (soundPanel.getBounds().toFloat().reduced (2), 9.0f), accent);
-                else
-                    soundPulse.paint (g, panelOutline, accent);
-            }
             if (controllerMode || sound.enabled)
                 return;
             const auto noteName = juce::MidiMessage::getMidiNoteName (candidate, true, true, 4);
@@ -556,7 +553,6 @@ namespace ksh::ui
         TrackSound sound;
         ValueControl ccNumber, ccChannel;
         bool controllerMode = false;
-        SoundHitPulse soundPulse;
         bool menuPage = false;
         juce::Rectangle<float> gridCells, gridDimmingBounds;
         juce::Rectangle<int> panel, modeBounds;

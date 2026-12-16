@@ -1103,7 +1103,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (soundBlock)
     {
         const bool renderSynth = hasSoundOutput() && macros.deviceActive;
-        soundBlock->finishTracks (renderSynth && snapshot->melodic.enabled && isMelodicSolo());
+        soundBlock->finishTracks (renderSynth && snapshot->melodic.enabled && !snapshot->melodic.muted && isMelodicSolo());
         if (renderSynth)
             melodicSynth.render (buffer, snapshot->melodic, midiOut, midiMessages, forwardInput, bpm, soundBlock->melodicEvents());
         else

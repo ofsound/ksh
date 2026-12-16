@@ -64,7 +64,12 @@ namespace ksh::ui
             if (id == TrackSound::division) setRange (0, 5, 1);
             setMouseDragSensitivity (id == TrackSound::sample ? 135 : 160);
             setDoubleClickReturnValue (true, id == TrackSound::division ? 3 : id == TrackSound::decay ? 100 : id == TrackSound::volume ? 80 : 0);
-            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+            setMouseCursor (id == TrackSound::division ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::UpDownResizeCursor);
+            if (id == TrackSound::division)
+            {
+                setTooltip ("Choose the delay division.");
+                chooseType = [this] (int index) { setValue (index, juce::sendNotificationSync); };
+            }
         }
 
         juce::PopupMenu::Options effectMenuOptions()
@@ -81,8 +86,10 @@ namespace ksh::ui
                 return TrackSound::slopeNames;
             if (control == TrackSound::filter)
                 return TrackSound::filterNames;
-            if (control == TrackSound::delay)
+            if (control == TrackSound::division)
                 return TrackSound::divisions;
+            if (control == TrackSound::delay)
+                return TrackSound::feedbackNames;
             return control == TrackSound::drive ? TrackSound::driveNames : TrackSound::reverbNames;
         }
 
@@ -129,12 +136,13 @@ namespace ksh::ui
             menuPress = false;
             wheelReadout.stopTimer();
             const int distance = control == TrackSound::sample ? 135 : 160;
-            setMouseDragSensitivity (event.source.isPen() ? distance * 3 : distance);
+            setMouseDragSensitivity (event.source.isMouse() && event.mods.isShiftDown() ? distance * 5 : event.source.isPen() ? distance * 3 : distance);
             pressed = event.mods.isLeftButtonDown() && !event.mods.isPopupMenu();
             repaint();
-            if (chooseType && event.mods.isPopupMenu())
+            if (chooseType && (event.mods.isPopupMenu() || control == TrackSound::division))
             {
                 menuPress = true;
+                pressed = false;
                 showTypes();
                 return;
             }
@@ -247,9 +255,6 @@ namespace ksh::ui
             auto captionText = reveal ? label : getName();
             if (! reveal && shortCaption.isNotEmpty() && caption.getWidth() < 76.0f)
                 captionText = shortCaption;
-            if (moduleDial && control == TrackSound::drive && !reveal
-                && juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), captionText) + 4 > caption.getWidth())
-                captionText = "Sat";
             g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
             if (control == TrackSound::division)
             {
@@ -259,7 +264,12 @@ namespace ksh::ui
                 g.fillRoundedRectangle (face, 5);
                 g.setColour (accent.withAlpha (0.4f));
                 g.drawRoundedRectangle (face.reduced (0.5f), 5, 1);
-                ksh::ui::text (g, TrackSound::divisions[static_cast<size_t> (value)], face.reduced (2, 0), compact ? 14 : 16, accent, true);
+                const auto arrow = face.removeFromRight (face.getWidth() < 42 ? 9 : 12).getCentre();
+                g.setColour (accent);
+                g.drawLine (arrow.x - 4, arrow.y - 2, arrow.x - 1, arrow.y + 1, 1.5f);
+                g.drawLine (arrow.x - 1, arrow.y + 1, arrow.x + 2, arrow.y - 2, 1.5f);
+                g.setFont (font (face.getWidth() < 28 ? 12 : compact ? 14 : 16, true));
+                g.drawFittedText (TrackSound::divisions[static_cast<size_t> (value)], face.toNearestInt(), juce::Justification::centred, 1);
                 return;
             }
             if (control == TrackSound::release)
@@ -470,9 +480,12 @@ namespace ksh::ui
             menu.setLookAndFeel (&getLookAndFeel());
             if (control == TrackSound::decay)
                 menu.addSectionHeader ("Decay slope");
+            if (control == TrackSound::delay)
+                menu.addSectionHeader ("Delay feedback");
+            const int active = control == TrackSound::division ? juce::roundToInt (getValue()) : effectType;
             const auto names = effectNames();
             for (int i = 0; i < static_cast<int> (names.size()); ++i)
-                menu.addItem (i + 1, names[static_cast<size_t> (i)], true, i == effectType);
+                menu.addItem (i + 1, names[static_cast<size_t> (i)], true, i == active);
             if (chooseResonance)
             {
                 juce::PopupMenu resonance;
@@ -576,7 +589,7 @@ namespace ksh::ui
                 {
                     const auto type = d.control == TrackSound::filter ? TrackSound::filterType
                                     : d.control == TrackSound::drive ? TrackSound::driveType
-                                    : d.control == TrackSound::delay ? TrackSound::division : TrackSound::reverbType;
+                                    : d.control == TrackSound::delay ? TrackSound::delayFeedback : TrackSound::reverbType;
                     d.chooseType = [this, type] (int value) { change (type, value); };
                 }
                 d.onValueChange = [this, &d] { change (d.control, juce::roundToInt (d.getValue())); };
@@ -585,9 +598,8 @@ namespace ksh::ui
                 addAndMakeVisible (d);
             }
             filterEG.configure (TrackSound::filterEnv, "EG");
-            filterEG.setTooltip ("Sweep the filter with the envelope. Bandpass stays active at centre.");
+            filterEG.setTooltip (melodic ? "Sweep the filter with each note's amp envelope." : "Sweep the filter over 150 ms after each hit, independently of Decay.");
             delaySync.configure (TrackSound::division, "Sync");
-            delaySync.setTooltip ("Drag or scroll to change the delay division. Double-click for 1/8.");
             for (auto* dial : { &filterEG, &delaySync })
             {
                 dial->onValueChange = [this, dial] { change (dial->control, juce::roundToInt (dial->getValue())); };
@@ -617,7 +629,7 @@ namespace ksh::ui
             filterEG.setValue (values[P::filterEnv], juce::dontSendNotification);
             delaySync.setValue (values[P::division], juce::dontSendNotification);
             dials[2].releaseSlope = values[P::releaseSlope];
-            constexpr std::array types { P::filterType, P::driveType, P::reverbType, P::division };
+            constexpr std::array types { P::filterType, P::driveType, P::reverbType, P::delayFeedback };
             for (size_t i = 0; i < dials.size(); ++i)
             {
                 auto& dial = dials[i];
@@ -650,7 +662,7 @@ namespace ksh::ui
                     const auto type = dial.control == TrackSound::decay ? sound.slope
                                     : dial.control == TrackSound::filter ? sound.filterMode
                                     : dial.control == TrackSound::drive ? sound.driveMode
-                                    : dial.control == TrackSound::delay ? sound.sync : sound.reverbMode;
+                                    : dial.control == TrackSound::delay ? sound.feedbackMode : sound.reverbMode;
                     dial.syncEffect (type, sound.resonanceAmount, colour);
                 }
                 dials[i].accent = colour;

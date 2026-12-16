@@ -295,7 +295,7 @@ struct TrackSound
     };
     static constexpr std::array<Lane, SoundLocks {}.size()> lanes {{
         { sample, "Sample", 0, 9 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
-        { filter, "Filter", -100, 100 }, { drive, "Saturation", 0, 100 }, { reverb, "Reverb", 0, 100 },
+        { filter, "Filter", -100, 100 }, { drive, "Drive", 0, 100 }, { reverb, "Reverb", 0, 100 },
         { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 },
         { filterEnv, "EG", -100, 100 }, { division, "Sync", 0, 5 }
     }};

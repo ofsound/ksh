@@ -62,7 +62,7 @@ private:
     std::array<bool, 33> pedal {};
     std::array<float, 33> bend {};
     MelodicPatch patch;
-    juce::SmoothedValue<float> level, drive, width, strike, bloom, depth;
+    juce::SmoothedValue<float> muteGain, level, drive, width, strike, bloom, depth;
     float burstDecay = 0, cutoffHz = 0, filterQ = 0;
     std::array<float, 4> brightnessDecay {};
     bool voiceFilter = false;

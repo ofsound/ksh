@@ -285,6 +285,7 @@ TEST_CASE ("Show 16 Tracks fits the tall layout immediately and restores the cho
     options.millisecondsBeforeSaving = -1;
     auto preferences = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), options);
     preferences->setValue ("tallMode", true);
+    preferences->setValue ("show16Tracks", false);
     const auto wrapper = GENERATE (juce::AudioProcessor::wrapperType_Standalone,
                                    juce::AudioProcessor::wrapperType_AudioUnit, juce::AudioProcessor::wrapperType_VST3);
     juce::AudioProcessor::setTypeOfNextNewPlugin (wrapper);
@@ -7817,15 +7818,14 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         REQUIRE_FALSE (popupCompletionPending());
         CHECK (audioSettingsOpens == (standalone ? 1 : 0));
     }
-    // The standalone starter kit has only Sound tracks. The plug-in fixture starts with Notes.
-    CHECK (std::ranges::any_of (footer, [] (auto* button) { return button->getTitle() == "Melodic"; }) == !standalone);
-    REQUIRE (footer.size() == 6);
+    CHECK (std::ranges::any_of (footer, [] (auto* button) { return button->getTitle() == "Melodic"; }));
+    REQUIRE (footer.size() == (standalone ? 7 : 5));
     CHECK (editor.keyPressed (juce::KeyPress ('2')) == standalone);
     if (standalone)
     {
-        CHECK (std::ranges::any_of (footer, [] (auto* b) { return b->getTitle() == "Sound modules" && dynamic_cast<juce::Button*> (b)->getToggleState(); }));
         CHECK (editor.keyPressed (juce::KeyPress ('3')));
-        CHECK_FALSE (editor.keyPressed (juce::KeyPress ('4')));
+        CHECK (std::ranges::any_of (footer, [] (auto* b) { return b->getTitle() == "Sound modules" && dynamic_cast<juce::Button*> (b)->getToggleState(); }));
+        CHECK (editor.keyPressed (juce::KeyPress ('4')));
         CHECK (editor.keyPressed (juce::KeyPress ('1')));
     }
     std::sort (footer.begin(), footer.end(), [] (auto* a, auto* b) { return a->getX() < b->getX(); });
@@ -8543,6 +8543,7 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     juce::PropertiesFile::Options options;
     options.millisecondsBeforeSaving = -1;
     const auto preferences = std::make_shared<juce::PropertiesFile> (settings.getFile(), options);
+    preferences->setValue ("reverseTracks", false);
     preferences->setValue ("verticalModules", true); // Obsolete preferences cannot restore the old rack.
     for (int track = 1; track <= 8; ++track)
         REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { track, 0, 1, 1 }));
@@ -8663,8 +8664,10 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     REQUIRE (panel.dials[4].chooseType);
     REQUIRE (panel.dials[5].chooseType);
     REQUIRE (panel.dials[6].chooseType);
-    CHECK (panel.dials[6].effectType == 3);
-    panel.dials[6].chooseType (2);
+    CHECK (panel.dials[6].effectType == 2);
+    panel.dials[6].chooseType (1);
+    CHECK (editor.controller.state.playback.channels[0].sound.feedbackMode == 1);
+    panel.delaySync.chooseType (2);
     CHECK (editor.controller.state.playback.channels[0].sound.sync == 2);
     REQUIRE (panel.dials.size() == 9);
     CHECK (panel.dials[8].getSliderStyle() == juce::Slider::RotaryVerticalDrag);
@@ -8690,9 +8693,6 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     const auto point = drive.getLocalBounds().toFloat().getCentre();
     drive.mouseDown (gridEvent (drive, point, point, juce::ModifierKeys::leftButtonModifier));
     const auto pressedDial = dialImage();
-    chooser->updateSoundActivity (true, 1000);
-    capture ("sound-hit");
-    chooser->updateSoundActivity (false, 1000 + EditorController::sourceFlashDurationMs);
     drive.mouseUp (gridEvent (drive, point, point, 0));
     const auto releasedDial = dialImage();
     const int labelBottom = drive.artworkBounds().toNearestInt().getY() + (drive.getHeight() < 100 ? 16 : 21);
@@ -8947,8 +8947,10 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (module->dials.size() == 7);
     CHECK (module->dials[3].getName() == "Filter");
     auto& amount = module->dials[6];
-    REQUIRE (amount.effectNames().size() == TrackSound::divisions.size());
-    amount.chooseType (5);
+    REQUIRE (amount.effectNames().size() == 4);
+    amount.chooseType (3);
+    CHECK (editor.controller.state.playback.channels[15].sound.feedbackMode == 3);
+    module->delaySync.chooseType (5);
     CHECK (editor.controller.state.playback.channels[15].sound.sync == 5);
     juce::MouseWheelDetails scroll {};
     scroll.isSmooth = true;
@@ -9184,11 +9186,52 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     auto* button = chooserButton (*view, "Melodic");
     REQUIRE (button);
     button->onClick();
+    CHECK_FALSE (editor.controller.state.playback.melodic.enabled);
+    button->onClick();
     const auto before = editor.controller.state.playback.melodic;
     REQUIRE (before.enabled);
     CHECK (view->getY() == (phone ? editor.layout.compactHeaderBottom() : Layout::headerHeight));
     const auto xy = view->spectrumBounds();
     CHECK (xy.getHeight() == Catch::Approx (xy.getWidth()));
+    juce::Component* waveform = nullptr;
+    SoundDial* level = nullptr;
+    for (auto* child : view->getChildren())
+    {
+        if (child->getTitle() == "C3 pluck waveform") waveform = child;
+        if (child->getTitle() == "Level") level = dynamic_cast<SoundDial*> (child);
+    }
+    REQUIRE ((waveform && level));
+    CHECK_FALSE (waveform->getBounds().toFloat().intersects (view->envelopeValueBounds()));
+    CHECK (waveform->getBottom() == level->getY() - 3);
+    CHECK (waveform->getRight() >= level->getBounds().getCentreX());
+    if (!phone)
+    {
+        // Keep changing Level faster than the old debounce interval.
+        const auto brightness = [&]
+        {
+            const auto image = waveform->createComponentSnapshot (waveform->getLocalBounds());
+            int total = 0;
+            for (int y = 0; y < image.getHeight(); ++y)
+                for (int x = 0; x < image.getWidth(); ++x)
+                    total += image.getPixelAt (x, y).getBlue();
+            return total;
+        };
+        auto previous = brightness();
+        int changes = 0;
+        level->onDragStart();
+        for (int i = 0; i < 150 && changes < 3; ++i)
+        {
+            level->setValue (20 + (i * 7) % 81, juce::sendNotificationSync);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (12);
+            const auto current = brightness();
+            if (current != previous) ++changes;
+            previous = current;
+        }
+        CHECK (changes >= 3);
+        level->onDragEnd();
+        editor.controller.undo();
+        CHECK (editor.controller.state.playback.melodic == before);
+    }
     const auto start = xy.getRelativePoint (0.25f, 0.25f);
     const auto end = xy.getRelativePoint (0.85f, 0.75f);
     view->mouseDown (gridEvent (*view, start, start, juce::ModifierKeys::leftButtonModifier));
@@ -9251,8 +9294,8 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         CHECK (patch == before.patch);
     }
     using P = MelodicPatch;
-    for (auto [title, key, choice] : { std::tuple { "Filter", P::filterType, 1 }, std::tuple { "Sat", P::driveType, 2 },
-                                      std::tuple { "Reverb", P::reverbType, 2 }, std::tuple { "Delay", P::division, 5 } })
+    for (auto [title, key, choice] : { std::tuple { "Filter", P::filterType, 1 }, std::tuple { "Drive", P::driveType, 2 },
+                                      std::tuple { "Reverb", P::reverbType, 2 }, std::tuple { "Delay", P::delayFeedback, 3 } })
     {
         SoundDial* dial = nullptr;
         for (auto* child : view->getChildren())
@@ -9295,6 +9338,7 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     const auto directory = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
     if (directory.isNotEmpty())
     {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (500);
         auto stream = juce::File (directory).getChildFile (phone ? "melodic-phone.png" : "melodic.png").createOutputStream();
         REQUIRE (stream);
         REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds()), *stream));
@@ -9387,7 +9431,7 @@ TEST_CASE ("Sound lanes draw over empty steps and open the pencil without touchi
     auto* grid = findPatternGrid (editor);
     REQUIRE (grid);
     auto& controller = editor.controller;
-    auto* picker = chooserButton (*grid, "Parameter locks track 1");
+    auto* picker = chooserButton (*grid, "Mod track 1");
     REQUIRE (picker);
     picker->onClick();
     auto* filter = chooserButton (grid->choicePanel, "Filter");
@@ -9440,7 +9484,7 @@ TEST_CASE ("Compact parameter menu survives a refresh and cancels without edits"
     editor.setVisible (true);
     auto* grid = findPatternGrid (editor);
     REQUIRE (grid);
-    auto* picker = chooserButton (*grid, "Parameter locks track 1");
+    auto* picker = chooserButton (*grid, "Mod track 1");
     REQUIRE (picker);
     const auto before = processor.editorDocument();
     picker->onClick();
@@ -9452,7 +9496,7 @@ TEST_CASE ("Compact parameter menu survives a refresh and cancels without edits"
     CHECK (processor.editorDocument() == before);
 }
 
-TEST_CASE ("Rack P-Lock overwrites one dial independently of the base patch", "[native-ui][locks]")
+TEST_CASE ("Rack Mod overwrites one dial independently of the base patch", "[native-ui][locks]")
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
@@ -9466,7 +9510,7 @@ TEST_CASE ("Rack P-Lock overwrites one dial independently of the base patch", "[
     auto* mixer = chooserButton (editor, "Sound modules");
     REQUIRE (mixer);
     mixer->onClick();
-    auto* arm = chooserButton (editor, "Record parameter locks");
+    auto* arm = chooserButton (editor, "Record Mod");
     REQUIRE (arm);
     arm->setToggleState (true, juce::sendNotificationSync);
     SoundDial* dial = nullptr;
@@ -9550,4 +9594,83 @@ TEST_CASE ("Shift or held Select scopes the scale inspector to a track range", "
     CHECK (tracks == before);
     CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK_FALSE (input.inScaleRange);
+}
+
+TEST_CASE ("Record Mod works in individual editors and shared Mod follows the first Note track", "[native-ui][mod]")
+{
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    processor.prepareToPlay (48000, 512);
+    juce::TemporaryFile temp (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (temp.getFile(), juce::PropertiesFile::Options {}));
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    editor.setVisible (true);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    NoteChooser* chooser = nullptr;
+    MelodicView* synth = nullptr;
+    for (auto* child : editor.getChildren())
+    {
+        if (auto* c = dynamic_cast<NoteChooser*> (child)) chooser = c;
+        if (auto* v = dynamic_cast<MelodicView*> (child)) synth = v;
+    }
+    REQUIRE (chooser);
+    REQUIRE (synth);
+    NoteInput* input = nullptr;
+    for (auto* child : grid->getChildren())
+        if (child->getTitle() == "Kick sound track 1") input = dynamic_cast<NoteInput*> (child);
+    REQUIRE (input);
+    input->onChoose();
+    REQUIRE (chooser->isVisible());
+    CHECK (chooser->recordMod.getY() == chooser->soundSolo.getY());
+    CHECK (chooser->recordMod.getX() > chooser->soundSolo.getRight());
+    CHECK (chooser->recordMod.getBottom() <= chooser->soundPanel.getY());
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    processor.setStandaloneTransportPlaying (true);
+    processor.processBlock (audio, midi);
+    REQUIRE (processor.getCurrentStepForUi() == 1);
+    chooser->recordMod.setToggleState (true, juce::sendNotificationSync);
+    auto& drive = chooser->soundPanel.dials[4];
+    drive.onDragStart();
+    drive.setValue (38, juce::sendNotificationSync);
+    drive.onDragEnd();
+    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks[4] == 39);
+    CHECK (editor.controller.state.playback.channels[0].sound.current().saturation == 0);
+    editor.controller.undo();
+    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks[4] == 0);
+    chooser->dismiss();
+    synth->open();
+    synth->recordMod.setToggleState (true, juce::sendNotificationSync);
+    SoundDial* resonance = nullptr;
+    for (auto* child : synth->getChildren())
+        if (child->getTitle() == "Resonance") resonance = dynamic_cast<SoundDial*> (child);
+    REQUIRE (resonance);
+    const auto before = editor.controller.state.playback.melodic.patch;
+    resonance->onDragStart();
+    resonance->setValue (59, juce::sendNotificationSync);
+    resonance->onDragEnd();
+    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][0] == 60);
+    CHECK (editor.controller.state.playback.melodic.patch == before);
+    editor.controller.undo();
+    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][0] == 0);
+    synth->setVisible (false);
+    editor.layout.firstTrack = 0;
+    editor.sync();
+    auto hasMod = [&] (int ch)
+    {
+        for (auto* child : grid->getChildren())
+            if (child->getTitle() == "Mod track " + juce::String (ch))
+                return child->isVisible();
+        return false;
+    };
+    REQUIRE (hasMod (9));
+    CHECK_FALSE (hasMod (10));
+    editor.controller.command ("channel_cc", { 9, 1, 74, 1 }, "CC");
+    CHECK_FALSE (hasMod (9));
+    CHECK (hasMod (10));
+    editor.controller.command ("melodic", MelodicSettings {}.json(), "Disable synth");
+    CHECK_FALSE (hasMod (10));
 }

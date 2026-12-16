@@ -54,7 +54,7 @@ void MelodicSynth::prepare (double sampleRate)
         for (auto& mode : voice.modes)
             mode.gain.reset (rate, 0.012);
     }
-    for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &strike, &bloom, &depth })
+    for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &strike, &bloom, &depth, &muteGain })
         smoother->reset (rate, 0.012);
     reset();
 }
@@ -248,6 +248,8 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             reset();
         return;
     }
+    if (!active) muteGain.setCurrentAndTargetValue (settings.muted ? 0.0f : 1.0f);
+    else muteGain.setTargetValue (settings.muted ? 0.0f : 1.0f);
     const auto updatePatch = [&] (const SoundLocks& locks)
     {
         auto next = settings.patch;
@@ -351,7 +353,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                 mid += signal;
                 side += signal * voice.pan;
             }
-            const float gain = level.getNextValue(), saturation = drive.getNextValue();
+            const float gain = level.getNextValue() * muteGain.getNextValue(), saturation = drive.getNextValue();
             side *= width.getNextValue();
             const auto shape = [this, saturation] (float sample) { return soundEffects::saturate (sample, saturation, patch.values[P::driveType]); };
             const auto frame = effects ({ shape (mid - side), shape (mid + side) }, lag);

@@ -811,7 +811,7 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     jam.onClick();
     CHECK_FALSE (finish->isVisible());
     CHECK (performanceBounds() == idleBounds);
-    const auto& upperPad = phoneButton (editor, "Trigger channel 8");
+    const auto& upperPad = phoneButton (editor, "Trigger channel 16");
     const auto& lowerPad = phoneButton (editor, "Trigger channel 4");
     REQUIRE (editor.keyPressed (juce::KeyPress ('a', {}, 'a')));
     editor.sync();
@@ -964,6 +964,7 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
     editor.layout.touchTracks = touch;
     editor.layout.reverseTracks = touch;
+    editor.layout.firstTrack = touch ? editor.layout.maxFirstTrack() : 0;
     editor.setSize (Layout::fullWidth, Layout::fullHeight);
     editor.sync();
 
@@ -1321,6 +1322,7 @@ TEST_CASE ("Compact Prob shows grid cycle strips only on tall steps", "[native-u
     }
     grid.mouseDown (phoneEvent (grid, point, point, juce::ModifierKeys::rightButtonModifier));
     grid.mouseUp (phoneEvent (grid, point, point, 0));
+    grid.cancelGesture();
     grid.mouseDown (phoneEvent (grid, point, point));
     grid.mouseUp (phoneEvent (grid, point, point, 0));
     CHECK (editor.controller.selection() == std::vector<Location> { { 0, 2 } });
@@ -1896,7 +1898,8 @@ TEST_CASE ("Touch rhythm presets support CC multiselection and respect overlap",
     const auto origin = grid.cellBounds (first).getCentre();
     grid.mouseDown (phoneEvent (grid, origin, origin, juce::ModifierKeys::rightButtonModifier));
     grid.mouseUp (phoneEvent (grid, origin, origin, 0));
-    CHECK (grid.openPresetMenu() == nullptr);
+    REQUIRE (grid.openPresetMenu() != nullptr);
+    grid.cancelGesture();
     phoneButton (editor, "Span / Split").onClick();
     CHECK_FALSE (phoneButton (editor, "Quarter triplet").isEnabled());
     auto& triplet = phoneButton (editor, "8th triplet");
@@ -2789,9 +2792,6 @@ TEST_CASE ("Touch cycle taps commit on release and double taps reset without a p
 
 TEST_CASE ("A factory scale can be picked from the iPhone track settings", "[native-ui][iphone][scale]")
 {
-    if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr)
-        SKIP ("JUCE popup menus require a display.");
-
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
@@ -2799,13 +2799,19 @@ TEST_CASE ("A factory scale can be picked from the iPhone track settings", "[nat
     editor.layout.touchTracks = true;
     editor.setCompactViewport (true, 814, 409);
     editor.setSize (814, 409);
-    editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    const bool hasDisplay = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr;
+    if (hasDisplay)
+        editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
     editor.setVisible (true);
-    const juce::ScopeGuard dismissPopup { [] { juce::PopupMenu::dismissAllActiveMenus(); } };
 
     phoneGrid (editor).trackSettingsButton (0).onClick();
     auto& scale = phoneButton (editor, "Scale preset");
-    REQUIRE (scale.getButtonText() == "Chromatic");
+    // The starter kit mixes drum pitches with C minor pentatonic on tracks 9–16.
+    REQUIRE (scale.getButtonText() == "Custom");
+    if (!hasDisplay)
+        SKIP ("JUCE popup menus require a display.");
+
+    const juce::ScopeGuard dismissPopup { [] { juce::PopupMenu::dismissAllActiveMenus(); } };
     const auto before = captureScale (editor.controller.state.playback.channels);
     scale.onClick();
     auto* popup = juce::Component::getCurrentlyModalComponent();
@@ -4556,6 +4562,13 @@ TEST_CASE ("New audio projects start with eight sounds and follow grid order", "
                 CHECK (sound.current().sampleIndex == std::max (0, static_cast<int> (i) - 3));
             }
         }
+        if (audio)
+        {
+            constexpr std::array notes { 48, 51, 53, 55, 58, 60, 63, 65 };
+            for (size_t i = 0; i < notes.size(); ++i)
+                CHECK (document.settings.channels[i + 8].note == notes[i]);
+            CHECK (document.settings.melodic.enabled);
+        }
         CHECK_FALSE (processor.isDocumentModified());
     };
     checkKit();
@@ -4575,13 +4588,15 @@ TEST_CASE ("New audio projects start with eight sounds and follow grid order", "
         phoneButton (editor, "Open menu").onClick();
         phoneButton (editor, "Settings").onClick();
         phoneButton (editor, "Sound modules").onClick();
+        REQUIRE (editor.layout.channels == 16);
+        REQUIRE (editor.layout.reverseTracks);
         auto& first = phoneButton (editor, "Mute module track 1");
         auto& last = phoneButton (editor, "Mute module track 8");
-        CHECK (editor.getLocalPoint (&first, juce::Point<int> {}).y < editor.getLocalPoint (&last, juce::Point<int> {}).y);
-        capturePhone (editor, "starter-kit");
-        editor.layout.reverseTracks = true;
-        editor.sync();
         CHECK (editor.getLocalPoint (&first, juce::Point<int> {}).y > editor.getLocalPoint (&last, juce::Point<int> {}).y);
+        capturePhone (editor, "starter-kit");
+        editor.layout.reverseTracks = false;
+        editor.sync();
+        CHECK (editor.getLocalPoint (&first, juce::Point<int> {}).y < editor.getLocalPoint (&last, juce::Point<int> {}).y);
     }
     processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
     CHECK_FALSE (processor.editorDocument().settings.channels[0].sound.enabled);

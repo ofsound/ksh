@@ -383,7 +383,7 @@ namespace ksh::ui
     inline void paintGridSlot (juce::Graphics& g, juce::Rectangle<float> bounds, juce::Colour backdrop, bool beatStart, float radius = 5.0f)
     {
         const auto base = backdrop.interpolatedWith (Palette::app, 0.30f);
-        g.setColour (beatStart ? base.darker (0.55f) : base);
+        g.setColour (beatStart ? base.darker (0.65f) : base);
         g.fillRoundedRectangle (bounds, radius);
         g.setColour (juce::Colours::white.withAlpha (0.055f));
         g.drawRoundedRectangle (bounds.reduced (0.5f), radius, 1.0f);

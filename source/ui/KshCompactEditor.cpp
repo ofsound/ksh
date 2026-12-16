@@ -1489,7 +1489,7 @@ namespace ksh::ui
                     channelClear.setEnabled (controller.source() >= 0);
                     placeControl (channelClear, top.removeFromRight (114));
                     top.removeFromRight (8);
-                    placeControl (channelSolo, top.removeFromRight (std::min (150, top.getWidth() - 220)));
+                    placeControl (channelSolo, top.removeFromRight (std::min (150, top.getWidth() - 342)));
                     settingsArea = settingsArea.reduced (14, 0);
                     auto direction = settingsArea.removeFromRight (settingsArea.getWidth() / 3);
                     channelOverlay.playModeLabel = channelOverlay.getLocalArea (this, direction.removeFromTop (20));
