@@ -1894,14 +1894,21 @@ TEST_CASE ("Selection zoom fits the live grid and edits one roll hit at a time",
     auto& viewport = *grid->getParentComponent();
     const auto originalView = editor.layout;
     const auto originalCell = viewport.getLocalArea (grid, grid->cellBounds (roll));
-    const auto waitForAnimation = []
+    CAPTURE (compact);
+    const auto waitForAnimation = [grid]
     {
-        const auto end = juce::Time::getMillisecondCounterHiRes() + 240.0;
-        while (juce::Time::getMillisecondCounterHiRes() < end)
+        // The viewport restores input after applying the final transform. On a
+        // busy runner the last timer callback can arrive well after its due time.
+        const auto acceptsClicks = [grid]
         {
-            juce::Thread::sleep (10);
-            juce::Timer::callPendingTimersSynchronously();
-        }
+            bool self = false, children = false;
+            grid->getInterceptsMouseClicks (self, children);
+            return self && children;
+        };
+        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 3000.0;
+        while (!acceptsClicks() && juce::Time::getMillisecondCounterHiRes() < deadline)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        REQUIRE (acceptsClicks());
     };
 
     editor.controller.selectLatched = true;
