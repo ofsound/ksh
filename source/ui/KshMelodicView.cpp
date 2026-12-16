@@ -35,7 +35,12 @@ namespace
     constexpr std::array controls {
         DialSpec { Patch::resonance, "Resonance" },
         DialSpec { Patch::harmonics, "Harmonics" },
+        DialSpec { Patch::strike, "Strike" },
+        DialSpec { Patch::stretch, "Stretch" },
+        DialSpec { Patch::bloom, "Bloom" },
         DialSpec { Patch::filter, "Filter", TrackSound::filter, Patch::filterType },
+        DialSpec { Patch::filterResonance, "Filter Res" },
+        DialSpec { Patch::filterEnv, "Env > Filter" },
         DialSpec { Patch::drive, "Sat", TrackSound::drive, Patch::driveType },
         DialSpec { Patch::width, "Width" },
         DialSpec { Patch::reverb, "Reverb", TrackSound::reverb, Patch::reverbType },
@@ -105,12 +110,36 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     presets.onClick = [this] { factoryMenu(); };
     load.onClick = [this] { browse (false); };
     save.onClick = [this] { browse (true); };
+    static_assert (controls.size() == std::tuple_size_v<decltype (dials)>);
     for (size_t i = 0; i < dials.size(); ++i)
     {
         auto& dial = dials[i];
         addAndMakeVisible (dial);
         const auto spec = controls[i];
         dial.configure (spec.dial, spec.label);
+        if (spec.value == Patch::resonance)
+            dial.shortCaption = "Res";
+        if (spec.value == Patch::harmonics)
+            dial.shortCaption = "Harm";
+        if (spec.value == Patch::filterResonance)
+            dial.shortCaption = "Filt Res";
+        if (spec.value == Patch::filterEnv)
+            dial.shortCaption = "Filt Env";
+        if (spec.value == Patch::bloom || spec.value == Patch::filterEnv)
+            dial.setRange (-100, 100, 1);
+        if (spec.value == Patch::strike)
+            dial.setTooltip ("Turn sustained noise into a short strike that lets the resonators ring.");
+        if (spec.value == Patch::stretch)
+            dial.setTooltip ("Spread the upper harmonics toward metallic overtones while keeping the root in tune.");
+        if (spec.value == Patch::bloom)
+            dial.setTooltip ("Turn left to damp the upper harmonics or right to let them fade in.");
+        if (spec.value == Patch::filterResonance)
+            dial.setTooltip ("Emphasize the cutoff of the low-pass or high-pass filter.");
+        if (spec.value == Patch::filterEnv)
+        {
+            dial.setName (juce::String::fromUTF8 ("Env → Filter"));
+            dial.setTooltip ("Each note's amp envelope lowers or raises cutoff by up to five octaves. Set Filter away from center to hear it.");
+        }
         const auto change = [this] (Patch::Control key, int value, const juce::String& label)
         {
             auto settings = controller.state.playback.melodic;
@@ -120,7 +149,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         if (spec.menu != Patch::count)
             dial.chooseType = [change, spec] (int value) { change (spec.menu, value, spec.label); };
         if (spec.value == Patch::filter)
-            dial.chooseResonance = [change] (int value) { change (Patch::filterResonance, value, "filter resonance"); };
+            dial.chooseResonance = [change] (int value) { change (Patch::filterResonance, value * 25, "filter resonance"); };
         dial.setDoubleClickReturnValue (true, Patch {}.values[controls[i].value]);
         dial.wheelController = &controller;
         dial.onDragStart = [this, i] { controller.begin ("Melodic " + juce::String (controls[i].label)); };
@@ -186,7 +215,7 @@ void MelodicView::sync()
     {
         dials[i].accent = Palette::accent;
         if (controls[i].menu != Patch::count)
-            dials[i].syncEffect (settings.patch.values[controls[i].menu], settings.patch.values[Patch::filterResonance], Palette::accent);
+            dials[i].syncEffect (settings.patch.values[controls[i].menu], (settings.patch.values[Patch::filterResonance] + 12) / 25, Palette::accent);
         dials[i].setValue (settings.patch.values[controls[i].value], juce::dontSendNotification);
     }
     repaint();
@@ -296,20 +325,24 @@ void MelodicView::resized()
         button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
     presets.setBounds (header.reduced (narrow ? 2 : 4, 0));
     area.removeFromTop (10);
+    const auto dialRow = area;
     const int dialHeight = std::clamp (area.getHeight() / 3, 64, 148);
     const int graphHeight = area.getHeight() - dialHeight - 4;
     const int xySize = std::min (area.getWidth() / 3, graphHeight);
     auto left = area.removeFromLeft (std::max (xySize, std::min (200, area.getWidth() / 3)));
     area.removeFromLeft (10);
     spectrum = left.removeFromTop (xySize).withSizeKeepingCentre (xySize, xySize).toFloat().reduced (3);
-    auto tone = left.removeFromBottom (dialHeight);
-    dials[0].setBounds (tone.removeFromLeft (tone.getWidth() / 2));
-    dials[1].setBounds (tone);
     envelope = area.toFloat().reduced (3).withHeight (static_cast<float> (graphHeight - 6) * 0.5f);
     area.setTop (juce::roundToInt (envelope.getBottom()));
     auto strip = area.removeFromBottom (std::min (dialHeight, std::max (42, area.getHeight() - 60)));
-    for (int i = 2; i < 8; ++i)
-        dials[static_cast<size_t> (i)].setBounds (strip.removeFromLeft (strip.getWidth() / (8 - i)));
+    // A common baseline keeps all thirteen controls usable on smaller screens.
+    strip = strip.withX (dialRow.getX()).withWidth (dialRow.getWidth());
+    for (size_t i = 0; i < dials.size(); ++i)
+    {
+        if (i == 5 || i == 8) strip.removeFromLeft (compact ? 5 : 18);
+        const int gaps = (i < 5 ? 2 : i < 8 ? 1 : 0) * (compact ? 5 : 18);
+        dials[i].setBounds (strip.removeFromLeft ((strip.getWidth() - gaps) / static_cast<int> (dials.size() - i)));
+    }
     const int gap = std::clamp (area.getHeight() - 52, 0, compact ? 6 : 12);
     envelopeValues = area.withHeight (std::min (72, area.getHeight() - gap)).toFloat().withY (envelope.getBottom() + static_cast<float> (gap));
     browser.setBounds (getLocalBounds());
@@ -392,7 +425,6 @@ void MelodicView::paintEnvelope (juce::Graphics& g)
     const auto& patch = controller.state.playback.melodic.patch;
     const EnvelopeGraph graph (envelope, patch);
     const auto accent = Palette::accent;
-    const auto pointColour = Palette::orangeAccent;
     g.setColour (Palette::app);
     g.fillRoundedRectangle (envelope, 9);
     g.setColour (accent.withAlpha (0.35f));
@@ -426,10 +458,10 @@ void MelodicView::paintEnvelope (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (lit ? 0.95f : 0.55f));
         g.drawEllipse (node.reduced (0.5f), 1.0f);
 
-        const auto square = juce::Rectangle<float> (8, 8).withCentre (graph.at (i, 0.5f));
+        const auto square = juce::Rectangle<float> (9.2f, 9.2f).withCentre (graph.at (i, 0.5f));
         g.setColour (Palette::app);
         g.fillRect (square);
-        g.setColour (active == 4 + static_cast<int> (i) ? Palette::text : pointColour);
+        g.setColour (accent);
         g.drawRect (square, 1.7f);
     }
     constexpr std::array names { "Attack", "Decay", "Sustain", "Release" };

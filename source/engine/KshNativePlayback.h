@@ -2,6 +2,7 @@
 
 #include "KshConstants.h"
 #include "KshTypes.h"
+#include "KshSong.h"
 #include "KshMelodic.h"
 
 #include <array>
@@ -93,6 +94,8 @@ struct PlaybackMacros
     Built on the message thread and handed to the audio thread via a lock-free mailbox. */
 struct PlaybackSnapshot : PlaybackMacros
 {
+    Song song;
+    SongTimeline timeline;
     MelodicSettings melodic {};
     /** Bumped when the message thread deliberately chooses new generated sources;
         the audio thread then adopts {@link generated} instead of its own choices. */

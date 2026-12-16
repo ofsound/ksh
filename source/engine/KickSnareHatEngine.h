@@ -55,6 +55,7 @@ struct DocumentSettings
     int swingSubdivisionIndex = Constants::defaultSwingSubdivisionIndex;
     int velocityHumanize = 0;
     int timingHumanize = 0;
+    Song song;
     MelodicSettings melodic {};
     bool deviceActive = true;
     std::array<Channel, Constants::maxChannels> channels = []
@@ -101,6 +102,7 @@ struct EngineStateSnapshot
     int swingSubdivisionIndex = Constants::defaultSwingSubdivisionIndex;
     int velocityHumanize = 0;
     int timingHumanize = 0;
+    Song song;
     MelodicSettings melodic {};
     bool deviceActive = true;
     int currentStep = 0;
@@ -174,6 +176,7 @@ private:
     int swingSubdivisionIndex = Constants::defaultSwingSubdivisionIndex;
     int velocityHumanize = 0;
     int timingHumanize = 0;
+    Song song;
     MelodicSettings melodic {};
     bool deviceActive = true;
     int currentStep = 0;
@@ -205,6 +208,7 @@ public:
     void setSwingSubdivisionIndex (int subdivisionIndex);
     void setVelocityHumanize (int amount);
     void setTimingHumanize (int amount);
+    void setSong (const Song&);
     void setMelodic (MelodicSettings);
     void setDeviceActive (bool active);
 

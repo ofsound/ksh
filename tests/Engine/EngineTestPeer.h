@@ -58,7 +58,7 @@ struct EngineTestPeer
     {
         engine.generated[static_cast<size_t> (clampInt (channel, 0, Constants::maxChannels - 1))]
                         [static_cast<size_t> (clampInt (step, 0, Constants::maxSteps - 1))]
-                            .sourceStep = clampInt (sourceStep, 0, Constants::maxSteps - 1);
+                            .sourceStep = static_cast<int8_t> (clampInt (sourceStep, 0, Constants::maxSteps - 1));
     }
 };
 

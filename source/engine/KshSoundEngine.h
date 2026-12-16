@@ -49,7 +49,8 @@ public:
     {
     public:
         Block (SoundEngine&, juce::AudioBuffer<float>&, const PlaybackSnapshot&, double bpm);
-        void triggerSound (int track, int sampleOffset, int velocity);
+        void setLocks (size_t track, int sampleOffset, const SoundLocks&);
+        void triggerSound (int track, int sampleOffset, int velocity, const SoundLocks* origin = nullptr);
         void finishTracks (bool soloMelodic);
         void finish();
 
@@ -60,6 +61,9 @@ public:
         const PlaybackSnapshot& state;
         double tempo;
         int position = 0;
+        std::array<TrackSound, Constants::maxChannels> sounds;
+        std::array<bool, Constants::maxChannels> locked {};
+        const TrackSound& patchFor (size_t i) const { return locked[i] ? sounds[i] : state.channels[i].sound; }
         std::array<Activity, Constants::maxChannels + 1> activity {};
     };
 

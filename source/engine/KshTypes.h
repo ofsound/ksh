@@ -120,17 +120,23 @@ private:
     uint16_t settings = 100 | (3 << 7);
 };
 
+// Zero is unlocked. The remaining codes store offsets from the dial minimum.
+using SoundLocks = std::array<uint8_t, 9>;
+
 struct Cell
 {
+    // Pack the generated-source coordinates beside the locks to keep snapshots compact.
+    static_assert (Constants::sourceCount <= 128 && Constants::maxSteps <= 128);
     bool enabled = false;
+    SoundLocks soundLocks {};
+    int8_t source = -1;
+    int8_t sourceStep = 0;
     int velocity = 100;
     int probability = 100;
     int cycle = 1;
     int cycleMask = 1;
     int roll = 1;
     int nudge = 0; // Signed percent of one step; negative plays early.
-    int source = -1;
-    int sourceStep = 0;
     int span = 1; // Grid steps occupied by this roll.
     std::array<SplitGate, Constants::maxRoll> splitGates {};
     std::array<uint8_t, Constants::maxRoll> splitVelocities {}; // Zero inherits the step velocity.
@@ -233,6 +239,7 @@ inline bool Cell::unconditional() const
 [[nodiscard]] inline Cell cloneCell (const Cell& cell)
 {
     Cell out;
+    out.soundLocks = cell.soundLocks;
     out.enabled = cell.enabled;
     out.velocity = clampInt (cell.velocity, 1, 127);
 
@@ -261,6 +268,26 @@ inline bool Cell::unconditional() const
 struct TrackSound
 {
     enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance };
+    struct Lane
+    {
+        Control control;
+        const char* label;
+        int low, high;
+        int decode (uint8_t code) const { return low + code - 1; }
+        uint8_t encode (int value) const { return static_cast<uint8_t> (std::clamp (value, low, high) - low + 1); }
+    };
+    static constexpr std::array<Lane, SoundLocks {}.size()> lanes {{
+        { sample, "Sample", 0, 9 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
+        { filter, "Filter", -100, 100 }, { drive, "Saturation", 0, 100 }, { reverb, "Reverb", 0, 100 },
+        { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 }
+    }};
+    void applyLocks (const SoundLocks& locks)
+    {
+        for (size_t i = 0; i < lanes.size(); ++i)
+            if (locks[i] != 0)
+                set (lanes[i].control, lanes[i].decode (locks[i]));
+    }
+
     static constexpr std::array slopeNames { "Natural", "Linear", "Fast", "Extra fast" };
     static constexpr std::array resonanceNames { "Original", "Light", "Medium", "Strong", "Peak" };
     static constexpr std::array filterNames { "Classic", "Ladder 12 dB", "Ladder 24 dB" };

@@ -30,6 +30,8 @@ void KickSnareHatEngine::fillPlaybackSnapshot (PlaybackSnapshot& snapshot) const
     snapshot.swingSubdivisionIndex = swingSubdivisionIndex;
     snapshot.velocityHumanize = velocityHumanize;
     snapshot.timingHumanize = timingHumanize;
+    snapshot.song = song;
+    snapshot.timeline.build (song, sourceSettings);
     snapshot.melodic = melodic;
     snapshot.deviceActive = deviceActive;
     snapshot.hasEarlyCells = false;

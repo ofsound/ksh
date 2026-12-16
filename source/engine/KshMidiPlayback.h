@@ -93,6 +93,8 @@ struct PlaybackPageLoop
     bool operator== (const PlaybackPageLoop&) const = default;
 };
 
+int soundLockStep (const PlaybackSnapshot&, int channel, int globalStep, int source, PlaybackPageLoop);
+
 /** Audio-thread playback: evaluates {@link PlaybackSnapshot} live at each step boundary. */
 class MidiPlaybackRunner
 {
@@ -141,6 +143,7 @@ private:
         size_t order;
         size_t key;
         juce::uint8 velocity;
+        int8_t source, sourceStep;
         int track;
     };
 
@@ -265,8 +268,8 @@ private:
                                 double stepDurationMs, MidiPlaybackResult&);
     void collectAuditionNotes (int numSamples, double callbackTimeMs);
     void emitRestartNoteOffs (juce::MidiBuffer&);
-    bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track);
-    void renderAttacksAndGates (const PlaybackSnapshot&, int numSamples, juce::MidiBuffer&, SoundEngine::Block*);
+    bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track, int source = -1, int sourceStep = -1);
+    void renderAttacksAndGates (const PlaybackSnapshot&, int numSamples, juce::MidiBuffer&, SoundEngine::Block*, auto advanceLocks);
     void scheduleController (const PlaybackSnapshot&, const PlaybackMacros&, const Cell&, int part, int track, int source,
                              int globalStep, double stepBeat, double beatsPerStep, double beat, int earliestSample, int endSample);
     void renderControllers (const PlaybackSnapshot&, const PlaybackMacros&, const MidiPatternSelectionBlock&, int sourceAtStart,

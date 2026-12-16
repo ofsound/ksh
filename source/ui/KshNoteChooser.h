@@ -169,7 +169,7 @@ namespace ksh::ui
         }
 
         bool audioAvailable = false;
-        juce::Component::SafePointer<juce::Component> mixerToggle, melodicToggle, undoButton, redoButton;
+        juce::Component::SafePointer<juce::Component> gridToggle, songToggle, mixerToggle, melodicToggle, undoButton, redoButton;
         void setAccent (juce::Colour colour)
         {
             if (isColourSpecified (juce::TextButton::buttonOnColourId) && findColour (juce::TextButton::buttonOnColourId) == colour)
@@ -288,7 +288,7 @@ namespace ksh::ui
         }
         bool hitTest (int x, int y) override
         {
-            for (auto* button : { mixerToggle.getComponent(), melodicToggle.getComponent(),
+            for (auto* button : { gridToggle.getComponent(), songToggle.getComponent(), mixerToggle.getComponent(), melodicToggle.getComponent(),
                                   sound.enabled ? undoButton.getComponent() : nullptr,
                                   sound.enabled ? redoButton.getComponent() : nullptr })
                 if (button != nullptr && button->isVisible() && getLocalArea (button, button->getLocalBounds()).contains (x, y))

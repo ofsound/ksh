@@ -533,6 +533,7 @@ namespace ksh::ui
         styleMenuButton (lockScale, phoneMenu::lock);
         styleMenuButton (compactMutes, phoneMenu::grid);
         styleMenuButton (moduleButton, phoneMenu::values);
+        styleMenuButton (songMenu, phoneMenu::values);
         styleMenuButton (melodicButton, phoneMenu::values);
         styleMenuButton (compactAccent, phoneMenu::palette);
         styleMenuButton (metronomeOptions, phoneMenu::metronome, "Metronome sound");
@@ -593,7 +594,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &show16Tracks, &lockScale, &compactMutes, &moduleButton, &melodicButton, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &show16Tracks, &lockScale, &compactMutes, &moduleButton, &melodicButton, &songMenu, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -716,6 +717,7 @@ namespace ksh::ui
         setTempoOpen (false);
         if (next != Panel::none)
         {
+            songView.setVisible (false);
             melodicView.setVisible (false);
             moduleView.setVisible (false);
         }
@@ -1185,6 +1187,8 @@ namespace ksh::ui
                 else
                     setGridLengthOpen (false);
             }
+            if (songView.isVisible())
+                visible.push_back (&songView);
             if (moduleView.isVisible())
                 visible.push_back (&moduleView);
             if (melodicView.isVisible())
@@ -1205,9 +1209,9 @@ namespace ksh::ui
                 visible.push_back (&patternPicker);
             if (trackColourPopup != nullptr && trackColourPopup->isVisible())
                 visible.push_back (trackColourPopup.get());
-            // An attached dropdown owns its visibility while a press is captured.
+            // Anchored panels and dropdowns manage their own visibility.
             for (auto* child : getChildren())
-                if (dynamic_cast<ChoiceList*> (child) == nullptr)
+                if (child != &grid.choicePanel && dynamic_cast<ChoiceList*> (child) == nullptr)
                     child->setVisible (std::find (visible.begin(), visible.end(), child) != visible.end());
             syncNoteChooserGrid();
             if (tempoOpen)
@@ -1580,9 +1584,10 @@ namespace ksh::ui
                 place (transparentInspector, 28, 292, 208, 44);
                 place (recordOptions, 580, 292, 206, 44);
                 place (colorPresets, 28, 342, 208, 44);
+                place (songMenu, 255, 342, 98, 44);
                 if (controller.processor.hasSoundOutput())
                 {
-                    place (moduleButton, 255, 342, 306, 44);
+                    place (moduleButton, 365, 342, 196, 44);
                     place (melodicButton, 580, 342, 206, 44);
                 }
                 if (layout.standalone && (controller.processor.showStandaloneMidiOutputMenu || controller.processor.standaloneMidiMenuItems))
@@ -1685,7 +1690,9 @@ namespace ksh::ui
                     place (metronomeOptions, metronomeLine.withTrimmedLeft (8));
                 }
                 if (controller.processor.hasSoundOutput())
-                    placeLine (leftControls.withHeight (buttonHeight), { &moduleButton, &melodicButton });
+                    placeLine (leftControls.withHeight (buttonHeight), { &songMenu, &moduleButton, &melodicButton });
+                else
+                    place (songMenu, leftControls.withHeight (buttonHeight));
                 place (recordOptions, menu.left.reduced (14).removeFromBottom (buttonHeight));
 
                 placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &compactTracks, &trackZoom });

@@ -177,6 +177,7 @@ namespace ksh::ui
         void cancel();
         bool editing() const { return transaction; }
         void editCell (Location, Cell);
+        void editSourceCell (int pattern, Location, Cell);
         void flush();
         bool poll();
         void refresh();

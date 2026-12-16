@@ -1017,7 +1017,7 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     CHECK_FALSE (help->isVisible());
     CHECK (finish->getBounds() == footer);
     CHECK (finish->getRight() < settings.getX());
-    CHECK (phoneButton (editor, "MIDI").isVisible());
+    CHECK (settings.isVisible());
     juce::Thread::sleep (850);
 
     editor.sync();
@@ -3823,15 +3823,14 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     editor.setSize (850, 390);
     CHECK (record.getX() - pads.getRight() >= padGap);
 
-    // The iPad standalone exposes the same MIDI menu in the full editor footer.
+    // The full iPad editor moves MIDI into Settings.
     openedMidi = false;
     editor.layout.touchTracks = true;
     editor.setCompactViewport (false, 0, 0);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
-    CHECK (midiOutput.isVisible());
-    CHECK (midiOutput.getButtonText() == "MIDI");
-    midiOutput.onClick();
-    CHECK (openedMidi);
+    CHECK_FALSE (midiOutput.isVisible());
+    CHECK (phoneButton (editor, "Settings").isVisible());
+    CHECK_FALSE (openedMidi);
 }
 
 TEST_CASE ("iOS performance pads replace the inspector independently of record arm", "[native-ui][iphone][ipad][track-trigger][render]")

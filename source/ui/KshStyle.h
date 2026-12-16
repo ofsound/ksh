@@ -1014,6 +1014,16 @@ namespace ksh::ui
             {
                 if (insetProjectArtwork || static_cast<bool> (b.getProperties()["insetFooterArtwork"]))
                     r = footerArtworkBounds (r);
+                if (b.isConnectedOnLeft() || b.isConnectedOnRight() || icon == "mainGrid")
+                {
+                    if (b.isConnectedOnLeft()) r.setLeft (0.5f);
+                    if (b.isConnectedOnRight()) r.setRight (static_cast<float> (b.getWidth()) - 0.5f);
+                    paintToolbarSegment (g, r, !b.isConnectedOnLeft(), !b.isConnectedOnRight(), hover || down, b.getToggleState());
+                    const auto hint = b.getProperties()["shortcutHint"].toString();
+                    if (hint.isNotEmpty())
+                        drawShortcutHint (g, hint, r.reduced (5, 3), b.getHeight(), juce::Justification::bottomRight);
+                    return;
+                }
                 footerSurface (g, r, b.getToggleState(), hover || b.hasKeyboardFocus (true), down, b.isEnabled());
                 const auto activity = static_cast<float> (b.getProperties()["midiActivity"]);
                 if (activity > 0.0f)
@@ -1406,15 +1416,31 @@ namespace ksh::ui
                             path.lineTo (12.0f + (corner + arm) * x, 12.0f + corner * y);
                         }
                 }
+                else if (icon == "song")
+                {
+                    g.fillRoundedRectangle (2, 3, 12, 5, 1);
+                    g.fillRoundedRectangle (16, 3, 6, 5, 1);
+                    g.fillRoundedRectangle (2, 10, 7, 5, 1);
+                    g.fillRoundedRectangle (11, 10, 11, 5, 1);
+                    g.fillRoundedRectangle (2, 17, 16, 5, 1);
+                }
+                else if (icon == "mainGrid")
+                {
+                    for (int row = 0; row < 3; ++row)
+                        for (int column = 0; column < 3; ++column)
+                        {
+                            const float x = 2.0f + 7.5f * static_cast<float> (column);
+                            const float y = 2.0f + 7.5f * static_cast<float> (row);
+                            g.fillRoundedRectangle (x, y, 5, 5, 1);
+                        }
+                }
                 else if (icon == "melodic")
                 {
-                    path.addRoundedRectangle (1.5f, 4.0f, 21.0f, 16.0f, 1.8f);
-                    for (const float x : { 8.5f, 15.5f })
-                    {
-                        g.fillRoundedRectangle (x - 2, 4, 4, 10, 0.7f);
-                        path.startNewSubPath (x, 14);
-                        path.lineTo (x, 20);
-                    }
+                    path.addRoundedRectangle (2, 2, 20, 20, 3);
+                    path.startNewSubPath (5, 16);
+                    path.cubicTo (9, 16, 7, 6, 11, 9);
+                    path.cubicTo (14, 12, 13, 18, 17, 8);
+                    g.fillEllipse (14.5f, 5.5f, 5, 5);
                 }
                 else if (icon == "modules")
                 {

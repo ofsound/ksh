@@ -44,12 +44,17 @@ void MelodicSynth::prepare (double sampleRate)
     verb.prepare (rate);
     peakFilter.prepare (rate, 2);
     ladder.prepare (rate, 2);
+    burstDecay = static_cast<float> (std::exp (-1.0 / (rate * 0.024)));
+    for (size_t i = 1; i < brightnessDecay.size(); ++i)
+        brightnessDecay[i] = static_cast<float> (std::exp (-static_cast<double> (i) / (rate * 0.27)));
     for (auto& voice : voices)
     {
+        voice.ladder.prepare (rate, 1);
+        voice.peak.prepare (rate, 1);
         for (auto& mode : voice.modes)
             mode.gain.reset (rate, 0.012);
     }
-    for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room })
+    for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &strike, &bloom, &depth })
         smoother->reset (rate, 0.012);
     reset();
 }
@@ -76,18 +81,35 @@ void MelodicSynth::configure (Voice& voice, bool start)
     if (start || !voice.envelope.isActive() || voice.held)
         voice.envelope.configure (patch, rate);
 
+    if (start) voice.burst = 1;
+    const int modeId = voiceFilter ? (p[P::filter] < 0 ? -1 : 1) * (1 + p[P::filterType]) : 0;
+    if (start || voice.filterMode != modeId)
+    {
+        voice.filterMode = modeId;
+        voice.low = voice.coefficient = voice.increment = 0;
+        voice.filterCountdown = 0;
+        voice.peak.reset();
+        voice.ladder.clear();
+    }
+    if (voiceFilter && p[P::filterType] != 0)
+        voice.ladder.configure (p[P::filterType], p[P::filter], rate, 0.22f + 0.66f * filterQ);
+
     // Four noise-driven complex poles. Sample the spectral envelope at each
     // resonance so moving XY doesn't require a separate FFT for every note.
     const int transpose = 12 * p[P::octaveShift] + p[P::semitones];
     const double fundamental = 440 * std::exp2 ((voice.note + transpose - 69 + static_cast<double> (bend[static_cast<size_t> (voice.channel)])) / 12);
     const double q = 3 * std::exp2 (p[P::resonance] * 0.07);
     constexpr std::array ratios { 1, 2, 3, 6 };
+    const double stretch = p[P::stretch] * 0.01;
+    const double stiffness = 0.075 * stretch * stretch;
     std::array<double, 4> gains {};
     double power = 0;
     for (size_t i = 0; i < ratios.size(); ++i)
     {
         auto& mode = voice.modes[i];
-        const double hz = fundamental * ratios[i];
+        // Stretch only the upper modes, keeping the played pitch fixed.
+        const double ratio = ratios[i];
+        const double hz = fundamental * ratio * std::sqrt ((1 + stiffness * ratio * ratio) / (1 + stiffness));
         const double omega = juce::MathConstants<double>::twoPi * hz / rate;
         const double radius = std::exp (-omega / (2 * q));
         mode.cosine = static_cast<float> (radius * std::cos (omega));
@@ -106,7 +128,9 @@ void MelodicSynth::configure (Voice& voice, bool start)
         {
             // A short initial impulse gets high-Q modes ringing immediately.
             mode.real = std::max (0.0f, 1.25f - 0.05f * static_cast<float> (p[P::attack]));
+            mode.real += 0.009f * static_cast<float> (p[P::strike]);
             mode.imag = 0;
+            mode.brightness = 1;
             mode.gain.setCurrentAndTargetValue (target);
         }
         else
@@ -166,10 +190,36 @@ void MelodicSynth::event (int channel, int type, int note, int value)
     }
 }
 
+float MelodicSynth::filterVoice (Voice& voice, float sample, float octaves)
+{
+    // Each note owns its filter state. Update frequency every eight samples,
+    // interpolating the Classic pole between updates. Ladder smooths internally.
+    if (voice.filterCountdown == 0)
+    {
+        const float hz = std::clamp (cutoffHz * std::exp2 (octaves), 20.0f, static_cast<float> (rate * 0.45));
+        if (std::abs (voice.filterMode) > 1)
+            voice.ladder.moveCutoff (hz);
+        else
+        {
+            const auto target = static_cast<float> (1 - std::exp (-juce::MathConstants<double>::twoPi * hz / rate));
+            if (voice.coefficient <= 0) voice.coefficient = target;
+            voice.increment = (target - voice.coefficient) * 0.125f;
+            voice.peak.configure (rate, hz, filterQ);
+        }
+        voice.filterCountdown = 8;
+    }
+    --voice.filterCountdown;
+    if (std::abs (voice.filterMode) > 1)
+        return voice.ladder.mono (sample);
+    voice.coefficient += voice.increment;
+    voice.low += voice.coefficient * (sample - voice.low);
+    return voice.peak.process (0, voice.filterMode < 0 ? voice.low : sample - voice.low);
+}
+
 MelodicSynth::Stereo MelodicSynth::effects (Stereo sample, size_t lag)
 {
     const float lp = lowPass.getNextValue(), hp = highPass.getNextValue();
-    if (!ladder.stereo (sample))
+    if (!voiceFilter && !ladder.stereo (sample))
     {
         for (size_t i = 0; i < 2; ++i)
         {
@@ -205,18 +255,25 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         {
             return static_cast<float> (1 - std::exp (-juce::MathConstants<double>::twoPi * hz / rate));
         };
-        const float resonance = static_cast<float> (patch.values[P::filterResonance]) / 4;
-        const bool useLadder = ladder.configure (patch.values[P::filterType], patch.values[P::filter], rate, 0.22f + 0.66f * resonance);
-        if (useLadder) low = bass = {};
-        const double tone = useLadder ? 0 : patch.values[P::filter] * 0.01;
+        strike.setTargetValue (static_cast<float> (patch.values[P::strike]) * 0.01f);
+        bloom.setTargetValue (static_cast<float> (patch.values[P::bloom]) * 0.01f);
+        depth.setTargetValue (static_cast<float> (patch.values[P::filterEnv]) * 0.05f);
+        filterQ = static_cast<float> (patch.values[P::filterResonance]) * 0.01f;
+        const int toneValue = patch.values[P::filter];
+        const double tone = toneValue * 0.01;
         const double cutoff = tone < 0 ? 20000 * std::pow (0.003, -tone) : 25 * std::pow (600.0, tone);
-        peakFilter.configure (rate, cutoff, !useLadder && patch.values[P::filter] != 0 ? resonance : 0.0f);
-        lowPass.setTargetValue (tone < 0 ? coefficient (cutoff) : 1.0f);
-        highPass.setTargetValue (tone > 0 ? coefficient (cutoff) : 0.0f);
+        cutoffHz = static_cast<float> (cutoff);
+        voiceFilter = toneValue != 0 && patch.values[P::filterEnv] != 0;
+        const bool useLadder = ladder.configure (patch.values[P::filterType], voiceFilter ? 0 : toneValue, rate, 0.22f + 0.66f * filterQ);
+        if (useLadder || voiceFilter) low = bass = {};
+        const bool classic = !voiceFilter && !useLadder;
+        peakFilter.configure (rate, cutoff, classic && toneValue != 0 ? filterQ : 0.0f);
+        lowPass.setTargetValue (classic && tone < 0 ? coefficient (cutoff) : 1.0f);
+        highPass.setTargetValue (classic && tone > 0 ? coefficient (cutoff) : 0.0f);
         room.setTargetValue (static_cast<float> (patch.values[P::reverb]) * 0.01f);
         delay.setSend (static_cast<float> (patch.values[P::delay]) * 0.01f);
         if (!active)
-            for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room })
+            for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &strike, &bloom, &depth })
                 smoother->setCurrentAndTargetValue (smoother->getTargetValue());
         for (auto& voice : voices)
             if (voice.envelope.isActive())
@@ -245,23 +302,39 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                 playing[count++] = &voice;
         for (; position < end; ++position)
         {
+            const float impact = strike.getNextValue();
+            const float motion = bloom.getNextValue();
+            const float sweep = depth.getNextValue();
             float mid = 0, side = 0;
             for (size_t i = 0; i < count; ++i)
             {
                 auto& voice = *playing[i];
                 float signal = 0;
-                for (auto& mode : voice.modes)
+                const float feed = 1.0f - impact * (1.0f - voice.burst);
+                voice.burst *= burstDecay;
+                for (size_t partial = 0; partial < voice.modes.size(); ++partial)
                 {
+                    auto& mode = voice.modes[partial];
                     random ^= random << 13;
                     random ^= random >> 17;
                     random ^= random << 5;
                     const float noise = static_cast<float> (random) * (2.0f / 4294967296.0f) - 1;
-                    const float real = mode.cosine * mode.real - mode.sine * mode.imag + noise * mode.excitation;
+                    const float real = mode.cosine * mode.real - mode.sine * mode.imag + noise * mode.excitation * feed;
                     mode.imag = mode.sine * mode.real + mode.cosine * mode.imag;
                     mode.real = real;
-                    signal += mode.imag * mode.gain.getNextValue();
+                    float gain = mode.gain.getNextValue();
+                    if (partial != 0)
+                    {
+                        // Negative Bloom damps overtones. Positive Bloom lets them build.
+                        gain *= motion < 0 ? 1 + motion * (1 - mode.brightness) : 1 - motion * mode.brightness;
+                        mode.brightness *= brightnessDecay[partial];
+                    }
+                    signal += mode.imag * gain;
                 }
-                signal *= voice.velocity * voice.envelope.getNextSample();
+                const float envelope = voice.envelope.getNextSample();
+                if (voiceFilter)
+                    signal = filterVoice (voice, signal, sweep * envelope);
+                signal *= voice.velocity * envelope;
                 mid += signal;
                 side += signal * voice.pan;
             }

@@ -135,6 +135,85 @@ namespace ksh::ui
         juce::Viewport viewport;
         int count = 0;
 
+        juce::TextButton recordLocks { "P-Lock" };
+        int shownStep = -1;
+        std::array<SoundLocks, Constants::maxChannels> heldLocks {};
+        int heldSource = -1;
+
+        struct LockPosition
+        {
+            int source;
+            int globalStep;
+            PlaybackPageLoop loop;
+        };
+
+        LockPosition lockPosition() const
+        {
+            const auto& state = controller.state.playback;
+            const auto& processor = controller.processor;
+            const int global = processor.getGlobalStepForUi();
+            if (state.song.enabled)
+            {
+                const auto pos = state.timeline.at (state.song, global);
+                return { pos.source, pos.step, {} };
+            }
+            return { controller.source(), global, processor.getPlaybackPageLoop() };
+        }
+
+        void writeLocks()
+        {
+            if (!recordLocks.getToggleState() || heldSource < 0 || controller.source() != heldSource
+                || !controller.editing() || controller.state.documentEpoch != controller.processor.getUiBridge().getDocumentEpoch())
+                return;
+            if (controller.processor.getCurrentStepForUi() <= 0) return;
+            const auto position = lockPosition();
+            if (position.source < 0) return;
+            for (size_t i = 0; i < heldLocks.size(); ++i)
+            {
+                if (heldLocks[i] == SoundLocks {} || !strips[i].isVisible()) continue;
+                const int ch = static_cast<int> (i);
+                const Location pos { ch, soundLockStep (controller.state.playback, ch, position.globalStep, position.source, position.loop) };
+                if (!pos.valid()) continue;
+                auto cell = controller.state.playback.sources[static_cast<size_t> (position.source)][i][static_cast<size_t> (pos.step)];
+                for (size_t j = 0; j < heldLocks[i].size(); ++j)
+                    if (heldLocks[i][j]) cell.soundLocks[j] = heldLocks[i][j];
+                controller.editSourceCell (position.source, pos, cell);
+            }
+            controller.flush();
+        }
+
+        bool capture (const nlohmann::json& edits)
+        {
+            if (!recordLocks.getToggleState() || controller.processor.getCurrentStepForUi() <= 0 || controller.source() < 0)
+                return false;
+            const bool single = !controller.editing();
+            if (single) controller.begin ("Record parameter locks");
+            if (heldSource < 0) heldSource = controller.source();
+            for (const auto& edit : edits)
+            {
+                const int control = edit[1].get<int>();
+                for (size_t i = 0; i < TrackSound::lanes.size(); ++i)
+                {
+                    const auto& lane = TrackSound::lanes[i];
+                    if (control == lane.control)
+                        heldLocks[edit[0].get<size_t>() - 1][i] = lane.encode (edit[2].get<int>());
+                }
+            }
+            writeLocks();
+            if (single) finishCapture();
+            else
+                for (size_t i = 0; i < strips.size(); ++i)
+                    if (heldLocks[i] != SoundLocks {} && strips[i].isVisible()) syncDials (i);
+            return true;
+        }
+
+        void finishCapture()
+        {
+            heldLocks = {};
+            heldSource = -1;
+            controller.commit();
+        }
+
         GestureButton select { "Select" };
         juce::TextButton deselect { "Deselect" }, undo, redo;
 
@@ -214,8 +293,10 @@ namespace ksh::ui
             const int side = header.getHeight();
             undo.setBounds (header.removeFromLeft (side));
             redo.setBounds (header.removeFromLeft (side - 1).withTrimmedLeft (-1));
+            header.removeFromLeft (6);
+            recordLocks.setBounds (header.removeFromLeft (84));
             const auto space = header.withTrimmedLeft (80).withTrimmedRight (64);
-            const int width = std::min (space.getWidth(), Layout::fullGridStart - Layout::loopEdgeSpace);
+            const int width = std::clamp (space.getWidth(), 0, Layout::fullGridStart - Layout::loopEdgeSpace);
             master.setBounds (std::max (space.getX(), (getWidth() - width) / 2), space.getY(), width, space.getHeight());
             repaint (0, 0, getWidth(), header.getBottom());
         }
@@ -413,6 +494,8 @@ namespace ksh::ui
                 {
                     if (any())
                         clear();
+                    if (parameter == control && control != TrackSound::module && rack.capture ({{ track + 1, control, value }}))
+                        return;
                     editor.command ("channel_sound", { track + 1, control, value }, "Change sound");
                     return;
                 }
@@ -438,6 +521,7 @@ namespace ksh::ui
                     const auto next = std::clamp (t.initial + delta * range (*t.dial), t.dial->getMinimum(), t.dial->getMaximum());
                     edits.push_back ({ t.track + 1, static_cast<int> (t.dial->control), juce::roundToInt (next) });
                 }
+                if (parameter == control && rack.capture (edits)) return;
                 editor.command ("channel_sound_group", edits, "Adjust selected controls");
             }
         } selection { *this };
@@ -449,7 +533,7 @@ namespace ksh::ui
             dial.wheelController = &controller;
             dial.setViewportIgnoreDragFlag (true);
             dial.onDragStart = [this] { controller.begin (selection.any() ? "Adjust selected controls" : "Adjust sound"); };
-            dial.onDragEnd = [this] { controller.commit(); };
+            dial.onDragEnd = [this] { finishCapture(); };
             dial.onValueChange = [this, &dial, track]
             {
                 selection.change (track, dial.control, juce::roundToInt (dial.getValue()));
@@ -489,6 +573,11 @@ namespace ksh::ui
             redo.onClick = [this] { controller.redo(); };
             addAndMakeVisible (viewport);
             addAndMakeVisible (master);
+            addAndMakeVisible (recordLocks);
+            recordLocks.setTitle ("Record parameter locks");
+            recordLocks.setTooltip ("While playing, turn a dial to overwrite its lane until release.");
+            recordLocks.setClickingTogglesState (true);
+            recordLocks.setColour (juce::TextButton::buttonOnColourId, Palette::recording);
             addAndMakeVisible (select);
             addChildComponent (deselect);
             deselect.setTitle ("Deselect module controls");
@@ -617,6 +706,8 @@ namespace ksh::ui
             if (!isVisible())
             {
                 finishSweep (true);
+                if (heldSource >= 0) finishCapture();
+                recordLocks.setToggleState (false, juce::dontSendNotification);
                 selection.clear();
             }
             if (onVisibility)
@@ -638,10 +729,36 @@ namespace ksh::ui
         {
             if (!isVisible())
                 return;
+            const int step = controller.processor.getCurrentStepForUi() > 0 ? controller.processor.getGlobalStepForUi() : -1;
+            if (shownStep != step)
+            {
+                shownStep = step;
+                writeLocks();
+                for (size_t i = 0; i < strips.size(); ++i)
+                    if (strips[i].isVisible()) syncDials (i);
+            }
             master.update (controller.processor.takeMasterPeaks());
             for (size_t i = 0; i < strips.size(); ++i)
                 if (strips[i].isVisible())
                     strips[i].update (controller.processor.takeSoundActivity (i));
+        }
+
+        void syncDials (size_t i)
+        {
+            auto& strip = strips[i];
+            auto sound = controller.state.playback.channels[i].sound;
+            const auto position = lockPosition();
+            if (position.source >= 0 && controller.processor.getCurrentStepForUi() > 0)
+            {
+                const auto& state = controller.state.playback;
+                const int step = soundLockStep (state, static_cast<int> (i), position.globalStep, position.source, position.loop);
+                if (step >= 0)
+                    sound.applyLocks (state.sources[static_cast<size_t> (position.source)][i][static_cast<size_t> (step)].soundLocks);
+            }
+            sound.applyLocks (heldLocks[i]);
+            strip.panel->sync (sound, strip.pan.accent);
+            strip.level.setValue (sound.level, juce::dontSendNotification);
+            strip.pan.setValue (sound.balance, juce::dontSendNotification);
         }
 
         void sync()
@@ -649,6 +766,14 @@ namespace ksh::ui
             if (sweep && (sweep->source != controller.source() || sweep->epoch != controller.state.documentEpoch
                           || sweep->live != grid.isMuteMode() || (!sweep->live && !controller.editing())))
                 finishSweep (true);
+            if (!controller.editing() || heldSource != controller.source() || selection.epoch != controller.state.documentEpoch)
+            {
+                heldSource = -1;
+                heldLocks = {};
+            }
+            recordLocks.setEnabled (controller.source() >= 0 && !grid.isMuteMode());
+            if (!recordLocks.isEnabled() || selection.epoch != controller.state.documentEpoch)
+                recordLocks.setToggleState (false, juce::dontSendNotification);
             undo.setEnabled (!grid.isMuteMode() && !sweep && controller.canUndo());
             redo.setEnabled (!grid.isMuteMode() && !sweep && controller.canRedo());
             const auto& state = controller.state.playback;
@@ -680,9 +805,7 @@ namespace ksh::ui
                     controller.processor.takeSoundActivity (i);
                     strip.pulse = {};
                 }
-                strip.panel->sync (sound, strip.pan.accent);
-                strip.level.setValue (sound.level, juce::dontSendNotification);
-                strip.pan.setValue (sound.balance, juce::dontSendNotification);
+                syncDials (i);
             }
             selection.sync();
             resized();

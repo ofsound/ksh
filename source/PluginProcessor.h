@@ -172,6 +172,7 @@ public:
         return requested == 0 ? 100 : requested;
     }
     void setProjectUiScalePercent (int uiScalePercent);
+    ksh::PlaybackPageLoop getPlaybackPageLoop() const noexcept { return playbackPageLoop.load (std::memory_order_relaxed); }
     void setPlaybackPageLoop (ksh::PlaybackPageLoop loop) noexcept { playbackPageLoop.store (loop, std::memory_order_relaxed); }
     void setPerformanceStepMutes (const ksh::PerformanceStepMutes& mutes) { performanceStepMutes.publish (mutes); }
     void setPatternRecordingEnabled (bool shouldRecord, int source);

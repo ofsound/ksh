@@ -40,6 +40,8 @@ public:
         return true;
     }
 
+    void moveCutoff (float hz) { setCutoffFrequencyHz (hz); }
+
     float mono (float sample)
     {
         updateSmoothers();

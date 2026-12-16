@@ -147,7 +147,7 @@ void SoundEngine::Block::mixUntil (int end)
             const auto index = static_cast<size_t> (i);
             auto& strip = synth.strips[index];
             if (strip.module >= 0)
-                strip.render (output, position, frames, state.channels[index].sound, synth.preparedSampleRate, tempo, activity[index]);
+                strip.render (output, position, frames, patchFor (index), synth.preparedSampleRate, tempo, activity[index]);
         }
 
     position = end;
@@ -187,13 +187,23 @@ SoundEngine::Block::Block (SoundEngine& owner, juce::AudioBuffer<float>& buffer,
         }
 }
 
-void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity)
+void SoundEngine::Block::setLocks (size_t track, int sampleOffset, const SoundLocks& locks)
+{
+    mixUntil (sampleOffset);
+    locked[track] = locks != SoundLocks {};
+    if (!locked[track]) return;
+    sounds[track] = state.channels[track].sound;
+    sounds[track].applyLocks (locks);
+}
+
+void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity, const SoundLocks* origin)
 {
     if (!synth.strips)
         return;
     mixUntil (sampleOffset);
     const auto index = static_cast<size_t> (track);
-    const auto& sound = state.channels[index].sound;
+    auto sound = state.channels[index].sound;
+    if (origin != nullptr) sound.applyLocks (*origin);
     auto& strip = synth.strips[index];
     activity[index].noteOn = true;
     strip.module = sound.selected;

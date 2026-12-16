@@ -97,7 +97,7 @@ inline void from_json (const nlohmann::json& json, Cell& cell)
     }
 
     if (json.contains ("source"))
-        cell.source = json["source"].get<int>();
+        cell.source = static_cast<int8_t> (clampInt (json["source"].get<int>(), -1, Constants::sourceCount - 1));
 
     cell = cloneCell (cell);
 }

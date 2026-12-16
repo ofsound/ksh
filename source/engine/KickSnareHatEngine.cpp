@@ -148,6 +148,7 @@ EngineStateSnapshot KickSnareHatEngine::stateSnapshot() const
     snapshot.swingSubdivisionIndex = swingSubdivisionIndex;
     snapshot.velocityHumanize = velocityHumanize;
     snapshot.timingHumanize = timingHumanize;
+    snapshot.song = song;
     snapshot.melodic = melodic;
     snapshot.deviceActive = deviceActive;
     snapshot.currentStep = currentStep;
@@ -432,6 +433,13 @@ void KickSnareHatEngine::setTimingHumanize (int amount)
     status ([&] { return "timing_humanize " + std::to_string (timingHumanize); });
 }
 
+void KickSnareHatEngine::setSong (const Song& arrangement)
+{
+    song = arrangement;
+    ++playbackSnapshotVersion_;
+    status ([] { return std::string { "song" }; });
+}
+
 void KickSnareHatEngine::setMelodic (MelodicSettings settings)
 {
     melodic = settings;
@@ -544,7 +552,7 @@ Cell KickSnareHatEngine::generatedCellFromSource (int source, int channel, int s
     {
         Cell cell = defaultCell();
         cell.source = Constants::mutedStaticSource;
-        cell.sourceStep = mod (step, stepCount);
+        cell.sourceStep = static_cast<int8_t> (mod (step, stepCount));
         return cell;
     }
 
@@ -569,8 +577,8 @@ Cell KickSnareHatEngine::generatedCellFromSource (int source, int channel, int s
         cell = cloneCell (sources[static_cast<size_t> (source)][static_cast<size_t> (channel)][static_cast<size_t> (sourceStep)]);
     }
 
-    cell.source = source;
-    cell.sourceStep = sourceStep;
+    cell.source = static_cast<int8_t> (source);
+    cell.sourceStep = static_cast<int8_t> (sourceStep);
     return cell;
 }
 
@@ -678,7 +686,7 @@ void KickSnareHatEngine::setCell (int source, int channel, int step, const Cell&
     const auto sourceStep = cell.sourceStep;
     cell = cloneCell (value);
     cell.source = sourceIndex;
-    cell.sourceStep = sourceStep;
+    cell.sourceStep = static_cast<int8_t> (sourceStep);
     refreshGeneratedCellsForSourceEdit (source, channel, step);
 }
 
@@ -1171,6 +1179,7 @@ void KickSnareHatEngine::fillDocumentSettings (DocumentSettings& settings) const
     settings.swingSubdivisionIndex = swingSubdivisionIndex;
     settings.velocityHumanize = velocityHumanize;
     settings.timingHumanize = timingHumanize;
+    settings.song = song;
     settings.melodic = melodic;
     settings.deviceActive = deviceActive;
     settings.channels = channels;
@@ -1201,6 +1210,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     nlohmann::json ccValues = nlohmann::json::array();
     nlohmann::json ccGlides = nlohmann::json::array();
     nlohmann::json splitCcValues = nlohmann::json::array();
+    auto locks = nlohmann::json::array();
     auto soundTracks = nlohmann::json::array();
     nlohmann::json ccTracks = nlohmann::json::array();
     nlohmann::json channelsOut = nlohmann::json::array();
@@ -1215,6 +1225,10 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
             for (int step = 0; step < Constants::maxSteps; ++step)
             {
                 const auto& cell = patterns[static_cast<size_t> (source)][static_cast<size_t> (channel)][static_cast<size_t> (step)];
+
+                for (size_t i = 0; i < cell.soundLocks.size(); ++i)
+                    if (cell.soundLocks[i] != 0)
+                        locks.push_back ({ source, channel, step, i, cell.soundLocks[i] });
 
                 // Keep the existing v1 cell tracks unambiguous with the historical
                 // ten-field cycle-offset layout. Nudge is an optional sparse extension.
@@ -1368,12 +1382,16 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
         state["cellSpans"] = std::move (spans);
     if (! splitGates.empty())
         state["splitGates"] = std::move (splitGates);
+    if (settingsIn.song.count > 0)
+        state["song"] = settingsIn.song.json();
     if (settingsIn.melodic != MelodicSettings {})
         state["melodic"] = settingsIn.melodic.json();
     if (!soundTracks.empty())
         state["soundRows"] = std::move (soundTracks);
     if (! ccTracks.empty())
         state["ccRows"] = std::move (ccTracks);
+    if (!locks.empty())
+        state["soundLocks"] = std::move (locks);
     if (! ccValues.empty())
         state["ccValues"] = std::move (ccValues);
     if (! ccGlides.empty())
@@ -1385,7 +1403,8 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
 
 bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
 {
-    if (! persistenceJsonLooksValid (state) || (state.contains ("melodic") && !MelodicSettings::parse (state["melodic"])))
+    if (! persistenceJsonLooksValid (state) || (state.contains ("song") && !Song::parse (state["song"]))
+        || (state.contains ("melodic") && !MelodicSettings::parse (state["melodic"])))
         return false;
 
     const auto keyIs = [&state] (const char* key, bool (nlohmann::json::*predicate)() const noexcept)
@@ -1457,6 +1476,20 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
                 || (entry.size() >= 32 && (entry[31] < 0 || entry[31] > 2))
                 || ! std::all_of (entry.begin(), entry.end(), [] (const auto& value) { return value.is_number_integer(); }))
                 return false;
+    }
+
+    if (const auto entries = state.find ("soundLocks"); entries != state.end())
+    {
+        if (!entries->is_array()) return false;
+        for (const auto& e : *entries)
+        {
+            if (!e.is_array() || e.size() != 5 || !std::all_of (e.begin(), e.end(), [] (const auto& v) { return v.is_number_integer(); })
+                || e[0] < 0 || e[0] >= Constants::sourceCount || e[1] < 0 || e[1] >= Constants::maxChannels
+                || e[2] < 0 || e[2] >= Constants::maxSteps || e[3] < 0 || e[3] >= TrackSound::lanes.size())
+                return false;
+            const auto& lane = TrackSound::lanes[e[3].get<size_t>()];
+            if (e[4] < 1 || e[4] > lane.high - lane.low + 1) return false;
+        }
     }
 
     if (const auto entries = state.find ("splitGates"); entries != state.end())
@@ -1531,6 +1564,7 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
     velocityHumanize = clampInt (state["velocityHumanize"].get<int>(), 0, 100);
     timingHumanize = clampInt (state["timingHumanize"].get<int>(), 0, 100);
 
+    song = state.contains ("song") ? *Song::parse (state["song"]) : Song {};
     melodic = state.contains ("melodic") ? *MelodicSettings::parse (state["melodic"]) : MelodicSettings {};
     if (state["deviceActive"].is_boolean())
         deviceActive = state["deviceActive"].get<bool>();
@@ -1815,6 +1849,10 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                 sources[static_cast<size_t> (source)][static_cast<size_t> (channel)][static_cast<size_t> (step)].*field = clampInt (entry[3].get<int>(), minimum, maximum);
         }
     }
+
+    if (const auto entries = state.find ("soundLocks"); entries != state.end())
+        for (const auto& e : *entries)
+            sources[e[0].get<size_t>()][e[1].get<size_t>()][e[2].get<size_t>()].soundLocks[e[3].get<size_t>()] = e[4].get<uint8_t>();
 
     if (const auto entries = state.find ("splitGates"); entries != state.end())
         for (const auto& entry : *entries)

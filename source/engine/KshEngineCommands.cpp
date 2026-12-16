@@ -223,6 +223,16 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
         return true;
     }
 
+    if (selector == "song")
+    {
+        if (const auto song = Song::parse (args))
+        {
+            engine.setSong (*song);
+            return true;
+        }
+        return false;
+    }
+
     if (selector == "melodic")
     {
         if (const auto settings = MelodicSettings::parse (args))

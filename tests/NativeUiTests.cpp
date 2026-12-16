@@ -7517,8 +7517,18 @@ TEST_CASE ("Standalone MIDI destination is reachable in full and compact layouts
         if (child->getTitle() == "MIDI settings")
             output = dynamic_cast<juce::TextButton*> (child);
     REQUIRE (output != nullptr);
-    CHECK (output->isVisible() == standalone);
-    if (standalone)
+    CHECK (output->isVisible() == (standalone && compact));
+    if (standalone && !compact)
+    {
+        auto* gear = chooserButton (editor, "Settings");
+        REQUIRE (gear != nullptr);
+        CHECK (gear->isVisible());
+        CHECK (gear->getTooltip().contains (destination));
+        destination = "USB MIDI";
+        editor.sync();
+        CHECK (gear->getTooltip().contains (destination));
+    }
+    if (standalone && compact)
     {
         CHECK (editor.getLocalBounds().contains (output->getBounds()));
         CHECK (output->getHeight() >= 32);
@@ -7799,7 +7809,15 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     }
     // The standalone starter kit has only Sound tracks. The plug-in fixture starts with Notes.
     CHECK (std::ranges::any_of (footer, [] (auto* button) { return button->getTitle() == "Melodic"; }) == !standalone);
-    REQUIRE (footer.size() == (standalone ? 5 : 3));
+    REQUIRE (footer.size() == (standalone ? 6 : 5));
+    CHECK (editor.keyPressed (juce::KeyPress ('2')) == standalone);
+    if (standalone)
+    {
+        CHECK (std::ranges::any_of (footer, [] (auto* b) { return b->getTitle() == "Sound modules" && dynamic_cast<juce::Button*> (b)->getToggleState(); }));
+        CHECK (editor.keyPressed (juce::KeyPress ('3')));
+        CHECK_FALSE (editor.keyPressed (juce::KeyPress ('4')));
+        CHECK (editor.keyPressed (juce::KeyPress ('1')));
+    }
     std::sort (footer.begin(), footer.end(), [] (auto* a, auto* b) { return a->getX() < b->getX(); });
     CHECK (footerArtworkBounds (footer.back()->getBounds().toFloat()).toNearestInt().getRight() == editor.getWidth() - Layout::outerGutter);
     for (size_t i = 1; i < footer.size(); ++i)
@@ -7816,9 +7834,10 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         CHECK (image.getPixelAt (x, bounds.getY() + 2) == backdrop.getPixelAt (x, bounds.getY() + 2));
         CHECK (image.getPixelAt (x, bounds.getY() + 10) != backdrop.getPixelAt (x, bounds.getY() + 10));
         CHECK (image.getPixelAt (x, bounds.getBottom() - 3) == backdrop.getPixelAt (x, bounds.getBottom() - 3));
-        CHECK (image.getPixelAt (bounds.getX() + 4, bounds.getCentreY()) == backdrop.getPixelAt (bounds.getX() + 4, bounds.getCentreY()));
+        const auto* segment = dynamic_cast<juce::Button*> (child);
+        CHECK ((image.getPixelAt (bounds.getX() + 4, bounds.getCentreY()) != backdrop.getPixelAt (bounds.getX() + 4, bounds.getCentreY())) == (segment && segment->isConnectedOnLeft()));
         CHECK (image.getPixelAt (bounds.getX() + 7, bounds.getCentreY()) != backdrop.getPixelAt (bounds.getX() + 7, bounds.getCentreY()));
-        CHECK (image.getPixelAt (bounds.getRight() - 5, bounds.getCentreY()) == backdrop.getPixelAt (bounds.getRight() - 5, bounds.getCentreY()));
+        CHECK ((image.getPixelAt (bounds.getRight() - 5, bounds.getCentreY()) != backdrop.getPixelAt (bounds.getRight() - 5, bounds.getCentreY())) == (segment && segment->isConnectedOnRight()));
         CHECK (image.getPixelAt (bounds.getRight() - 8, bounds.getCentreY()) != backdrop.getPixelAt (bounds.getRight() - 8, bounds.getCentreY()));
     }
     REQUIRE (swingEye != nullptr);
@@ -8687,15 +8706,18 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     auto* mixer = chooserButton (editor, "Sound modules");
     REQUIRE (mixer != nullptr);
     CHECK (editor.getComponentAt (mixer->getBounds().getCentre()) == mixer);
-    auto* midi = chooserButton (editor, "MIDI settings");
-    REQUIRE (midi != nullptr);
-    CHECK (mixer->getX() >= midi->getRight());
+    CHECK (chooserButton (editor, "MIDI settings") == nullptr);
     mixer->onClick();
     REQUIRE (moduleView->isVisible());
     CHECK_FALSE (chooser->isVisible());
     REQUIRE (editor.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)));
     CHECK_FALSE (processor.isStandaloneTransportPlaying());
     mixer->onClick();
+    CHECK (moduleView->isVisible());
+    auto* gridButton = chooserButton (editor, "Grid");
+    REQUIRE (gridButton);
+    gridButton->onClick();
+    CHECK (gridButton->getToggleState());
     CHECK_FALSE (moduleView->isVisible());
     CHECK_FALSE (mixer->getToggleState());
     editor.controller.command ("channel_sound", { 16, 0, 2 }, "Add hat");
@@ -8715,6 +8737,13 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (melodic->getToggleState());
     CHECK (editor.getComponentAt (melodic->getBounds().getCentre()) == melodic);
     melodic->onClick();
+    CHECK (melodic->getToggleState());
+    CHECK (editor.keyPressed (juce::KeyPress ('1')));
+    CHECK (gridButton->getToggleState());
+    CHECK_FALSE (moduleView->isVisible());
+    CHECK (editor.keyPressed (juce::KeyPress ('2')));
+    CHECK (melodic->getToggleState());
+    CHECK (editor.keyPressed (juce::KeyPress ('3')));
     CHECK_FALSE (melodic->getToggleState());
     CHECK (moduleView->isVisible());
     CHECK (toggle->getToggleState());
@@ -9215,7 +9244,7 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         {
             REQUIRE (dial->chooseResonance);
             dial->chooseResonance (4);
-            CHECK (patch.values[P::filterResonance] == 4);
+            CHECK (patch.values[P::filterResonance] == 100);
             CHECK (patch.values[P::resonance] == before.patch.values[P::resonance]);
             editor.controller.undo();
             view->sync();
@@ -9246,4 +9275,181 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     }
     view->setVisible (false);
     CHECK_FALSE (processor.isMelodicSolo());
+}
+
+namespace
+{
+    void captureMainView (NativeEditor& editor, const char* filename)
+    {
+        const auto dir = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
+        if (dir.isEmpty()) return;
+        auto stream = juce::File (dir).getChildFile (filename).createOutputStream();
+        REQUIRE (stream);
+        REQUIRE (stream->setPosition (0));
+        REQUIRE (stream->truncate().wasOk());
+        REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds(), true, 0.78f), *stream));
+    }
+}
+
+TEST_CASE ("Song footer supports append, reorder, undo and switching back to Grid", "[native-ui][song]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    for (int step = 1; step <= 16; step += 2)
+    {
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1 + step % 3, step, 1, 100 }));
+        REQUIRE (processor.dispatchUiEngineCommand ("cell", { 16, 6, step, 1, 100 }));
+    }
+    NativeEditor editor (processor);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    int position = 0;
+    for (const auto& title : { "Grid", "Sound modules", "Song" })
+    {
+        auto* button = chooserButton (editor, title);
+        REQUIRE (button != nullptr);
+        CHECK (button->getProperties()["shortcutHint"].toString() == juce::String (++position));
+    }
+    REQUIRE (editor.keyPressed (juce::KeyPress ('3')));
+    SongView* view = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* v = dynamic_cast<SongView*> (child)) view = v;
+    REQUIRE (view);
+    REQUIRE (view->isVisible());
+    const auto& song = editor.controller.state.playback.song;
+    const int left = juce::ModifierKeys::leftButtonModifier;
+    for (const auto x : { 35.0f, static_cast<float> (view->getWidth() - 35) })
+    {
+        const juce::Point<float> pos { x, 74 };
+        view->mouseDown (gridEvent (*view, pos, pos, left));
+        view->mouseUp (gridEvent (*view, pos, pos, 0));
+    }
+    REQUIRE (song.count == 2);
+    CHECK (song.enabled);
+    CHECK (song.blocks[1].source == 15);
+    captureMainView (editor, "arrangement.png");
+    const juce::Point<float> start { 200, 185 }, end { 30, 185 };
+    view->mouseDown (gridEvent (*view, start, start, juce::ModifierKeys::rightButtonModifier));
+    auto* duplicate = chooserButton (editor, "Duplicate");
+    REQUIRE (duplicate);
+    captureMainView (editor, "song-options.png");
+    duplicate->onClick();
+    CHECK (song.count == 3);
+    editor.controller.undo();
+    REQUIRE (song.count == 2);
+    view->mouseDown (gridEvent (*view, start, start, left));
+    view->mouseDrag (gridEvent (*view, end, start, left, true));
+    view->mouseUp (gridEvent (*view, end, start, 0, true));
+    CHECK (song.blocks[0].source == 15);
+    editor.controller.undo();
+    CHECK (song.blocks[0].source == 0);
+    CHECK (editor.keyPressed (juce::KeyPress ('1')));
+    CHECK_FALSE (view->isVisible());
+    CHECK (song.enabled);
+}
+
+TEST_CASE ("Sound lanes draw over empty steps and open the pencil without touching hits", "[native-ui][locks]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    auto& controller = editor.controller;
+    auto* picker = chooserButton (*grid, "Parameter locks track 1");
+    REQUIRE (picker);
+    picker->onClick();
+    auto* filter = chooserButton (grid->choicePanel, "Filter");
+    REQUIRE (filter);
+    captureMainView (editor, "lock-options.png");
+    filter->onClick();
+    CHECK_FALSE (grid->choicePanel.isVisible());
+    const auto start = grid->layout.cell ({ 0, 1 }).getCentre();
+    const auto end = grid->layout.cell ({ 0, 5 }).getCentre();
+    const int left = juce::ModifierKeys::leftButtonModifier;
+    const auto before = controller.cell ({ 0, 1 });
+    grid->mouseDown (gridEvent (*grid, start, start, left));
+    grid->mouseDrag (gridEvent (*grid, end, start, left, true));
+    grid->mouseUp (gridEvent (*grid, end, start, 0, true));
+    for (int step = 1; step <= 5; ++step)
+        CHECK (controller.cell ({ 0, step }).soundLocks[3] == 101);
+    CHECK (controller.cell ({ 0, 1 }).enabled == before.enabled);
+    captureMainView (editor, "locks.png");
+    controller.undo();
+    CHECK (controller.cell ({ 0, 1 }) == before);
+    auto* pencil = chooserButton (*grid, "Draw Filter track 1");
+    REQUIRE (pencil);
+    pencil->onClick();
+    const auto box = grid->velocityDrawingBounds();
+    REQUIRE_FALSE (box.isEmpty());
+    const juce::Point<float> point { start.x, box.getY() + 1 };
+    grid->mouseDown (gridEvent (*grid, point, point, left));
+    grid->mouseUp (gridEvent (*grid, point, point, 0));
+    grid->finishVelocityDrawing();
+    CHECK (controller.cell ({ 0, 1 }).soundLocks[3] == 201);
+    CHECK (controller.cell ({ 0, 1 }).enabled == before.enabled);
+}
+
+TEST_CASE ("Compact parameter menu survives a refresh and cancels without edits", "[native-ui][locks]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.setCompactViewport (true, 814, 390);
+    editor.setSize (814, 390);
+    editor.setVisible (true);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    auto* picker = chooserButton (*grid, "Parameter locks track 1");
+    REQUIRE (picker);
+    const auto before = processor.editorDocument();
+    picker->onClick();
+    editor.sync();
+    REQUIRE (grid->choicePanel.isVisible());
+    captureMainView (editor, "lock-options-phone.png");
+    CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    CHECK_FALSE (grid->choicePanel.isVisible());
+    CHECK (processor.editorDocument() == before);
+}
+
+TEST_CASE ("Rack P-Lock overwrites one dial independently of the base patch", "[native-ui][locks]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    processor.prepareToPlay (48000, 512);
+    NativeEditor editor (processor);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    REQUIRE (editor.keyPressed (juce::KeyPress ('2')));
+    auto* arm = chooserButton (editor, "Record parameter locks");
+    REQUIRE (arm);
+    arm->setToggleState (true, juce::sendNotificationSync);
+    SoundDial* dial = nullptr;
+    const auto find = [&] (const auto& self, juce::Component& component) -> void
+    {
+        if (auto* d = dynamic_cast<SoundDial*> (&component); d && d->getTitle() == "Volume track 1") dial = d;
+        for (auto* child : component.getChildren()) self (self, *child);
+    };
+    find (find, editor);
+    REQUIRE (dial);
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    processor.setStandaloneTransportPlaying (true);
+    processor.processBlock (audio, midi);
+    REQUIRE (processor.getCurrentStepForUi() == 1);
+    dial->onDragStart();
+    dial->setValue (23, juce::sendNotificationSync);
+    dial->setValue (54, juce::sendNotificationSync);
+    dial->onDragEnd();
+    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks.back() == 55);
+    captureMainView (editor, "capture.png");
+    CHECK (editor.controller.state.playback.channels[0].sound.level == 80);
+    editor.controller.undo();
+    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks.back() == 0);
 }

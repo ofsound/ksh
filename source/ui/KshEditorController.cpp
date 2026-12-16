@@ -37,6 +37,8 @@ namespace ksh::ui
             visit (target.enabled, a.enabled, b.enabled);
             visit (target.velocity, a.velocity, b.velocity);
             visit (target.ccValue, a.ccValue, b.ccValue);
+            for (size_t i = 0; i < a.soundLocks.size(); ++i)
+                visit (target.soundLocks[i], a.soundLocks[i], b.soundLocks[i]);
             visit (target.ccGlide, a.ccGlide, b.ccGlide);
             visit (target.probability, a.probability, b.probability);
             visit (target.cycle, a.cycle, b.cycle);
@@ -79,6 +81,7 @@ namespace ksh::ui
             visit (target.swingSubdivisionIndex, a.swingSubdivisionIndex, b.swingSubdivisionIndex);
             visit (target.velocityHumanize, a.velocityHumanize, b.velocityHumanize);
             visit (target.timingHumanize, a.timingHumanize, b.timingHumanize);
+            visit (target.song, a.song, b.song);
             visit (target.melodic.enabled, a.melodic.enabled, b.melodic.enabled);
             for (size_t i = 0; i < MelodicPatch::count; ++i)
                 visit (target.melodic.patch.values[i], a.melodic.patch.values[i], b.melodic.patch.values[i]);
@@ -212,6 +215,7 @@ namespace ksh::ui
         const auto& saved = cell (location);
         auto value = saved.enabled || isControllerTrack (location.channel) ? saved : Cell {};
         value.enabled = true;
+        value.soundLocks = saved.soundLocks;
         return value;
     }
     bool EditorController::glidesToNext (Location location) const
@@ -493,15 +497,19 @@ namespace ksh::ui
     }
     void EditorController::editCell (Location location, Cell value)
     {
-        if (source() < 0 || !location.valid())
+        editSourceCell (source(), location, value);
+    }
+    void EditorController::editSourceCell (int pattern, Location location, Cell value)
+    {
+        if (!juce::isPositiveAndBelow (pattern, Constants::sourceCount) || !location.valid())
             return;
         value = cloneCell (value);
-        auto& current = state.playback.sources[static_cast<size_t> (source())][static_cast<size_t> (location.channel)][static_cast<size_t> (location.step)];
+        auto& current = state.playback.sources[static_cast<size_t> (pattern)][static_cast<size_t> (location.channel)][static_cast<size_t> (location.step)];
         if (value == current)
             return;
-        auto existing = std::find_if (pending.begin(), pending.end(), [&] (const auto& e) { return e.source == source() && e.channel == location.channel && e.step == location.step; });
+        auto existing = std::find_if (pending.begin(), pending.end(), [&] (const auto& e) { return e.source == pattern && e.channel == location.channel && e.step == location.step; });
         if (existing == pending.end())
-            pending.push_back ({ source(), location.channel, location.step, current, value });
+            pending.push_back ({ pattern, location.channel, location.step, current, value });
         else
             existing->value = value;
         current = value;

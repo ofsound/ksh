@@ -385,14 +385,20 @@ TEST_CASE ("typed document state round-trips through persistence", "[engine][per
     original.engine.setChannelLabel (0, "Sub");
     original.engine.setChannelNote (1, 50);
 
-    const auto document = original.engine.documentState();
+    // Keep the two complete 16-pattern documents off the thread stack.
+    const auto saved = std::make_unique<DocumentState>();
+    const auto actual = std::make_unique<DocumentState>();
+    original.engine.fillDocumentState (*saved);
+    const auto& document = *saved;
     REQUIRE (KickSnareHatEngine::documentToJson (document) == original.engine.serializeForPersistence());
 
     EngineFixture restored;
     REQUIRE (restored.engine.deserializeForPersistence (KickSnareHatEngine::documentToJson (document)));
-    CHECK (restored.engine.documentState() == document);
+    restored.engine.fillDocumentState (*actual);
+    CHECK (*actual == document);
     restored.engine.setCellVelocity (3, 1, 7, 65);
-    CHECK_FALSE (restored.engine.documentState() == document);
+    restored.engine.fillDocumentState (*actual);
+    CHECK_FALSE (*actual == document);
 }
 
 TEST_CASE ("engine change notifications do not need status messages", "[engine][persistence]")
@@ -479,4 +485,32 @@ TEST_CASE ("channel audition emits configured note", "[engine][persistence]")
     REQUIRE (note->channel == Constants::defaultMidiChannel);
     REQUIRE (note->durationMs == Constants::defaultNoteDurationMs);
     REQUIRE (note->delayMs == 0.0);
+}
+
+TEST_CASE ("Songs and independent sound locks round trip in v1 projects", "[engine][song][locks]")
+{
+    EngineFixture fixture;
+    auto& engine = fixture.engine;
+    auto state = engine.serializeForPersistence();
+    CHECK_FALSE (state.contains ("song"));
+    CHECK_FALSE (state.contains ("soundLocks"));
+    state["song"] = { { "enabled", true }, { "blocks", { { 15, 1 }, { 2, 8 } } } };
+    Cell cell;
+    for (size_t i = 0; i < TrackSound::lanes.size(); ++i)
+    {
+        const auto& lane = TrackSound::lanes[i];
+        cell.soundLocks[i] = lane.encode (i % 2 ? lane.low : lane.high);
+        state["soundLocks"].push_back ({ 15, 3, 63, i, cell.soundLocks[i] });
+    }
+    REQUIRE (engine.deserializeForPersistence (state));
+    CHECK (engine.sourceCellAt (15, 3, 63).soundLocks == cell.soundLocks);
+    CHECK_FALSE (engine.sourceCellAt (15, 3, 63).enabled);
+    const auto saved = engine.serializeForPersistence();
+    CHECK (saved["soundLocks"] == state["soundLocks"]);
+    CHECK (saved["song"] == state["song"]);
+    state["song"]["blocks"][0][1] = 0;
+    CHECK_FALSE (engine.deserializeForPersistence (state));
+    state["song"] = saved["song"];
+    state["soundLocks"][0][3] = 9;
+    CHECK_FALSE (engine.deserializeForPersistence (state));
 }

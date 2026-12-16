@@ -45,6 +45,8 @@ namespace ksh::ui
             return seconds < 1.0 ? juce::String (juce::roundToInt (seconds * 1000)) + " ms" : juce::String (seconds, 2) + " s";
         }
 
+        juce::String shortCaption;
+
         void configure (TrackSound::Control id, const juce::String& title)
         {
             control = id;
@@ -210,6 +212,7 @@ namespace ksh::ui
             const auto label = control == TrackSound::tune ? (value > 0 ? "+" : "") + juce::String (value) + " st"
                              : control == TrackSound::decay ? decayLabel (value)
                              : sample ? juce::String (value + 1)
+                             : bipolar && control == TrackSound::volume ? (value > 0 ? "+" : "") + juce::String (value) + "%"
                              : bipolar && value == 0 ? juce::String (control == TrackSound::pan ? "C" : "Off")
                              : bipolar ? juce::String (control == TrackSound::pan ? (value < 0 ? "L " : "R ") : (value < 0 ? "LP " : "HP ")) + juce::String (std::abs (value))
                              : juce::String (value) + "%";
@@ -229,6 +232,8 @@ namespace ksh::ui
                 caption = caption.withCentre ({ centre.x, (dialTop - 3.0f) * 0.5f });
             }
             auto captionText = reveal ? label : getName();
+            if (! reveal && shortCaption.isNotEmpty() && caption.getWidth() < 76.0f)
+                captionText = shortCaption;
             if (moduleDial && control == TrackSound::drive && !reveal
                 && juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), captionText) + 4 > caption.getWidth())
                 captionText = "Sat";
@@ -478,14 +483,10 @@ namespace ksh::ui
                 for (auto name : TrackSound::names) items.add (name);
                 moduleList.open (std::move (items), selectedModule, [this] (int index) { selectModule (index); });
             };
-            constexpr std::array labels { "Sample", "Tune", "Decay", "Filter", "Saturation", "Reverb", "Delay", "Pan", "Volume" };
-            constexpr std::array controls { TrackSound::sample, TrackSound::tune, TrackSound::decay, TrackSound::filter,
-                                            TrackSound::drive, TrackSound::reverb, TrackSound::delay, TrackSound::pan, TrackSound::volume };
-            static_assert (labels.size() == controls.size());
             for (size_t i = 0; i < dials.size(); ++i)
             {
                 auto& d = dials[i];
-                d.configure (controls[i], labels[i]);
+                d.configure (TrackSound::lanes[i].control, TrackSound::lanes[i].label);
                 if (d.control == TrackSound::tune)
                     d.setTooltip ("Pitch and playback speed in semitones. Double-click to reset.");
                 if (d.control == TrackSound::decay)

@@ -38,7 +38,7 @@ namespace ksh::ui
         {
             if (isVisible())
                 return;
-            message = "\"" + projectName + "\" has changes that have not been saved. Discard them?";
+            message = "\"" + projectName + "\" has unsaved changes.\nDiscard them?";
             onDiscard = std::move (proceed);
             setVisible (true);
             toFront (false);
@@ -68,8 +68,11 @@ namespace ksh::ui
         {
             card = getLocalBounds().withSizeKeepingCentre (juce::jmin (560, getWidth() - 24), juce::jmin (224, getHeight() - 24));
             const int buttonHeight = getHeight() > 500 ? 64 : 44;
-            discard.setBounds (card.getRight() - 208, card.getBottom() - buttonHeight - 16, 184, buttonHeight);
-            cancel.setBounds (discard.getX() - 120, discard.getY(), 104, buttonHeight);
+            auto actions = card.reduced (24, 16).removeFromBottom (buttonHeight);
+            const int discardWidth = std::min (buttonHeight == 64 ? 222 : 202, actions.getWidth() * 2 / 3);
+            discard.setBounds (actions.removeFromRight (discardWidth));
+            actions.removeFromRight (10);
+            cancel.setBounds (actions.removeFromRight (112));
         }
         void paint (juce::Graphics& g) override
         {

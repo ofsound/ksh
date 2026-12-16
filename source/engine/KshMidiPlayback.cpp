@@ -154,8 +154,8 @@ Cell staticSourceCellForStep (const PlaybackSnapshot& snapshot, int source, int 
                     : cloneCell (track[static_cast<size_t> (sourceStep)]);
     if (cell.span > 1 && !rollSpanFits (track, range, sourceStep, cell.span))
         cell.span = 1;
-    cell.source = source;
-    cell.sourceStep = sourceStep;
+    cell.source = static_cast<int8_t> (source);
+    cell.sourceStep = static_cast<int8_t> (sourceStep);
     return cell;
 }
 
@@ -186,6 +186,11 @@ bool sourceIsEmpty (const PlaybackSnapshot& snapshot, int source)
     return true;
 }
 } // namespace
+
+int soundLockStep (const PlaybackSnapshot& snapshot, int channel, int globalStep, int source, PlaybackPageLoop loop)
+{
+    return playbackStepForChannel (snapshot, channel, globalStep, source, loop).step;
+}
 
 void MidiPlaybackRunner::prepare (double sampleRateIn)
 {
@@ -464,7 +469,7 @@ int MidiPlaybackRunner::sampleOffsetForBeat (double beat) const
                                         static_cast<double> (std::numeric_limits<int>::max())));
 }
 
-bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track)
+bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track, int source, int sourceStep)
 {
     if (blockAttackCount >= maxBlockAttacks)
         return false;
@@ -473,7 +478,7 @@ bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch
                    + static_cast<size_t> (clampInt (pitch, 0, 127));
     const int durationSamples = std::max (1, static_cast<int> (std::llround (durationMs * sampleRate / 1000.0)));
     blockAttacks[blockAttackCount] = { onSample, durationSamples, blockAttackCount, key,
-                                      static_cast<juce::uint8> (clampInt (velocity, 1, 127)), track };
+                                      static_cast<juce::uint8> (clampInt (velocity, 1, 127)), static_cast<int8_t> (source), static_cast<int8_t> (sourceStep), track };
     ++blockAttackCount;
     return true;
 }
@@ -498,7 +503,7 @@ void MidiPlaybackRunner::scheduleHit (double beat,
     }
 
     if (!trackMuted && !wasRecordedHit (hit, blockStartSample + offset)
-        && collectAttack (onSample, hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1))
+        && collectAttack (onSample, hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1, hit.uiSource - 1, hit.uiSourceStep - 1))
         result.addNoteHit (hit);
 }
 
@@ -518,7 +523,14 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
     if (! macros.deviceActive || snapshot.stepCount <= 0 || snapshot.channelCount <= 0)
         return;
 
-    const int source = selection.source;
+    int source = selection.source;
+    if (snapshot.song.enabled && !macros.patternSource)
+    {
+        const auto pos = snapshot.timeline.at (snapshot.song, globalStep);
+        source = pos.source;
+        globalStep = pos.step;
+        spanEndSample = std::min (spanEndSample, sampleOffsetForBeat (stepBeat + pos.remaining * beatsPerStep));
+    }
     if (source == Constants::mutedStaticSource)
         return;
 
@@ -722,7 +734,7 @@ void MidiPlaybackRunner::renderControllers (const PlaybackSnapshot& snapshot, co
     {
         if (point.track >= snapshot.channelCount || point.source < 0 || (macros.mutedTracks & (1u << point.track)) != 0
             || macros.isStepMuted (point.source, point.track, point.step)
-            || ((macros.patternSource || snapshot.generationMode == GenerationMode::staticSource) && point.source != source))
+            || ((macros.patternSource || (!snapshot.song.enabled && snapshot.generationMode == GenerationMode::staticSource)) && point.source != source))
             return false;
         const auto trackIndex = static_cast<size_t> (point.track);
         const auto sourceIndex = static_cast<size_t> (point.source);
@@ -840,7 +852,7 @@ void MidiPlaybackRunner::collectPendingNoteOns (const PlaybackSnapshot& snapshot
         if (pending.span > 1)
         {
             const int source = pending.hit.uiSource - 1;
-            if ((macros.patternSource || snapshot.generationMode == GenerationMode::staticSource) && source != activeSource)
+            if ((macros.patternSource || (!snapshot.song.enabled && snapshot.generationMode == GenerationMode::staticSource)) && source != activeSource)
                 continue;
             const auto anchor = staticSourceCellForStep (snapshot, source, pending.hit.uiChannel - 1, pending.hit.uiSourceStep - 1);
             if (!anchor.enabled || anchor.sourceStep != pending.hit.uiSourceStep - 1 || anchor.span != pending.span)
@@ -854,7 +866,7 @@ void MidiPlaybackRunner::collectPendingNoteOns (const PlaybackSnapshot& snapshot
             auto hit = pending.hit;
             hit.durationMs = rollNoteDurationMs (stepDurationMs * pending.span, pending.roll);
             if (!wasRecordedHit (hit, blockStartSample + offset)
-                && collectAttack (std::max (0, offset), hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1))
+                && collectAttack (std::max (0, offset), hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1, hit.uiSource - 1, hit.uiSourceStep - 1))
                 result.addNoteHit (hit);
         }
         else
@@ -883,7 +895,7 @@ void MidiPlaybackRunner::collectAuditionNotes (int numSamples, double callbackTi
     }
 }
 
-void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot, int numSamples, juce::MidiBuffer& midi, SoundEngine::Block* soundEngine)
+void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot, int numSamples, juce::MidiBuffer& midi, SoundEngine::Block* soundEngine, auto advanceLocks)
 {
     auto* const begin = blockAttacks.get();
     auto* const end = begin + blockAttackCount;
@@ -905,7 +917,15 @@ void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot
             && snapshot.channels[static_cast<size_t> (attack->track)].sound.enabled)
         {
             if (soundEngine != nullptr)
-                soundEngine->triggerSound (attack->track, attack->sampleOffset, attack->velocity);
+            {
+                advanceLocks (attack->sampleOffset);
+                // A nudged onset or a spanned roll can land outside its source step.
+                const auto* origin = juce::isPositiveAndBelow (attack->source, Constants::sourceCount)
+                    && juce::isPositiveAndBelow (attack->sourceStep, Constants::maxSteps)
+                    ? &snapshot.sources[static_cast<size_t> (attack->source)][static_cast<size_t> (attack->track)][static_cast<size_t> (attack->sourceStep)].soundLocks
+                    : nullptr;
+                soundEngine->triggerSound (attack->track, attack->sampleOffset, attack->velocity, origin);
+            }
             continue;
         }
         const auto key = attack->key;
@@ -921,6 +941,7 @@ void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot
         deadline = onset + attack->durationSamples;
     }
 
+    advanceLocks (numSamples - 1);
     size_t remaining = 0;
     const auto blockEnd = blockStartSample + numSamples;
     for (size_t i = 0; i < activeKeyCount; ++i)
@@ -955,9 +976,11 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
                                                      SoundEngine::Block* soundEngine)
 {
     const auto& macros = blockMacros != nullptr ? *blockMacros : static_cast<const PlaybackMacros&> (snapshot);
-    const bool useStaticSource = macros.patternSource || snapshot.generationMode == GenerationMode::staticSource;
+    const bool songActive = snapshot.song.enabled && !macros.patternSource;
+    if (songActive) requestedPageLoop = {};
+    const bool useStaticSource = songActive || macros.patternSource || snapshot.generationMode == GenerationMode::staticSource;
     const MidiPatternSelectionBlock noSelections;
-    const auto& patternSelections = macros.patternSource ? noSelections : liveSelections;
+    const auto& patternSelections = songActive || macros.patternSource ? noSelections : liveSelections;
     MidiPlaybackResult result;
 
     if (numSamples <= 0)
@@ -1060,7 +1083,7 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
             resetCycleCounters();
         }
         collectAuditionNotes (numSamples, callbackTimeMs);
-        renderAttacksAndGates (snapshot, numSamples, midiOut, soundEngine);
+        renderAttacksAndGates (snapshot, numSamples, midiOut, soundEngine, [] (int) {});
         wasPlaying = false;
         lastEmittedGlobalStep = std::nullopt;
         lastScheduledGlobalStep.reset();
@@ -1091,6 +1114,12 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     result.currentStepOneBased = useStaticSource && pageLoop.appliesTo (sourceAtBlockStart)
         ? pageLoop.firstStep + stepOneBased (globalStepStart, pageLoop.stepCount)
         : stepOneBased (globalStepStart, playbackLength);
+
+    if (songActive)
+    {
+        const auto pos = snapshot.timeline.at (snapshot.song, globalStepStart);
+        result.currentStepOneBased = stepOneBased (pos.step, snapshot.sourceSettings[static_cast<size_t> (pos.source)].stepCount);
+    }
 
     if (! wasPlaying)
     {
@@ -1240,7 +1269,41 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     }
 
     renderControllers (snapshot, macros, patternSelections, sourceAtBlockStart, numSamples, spanEndSample, midiOut);
-    renderAttacksAndGates (snapshot, numSamples, midiOut, soundEngine);
+    // Merge step boundaries with sorted attacks. Empty steps can change a ringing
+    // voice or its effects, and an unlocked step restores the underlying patch.
+    int nextStep = globalStepStart;
+    int boundary = 0;
+    renderAttacksAndGates (snapshot, numSamples, midiOut, soundEngine, [&] (int until)
+    {
+        while (soundEngine && nextStep <= globalStepEnd && boundary <= until)
+        {
+            int source = selectionAt (boundary).source;
+            int localStep = nextStep;
+            if (songActive)
+            {
+                const auto pos = snapshot.timeline.at (snapshot.song, nextStep);
+                source = pos.source;
+                localStep = pos.step;
+            }
+            for (int ch = 0; ch < snapshot.channelCount; ++ch)
+            {
+                const auto index = static_cast<size_t> (ch);
+                if (!snapshot.channels[index].sound.enabled) continue;
+                SoundLocks locks {};
+                if (source >= 0)
+                {
+                    const int step = soundLockStep (snapshot, ch, localStep, source, pageLoop);
+                    if (step >= 0)
+                        locks = snapshot.sources[static_cast<size_t> (source)][index][static_cast<size_t> (step)].soundLocks;
+                }
+                else if (source != Constants::mutedStaticSource)
+                    locks = playbackCell (snapshot, ch, source, nextStep).second.soundLocks;
+                soundEngine->setLocks (index, boundary, locks);
+            }
+            if (nextStep == globalStepEnd) { boundary = numSamples; break; }
+            boundary = sampleForBeat (++nextStep * beatsPerStep);
+        }
+    });
     return result;
 }
 

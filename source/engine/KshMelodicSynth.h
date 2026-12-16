@@ -22,6 +22,7 @@ private:
     {
         float real = 0, imag = 0, cosine = 0, sine = 0, excitation = 0;
         juce::SmoothedValue<float> gain;
+        float brightness = 1;
     };
     struct Envelope
     {
@@ -51,12 +52,20 @@ private:
         int note = 0, channel = 0;
         bool held = false;
         float velocity = 0, pan = 0;
+        float burst = 1, low = 0, coefficient = 0, increment = 0;
+        int filterCountdown = 0, filterMode = 0;
+        Ladder ladder;
+        soundEffects::FilterPeak peak;
     };
     std::array<Voice, polyphony> voices;
     std::array<bool, 33> pedal {};
     std::array<float, 33> bend {};
     MelodicPatch patch;
-    juce::SmoothedValue<float> level, drive, width;
+    juce::SmoothedValue<float> level, drive, width, strike, bloom, depth;
+    float burstDecay = 0, cutoffHz = 0, filterQ = 0;
+    std::array<float, 4> brightnessDecay {};
+    bool voiceFilter = false;
+    float filterVoice (Voice&, float sample, float octaves);
     using Stereo = std::array<float, 2>;
     juce::SmoothedValue<float> lowPass, highPass, room;
     Stereo low {}, bass {};

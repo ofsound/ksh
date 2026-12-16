@@ -2357,3 +2357,102 @@ TEST_CASE ("Swing targets follow the displayed multiples of the current grid div
     std::sort (expected.begin(), expected.end());
     CHECK (actual == expected);
 }
+
+TEST_CASE ("Song blocks restart from their own pattern and loop across buffer boundaries", "[engine][song]")
+{
+    EngineFixture fixture;
+    fixture.clearAll();
+    auto& engine = fixture.engine;
+    engine.setStaticSource (0);
+    engine.setRate ("16n");
+    engine.setStepCount (16);
+    engine.setSourceStepCount (15, 8);
+    engine.setCell (0, 0, 0, Cell { .enabled = true, .velocity = 50 });
+    engine.setCell (0, 0, 4, Cell { .enabled = true, .velocity = 80 });
+    engine.setCell (15, 0, 0, Cell { .enabled = true, .velocity = 90 });
+    const auto song = Song::parse ({ { "enabled", true }, { "blocks", { { 0, 1 }, { 15, 8 }, { 0, 2 } } } });
+    REQUIRE (song);
+    engine.setSong (*song);
+    const auto state = engine.makePlaybackSnapshot();
+    REQUIRE (state.timeline.ends[2] == 28);
+    for (int frames : { 512, 13000 })
+    {
+        MidiPlaybackRunner runner;
+        runner.prepare (48000);
+        std::vector<std::pair<int, int>> hits;
+        for (int start = 0; start < 29 * 6000; start += frames)
+        {
+            const auto result = runPlaybackBlock (runner, state, start / 24000.0, 120, true, frames);
+            for (const auto event : result.midi)
+                if (event.getMessage().isNoteOn()) hits.emplace_back (start + event.samplePosition, event.getMessage().getVelocity());
+        }
+        const std::vector<std::pair<int, int>> expected { { 0, 50 }, { 24000, 90 }, { 72000, 90 }, { 120000, 50 }, { 144000, 80 }, { 168000, 50 } };
+        CHECK (hits == expected);
+    }
+}
+
+TEST_CASE ("Sound locks change tails on empty steps and restore the base dial", "[engine][sound][locks]")
+{
+    EngineFixture fixture;
+    fixture.clearAll();
+    auto& engine = fixture.engine;
+    engine.setStaticSource (0);
+    engine.setRate ("16n");
+    engine.setChannelSound (0, TrackSound::module, 0);
+    engine.setCell (0, 0, 0, Cell { .enabled = true });
+    Cell silent;
+    silent.soundLocks.back() = TrackSound::lanes.back().encode (0);
+    engine.setCell (0, 0, 1, silent);
+    engine.setCell (0, 0, 2, Cell { .enabled = true });
+    const auto state = engine.makePlaybackSnapshot();
+    SoundEngine synth;
+    synth.prepare (48000);
+    MidiPlaybackRunner runner;
+    runner.prepare (48000);
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> audio (2, 18000);
+    audio.clear();
+    SoundEngine::Block block (synth, audio, state, 120);
+    runner.processBlock (state, 0, 120, true, 18000, midi, {}, {}, 0, {}, 0, nullptr, {}, &block);
+    block.finish();
+    CHECK (audio.getMagnitude (0, 0, 6000) > 0.01f);
+    CHECK (audio.getMagnitude (0, 6000, 6000) < 0.00001f);
+    CHECK (audio.getMagnitude (0, 12000, 6000) > 0.01f);
+    CHECK (state.channels[0].sound.level == 80);
+    CHECK (midi.isEmpty());
+}
+
+TEST_CASE ("Early Sound hits latch the sample from their source step", "[engine][sound][locks]")
+{
+    EngineFixture fixture;
+    fixture.clearAll();
+    auto& engine = fixture.engine;
+    engine.setStaticSource (0);
+    engine.setRate ("16n");
+    engine.setChannelSound (0, TrackSound::module, 0);
+    SoundEngine synth;
+    synth.prepare (48000);
+    const auto render = [&] (int base, uint8_t code)
+    {
+        synth.reset();
+        engine.setChannelSound (0, TrackSound::sample, base);
+        Cell hit { .enabled = true, .nudge = -50 };
+        hit.soundLocks[0] = code;
+        engine.setCell (0, 0, 1, hit);
+        const auto state = engine.makePlaybackSnapshot();
+        MidiPlaybackRunner runner;
+        runner.prepare (48000);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> audio (2, 5500);
+        audio.clear();
+        SoundEngine::Block block (synth, audio, state, 120);
+        runner.processBlock (state, 0, 120, true, 5500, midi, {}, {}, 0, {}, 0, nullptr, {}, &block);
+        block.finish();
+        return audio;
+    };
+    auto locked = render (0, TrackSound::lanes[0].encode (3));
+    const auto reference = render (3, 0);
+    REQUIRE (locked.getMagnitude (0, 3000, 2500) > 0.01f);
+    locked.addFrom (0, 0, reference, 0, 0, 5500, -1.0f);
+    CHECK (locked.getMagnitude (0, 0, 5500) < 0.00001f);
+}

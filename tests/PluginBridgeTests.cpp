@@ -2619,7 +2619,7 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
     auto legacy = settings.json();
     auto& values = legacy["patch"];
     for (auto [key, maximum] : { std::pair { P::driveType, 2 }, std::pair { P::reverbType, 2 },
-                                 std::pair { P::filterResonance, 4 }, std::pair { P::division, 5 } })
+                                 std::pair { P::filterResonance, 100 }, std::pair { P::division, 5 } })
     {
         for (int invalid : { -1, maximum + 1 })
         {
@@ -2627,6 +2627,16 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
             bad["patch"][key] = invalid;
             CHECK_FALSE (ksh::MelodicSettings::parse (bad));
         }
+    }
+    while (values.size() > P::strike)
+        values.erase (values.size() - 1);
+    for (int old = 0; old <= 4; ++old)
+    {
+        values[P::filterResonance] = old;
+        const auto migrated = ksh::MelodicSettings::parse (legacy);
+        REQUIRE (migrated);
+        CHECK (migrated->patch.values[P::filterResonance] == old * 25);
+        CHECK (migrated->patch.values[P::filterEnv] == 0);
     }
     while (values.size() > P::driveType)
         values.erase (values.size() - 1);
@@ -2690,7 +2700,20 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
     const auto fold = energy (P::driveType, 2);
     CHECK (std::abs (soft - hard) > 1.0e-6f);
     CHECK (std::abs (hard - fold) > 1.0e-6f);
-    CHECK (std::abs (energy (P::filterResonance, 4) - fold) > 1.0e-6f);
+    CHECK (std::abs (energy (P::filterResonance, 100) - fold) > 1.0e-6f);
+    // Keep the fundamental above the closed cutoff and avoid a resonant
+    // peak boosting the fundamental as the filter closes.
+    p[P::octaveShift] = 1;
+    p[P::filterResonance] = 0;
+    p[P::filter] = -60;
+    p[P::drive] = 0;
+    for (int style : { 0, 1, 2 })
+    {
+        p[P::filterType] = style;
+        const auto up = energy (P::filterEnv, 65);
+        const auto down = energy (P::filterEnv, -65);
+        CHECK (up > down);
+    }
 }
 
 TEST_CASE ("Solo Melodic silences rack audio while generated notes still play", "[melodic][sound]")

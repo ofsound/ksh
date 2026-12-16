@@ -1,5 +1,6 @@
 #pragma once
 #include "KshLayout.h"
+#include "KshChoicePanel.h"
 #include "KshStyle.h"
 #include "KshNoteChooser.h"
 #include <melatonin_blur/melatonin_blur.h>
@@ -13,6 +14,7 @@ namespace ksh::ui
     public:
         explicit PatternGrid (EditorController&);
         ~PatternGrid() override;
+        ChoicePanel choicePanel;
         Layout layout;
         std::function<void (int)> channelSettings;
         std::function<void (int)> trackTriggered;
@@ -52,6 +54,7 @@ namespace ksh::ui
         void updateModifiers (const juce::ModifierKeys&);
         void cancelGesture();
         void finishVelocityDrawing();
+        void showSoundLane (int channel, int lane);
         juce::Rectangle<float> velocityDrawingBounds() const;
         bool handleCellPopupMouseDown (const juce::Component* clicked);
         bool hasActiveGesture() const;
@@ -147,8 +150,33 @@ namespace ksh::ui
         {
             struct DrawButton final : juce::TextButton
             {
+                bool lanePicker = false, hasLocks = false;
                 void paintButton (juce::Graphics& g, bool hover, bool down) override
                 {
+                    if (lanePicker)
+                    {
+                        const auto colour = findColour (juce::TextButton::textColourOnId);
+                        const auto bounds = getLocalBounds().toFloat();
+                        if (getButtonText().isNotEmpty())
+                        {
+                            const auto face = bounds.withSizeKeepingCentre (bounds.getWidth(), std::min (bounds.getHeight(), 44.0f)).reduced (1);
+                            g.setColour (colour.withAlpha (hover || down ? 0.32f : 0.16f));
+                            g.fillRoundedRectangle (face, 5);
+                            ksh::ui::text (g, getButtonText(), face, 14, colour, true);
+                            return;
+                        }
+                        const float side = std::min ({ 22.0f, bounds.getHeight() - 6, bounds.getWidth() - 6 });
+                        const auto icon = bounds.withSizeKeepingCentre (side, side);
+                        const auto a = icon.getRelativePoint (0.08f, 0.78f);
+                        const auto b = icon.getRelativePoint (0.52f, 0.22f);
+                        const auto c = icon.getRelativePoint (0.92f, 0.58f);
+                        g.setColour (down || hasLocks ? colour : hover ? Palette::text : Palette::muted);
+                        g.drawLine ({ a, b }, 1.8f);
+                        g.drawLine ({ b, c }, 1.8f);
+                        for (const auto point : { a, b, c })
+                            g.fillEllipse (juce::Rectangle<float> (5.5f, 5.5f).withCentre (point));
+                        return;
+                    }
                     const float size = std::min (18.0f, getHeight() * 0.62f);
                     const auto box = getLocalBounds().toFloat().withSizeKeepingCentre (size, size);
                     juce::Path pencil;
@@ -164,7 +192,7 @@ namespace ksh::ui
                     g.setColour (down ? Palette::accent : hover ? Palette::text : Palette::muted);
                     g.strokePath (pencil, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 }
-            } draw;
+            } draw, laneMenu;
             juce::TextButton clear { juce::String::fromUTF8 ("×") };
             TrackPlaybackButton liveMute { "M" }, liveSolo { "S" };
             TrackPlaybackButton direction { "Direction" }, mute { juce::String::fromUTF8 ("⏻") };
@@ -212,6 +240,7 @@ namespace ksh::ui
             copy,
             loopStart,
             loopEnd,
+            soundDraw,
             velocityLine,
             velocityDraw };
         Drag drag = Drag::none;
@@ -244,6 +273,11 @@ namespace ksh::ui
         juce::TimedCallback velocityTapTimer { [this] { finishVelocityTap(); } };
         std::optional<juce::Point<float>> velocityDrawPoint;
         bool velocityDrawTouchTap = false;
+        std::array<int, Constants::maxChannels> lockLanes {}; // One-based, zero shows steps.
+        bool eraseLocks = false;
+        void showLockMenu (int);
+        void paintLocks (juce::Graphics&, int, juce::Rectangle<float>);
+        void drawLocks (juce::Point<float>, juce::Rectangle<float>);
         struct PresetPress
         {
             Location location;

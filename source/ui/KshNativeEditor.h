@@ -8,6 +8,7 @@
 #include "KshCompactPatternPicker.h"
 #include "KshScaleInspector.h"
 #include "KshModuleView.h"
+#include "KshSongView.h"
 #include "KshMelodicView.h"
 namespace ksh::ui
 {
@@ -92,7 +93,9 @@ namespace ksh::ui
         juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
-        juce::TextButton moduleToggle, melodicToggle, compactMutes { "Mute Mode" };
+        juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, songMenu { "Song" }, compactMutes { "Mute Mode" };
+        const std::array<juce::TextButton*, 4> viewButtons { &gridToggle, &melodicToggle, &moduleToggle, &songToggle };
+        void syncViewButtons();
         juce::TextButton moduleButton { "Sound modules" };
         juce::TextButton modifierToggle { "Shift/Option shortcuts" };
         juce::TextButton midiOutput { "MIDI Output" };
@@ -115,6 +118,7 @@ namespace ksh::ui
         double lastMidiActivityMs = 0.0;
         PatternGrid grid;
         GridViewport gridViewport { grid };
+        SongView songView { controller, layout, grid.choicePanel };
         ModuleView moduleView { controller, grid };
         MelodicView melodicView { controller, *uiPreferences };
         juce::TextButton melodicButton { "Melodic" };
