@@ -9193,23 +9193,26 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     CHECK (view->getY() == (phone ? editor.layout.compactHeaderBottom() : Layout::headerHeight));
     const auto xy = view->spectrumBounds();
     CHECK (xy.getHeight() == Catch::Approx (xy.getWidth()));
-    juce::Component* waveform = nullptr;
+    const auto waveform = view->waveformBounds();
+    const auto env = view->envelopeBounds();
+    REQUIRE_FALSE (waveform.isEmpty());
+    CHECK (env.contains (waveform.toFloat()));
+    CHECK (waveform.getX() > env.getCentreX());
+    CHECK (waveform.getBottom() <= env.getCentreY() + 1);
+    CHECK (view->getComponentAt (waveform.getCentre()) == view);
     SoundDial* level = nullptr;
     for (auto* child : view->getChildren())
-    {
-        if (child->getTitle() == "C3 pluck waveform") waveform = child;
         if (child->getTitle() == "Level") level = dynamic_cast<SoundDial*> (child);
-    }
-    REQUIRE ((waveform && level));
-    CHECK_FALSE (waveform->getBounds().toFloat().intersects (view->envelopeValueBounds()));
-    CHECK (waveform->getBottom() == level->getY() - 3);
-    CHECK (waveform->getRight() >= level->getBounds().getCentreX());
+    REQUIRE (level);
     if (!phone)
     {
+        CHECK (xy.getY() == Catch::Approx (env.getY()));
+        CHECK (env.getY() - button->getBottom() >= 36);
+        CHECK (view->getHeight() - level->getBottom() >= 36);
         // Keep changing Level faster than the old debounce interval.
         const auto brightness = [&]
         {
-            const auto image = waveform->createComponentSnapshot (waveform->getLocalBounds());
+            const auto image = view->createComponentSnapshot (waveform);
             int total = 0;
             for (int y = 0; y < image.getHeight(); ++y)
                 for (int x = 0; x < image.getWidth(); ++x)

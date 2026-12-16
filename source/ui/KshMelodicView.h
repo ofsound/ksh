@@ -24,6 +24,7 @@ public:
     juce::Rectangle<float> envelopeBounds() const { return envelope; }
     juce::Rectangle<float> envelopeValueBounds() const { return envelopeValues; }
     juce::Rectangle<float> spectrumBounds() const { return spectrum; }
+    juce::Rectangle<int> waveformBounds() const;
     bool browsing() const { return browser.isVisible(); }
     std::function<void(bool)> onVisibility;
     juce::TextButton recordMod { "Record Mod" };

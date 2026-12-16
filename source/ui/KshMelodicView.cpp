@@ -60,14 +60,10 @@ namespace
 
 // Render a separate voice off the message and audio threads. The timer coalesces
 // edits and publishes completed peaks only after the worker has stopped.
-class MelodicView::PluckPreview final : public juce::Component, private juce::Timer, private juce::Thread
+class MelodicView::PluckPreview final : private juce::Timer, private juce::Thread
 {
 public:
-    PluckPreview() : juce::Thread ("KSH pluck preview")
-    {
-        setTitle ("C3 pluck waveform");
-        setInterceptsMouseClicks (false, false);
-    }
+    explicit PluckPreview (MelodicView& owner) : juce::Thread ("KSH pluck preview"), view (owner) {}
 
     ~PluckPreview() override
     {
@@ -90,13 +86,16 @@ public:
         }
     }
 
-    void paint (juce::Graphics& g) override
+    void paint (juce::Graphics& g) const
     {
-        auto box = getLocalBounds().toFloat();
-        g.setColour (Palette::app);
-        g.fillRoundedRectangle (box, 9);
-        box.reduce (9, 6);
-        text (g, "C3", box.removeFromTop (16), 14, Palette::muted, true);
+        auto box = view.waveformBounds().toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.32f));
+        g.fillRoundedRectangle (box.translated (0, 2), 7);
+        g.setColour (Palette::surface);
+        g.fillRoundedRectangle (box, 7);
+        g.setColour (Palette::accent.withAlpha (0.26f));
+        g.drawRoundedRectangle (box, 7, 1);
+        box.reduce (7, 3);
         const auto mid = box.getCentreY();
         g.setColour (Palette::accent.withAlpha (0.28f));
         g.drawHorizontalLine (juce::roundToInt (mid), box.getX(), box.getRight());
@@ -113,11 +112,12 @@ public:
                 range.low = std::min (range.low, peaks[i].low);
             }
             const float h = box.getHeight() * 0.44f;
-            if (range.high > range.low) g.drawVerticalLine (9 + x, mid - range.high * h, mid - range.low * h);
+            if (range.high > range.low) g.drawVerticalLine (juce::roundToInt (box.getX()) + x, mid - range.high * h, mid - range.low * h);
         }
     }
 
 private:
+    MelodicView& view;
     std::optional<Patch> wanted;
     Patch rendering;
     double bpm = 120, renderBpm = 120;
@@ -129,7 +129,7 @@ private:
     {
         if (isThreadRunning()) return;
         peaks = rendered;
-        repaint();
+        view.repaint (view.waveformBounds());
         if (dirty) startRender();
         else stopTimer();
     }
@@ -188,8 +188,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
 {
     setWantsKeyboardFocus (true);
     setTitle ("Melodic synth");
-    previewWave = std::make_unique<PluckPreview>();
-    addAndMakeVisible (*previewWave);
+    previewWave = std::make_unique<PluckPreview> (*this);
     addChildComponent (browser);
     browser.onDismiss = [this] (const juce::File& folder)
     {
@@ -487,8 +486,10 @@ void MelodicView::resized()
         button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
     presets.setBounds (header.reduced (narrow ? 2 : 4, 0));
     area.removeFromTop (10);
-    const auto dialRow = area;
     const int dialHeight = std::clamp (area.getHeight() / 3, 64, 148);
+    if (!compact)
+        area.reduce (0, std::clamp ((area.getHeight() - 400) / 8, 0, 52));
+    const auto dialRow = area;
     const int graphHeight = area.getHeight() - dialHeight - 4;
     const int xySize = std::min (area.getWidth() / 3, graphHeight);
     auto left = area.removeFromLeft (std::max (xySize, std::min (200, area.getWidth() / 3)));
@@ -508,11 +509,6 @@ void MelodicView::resized()
     const int gap = std::clamp (area.getHeight() - 52, 0, compact ? 6 : 12);
     auto fields = area.withTrimmedTop (gap);
     fields.setHeight (std::min (fields.getHeight(), dialHeight));
-    auto wave = area.removeFromBottom (std::min (96, fields.getHeight()));
-    wave = wave.removeFromRight (std::min (240, fields.getWidth() / 4));
-    if (fields.getBottom() > wave.getY())
-        fields.setRight (wave.getX());
-    previewWave->setBounds (wave.reduced (3));
     envelopeValues = fields.toFloat();
     for (size_t i = bottomDials; i < dials.size(); ++i)
         dials[i].setBounds (fields.removeFromLeft (fields.getWidth() / static_cast<int> (dials.size() - i)));
@@ -594,6 +590,13 @@ namespace
     };
 }
 
+juce::Rectangle<int> MelodicView::waveformBounds() const
+{
+    auto inner = envelope.toNearestInt().reduced (envelope.getHeight() < 140 ? 6 : 12);
+    auto wave = inner.removeFromRight (std::min (200, inner.getWidth() / 4));
+    return wave.removeFromTop (std::min (72, inner.getHeight() / 2));
+}
+
 void MelodicView::paintEnvelope (juce::Graphics& g)
 {
     const auto& patch = controller.state.playback.melodic.patch;
@@ -603,11 +606,15 @@ void MelodicView::paintEnvelope (juce::Graphics& g)
     g.fillRoundedRectangle (envelope, 9);
     g.setColour (accent.withAlpha (0.35f));
     g.drawRoundedRectangle (envelope, 9, 1);
+    // Keep the editable curve and handles above the inset even at high sustain.
+    previewWave->paint (g);
     juce::Path line;
     line.startNewSubPath (graph.nodes[0]);
     for (size_t i = 0; i < 4; ++i)
         for (int j = 1; j <= 64; ++j)
             line.lineTo (graph.at (i, static_cast<float> (j) / 64));
+    g.setColour (Palette::app);
+    g.strokePath (line, juce::PathStrokeType (5.5f, juce::PathStrokeType::curved));
     g.setColour (accent);
     g.strokePath (line, juce::PathStrokeType (2.7f, juce::PathStrokeType::curved));
     const int active = envelopeDrag ? envelopeDrag->handle : -1;
