@@ -277,6 +277,11 @@ namespace ksh::ui
             if (isShowing())
                 grabKeyboardFocus();
         }
+        void repaintAnchor()
+        {
+            if (auto* input = dynamic_cast<NoteInput*> (returnFocus.getComponent()); input && !menuPage)
+                repaint (getLocalArea (input, input->getLocalBounds()).expanded (10));
+        }
         void dismiss()
         {
             if (!isVisible())
@@ -430,10 +435,11 @@ namespace ksh::ui
             {
                 juce::Path outline;
                 outline.addRoundedRectangle (getLocalArea (input, input->valueFaceBounds()).reduced (0.5f), 5.0f);
-                anchorGlow.setColor (accent.withAlpha (0.78f));
+                const float pulse = 0.5f + 0.5f * std::cos (juce::MathConstants<float>::twoPi * static_cast<float> (juce::Time::getMillisecondCounter() % 1200) / 1200.0f);
+                anchorGlow.setColor (accent.withAlpha (0.25f + 0.55f * pulse));
                 anchorGlow.render (g, outline, juce::PathStrokeType (3.0f));
-                g.setColour (accent);
-                g.strokePath (outline, juce::PathStrokeType (1.25f));
+                g.setColour (accent.withAlpha (0.5f + 0.5f * pulse));
+                g.strokePath (outline, juce::PathStrokeType (1.25f + pulse));
             }
             const auto r = panel.toFloat();
             if (!menuPage)

@@ -1519,8 +1519,9 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
 
     if (const auto entries = state.find ("melodicLocks"); entries != state.end())
     {
+        const bool old = state.contains ("melodic") && state["melodic"]["patch"].size() != MelodicPatch::count;
         if (!entries->is_array() || !std::all_of (entries->begin(), entries->end(),
-                [] (const auto& e) { return MelodicRack::validEdit (e, false); }))
+                [old] (const auto& e) { return MelodicRack::validEdit (e, false, old); }))
             return false;
     }
     if (const auto entries = state.find ("soundLocks"); entries != state.end())
@@ -1903,7 +1904,8 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
         for (const auto& e : *entries)
         {
             auto& locks = sourceSettings[e[0].get<size_t>()].melodicLocks[e[1].get<size_t>()];
-            const auto lane = e[2].get<size_t>();
+            const bool old = state.contains ("melodic") && state["melodic"]["patch"].size() != MelodicPatch::count;
+            const auto lane = MelodicRack::storedLane (e[2].get<size_t>(), old);
             locks.write (lane, e[3].get<uint8_t>());
             if (e.size() == 5) locks.setGlide (lane, e[4].get<bool>());
         }

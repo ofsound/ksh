@@ -121,9 +121,9 @@ private:
 };
 
 // Zero is unlocked. The remaining codes store offsets from the dial minimum.
-struct SoundLocks : std::array<uint8_t, 11>
+struct SoundLocks : std::array<uint8_t, 12>
 {
-    // Byte alignment keeps the flags inside the existing Cell padding.
+    // Two bytes cover all drum and shared synth lanes.
     std::array<uint8_t, 2> glideBits {};
     bool operator== (const SoundLocks&) const = default;
     bool glides (size_t lane) const { return (*this)[lane] && (glideBits[lane / 8] & (1 << (lane % 8))); }
@@ -284,7 +284,7 @@ inline bool Cell::unconditional() const
 
 struct TrackSound
 {
-    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, noiseResonance, harmonics, release, width, delayFeedback };
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion };
     struct Lane
     {
         Control control;
@@ -293,11 +293,11 @@ struct TrackSound
         int decode (uint8_t code) const { return low + code - 1; }
         uint8_t encode (int value) const { return static_cast<uint8_t> (std::clamp (value, low, high) - low + 1); }
     };
-    static constexpr std::array<Lane, SoundLocks {}.size()> lanes {{
+    static constexpr std::array<Lane, 11> lanes {{
         { sample, "Sample", 0, 9 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
         { filter, "Filter", -100, 100 }, { drive, "Drive", 0, 100 }, { reverb, "Reverb", 0, 100 },
         { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 },
-        { filterEnv, "EG", -100, 100 }, { division, "Sync", 0, 5 }
+        { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, 5 }
     }};
     void applyLocks (const SoundLocks& locks)
     {
@@ -312,7 +312,8 @@ struct TrackSound
     static constexpr std::array filterNames { "Classic", "Ladder 12 dB", "Ladder 24 dB",
                                               "Bandpass Wide", "Bandpass Medium", "Bandpass Narrow" };
     static constexpr int lastFilter = static_cast<int> (filterNames.size()) - 1;
-    static constexpr std::array driveNames { "Soft clip", "Hard clip", "Foldback" };
+    static constexpr std::array driveNames { "Soft clip", "Hard clip", "Foldback", "Bitcrusher" };
+    static constexpr int bitcrusher = 3;
     static constexpr std::array reverbNames { "Room", "Hall", "Early reflections" };
     static constexpr std::array names { "Kick", "Snare", "Hat", "FX" };
     static constexpr std::array feedbackNames { "Single", "Short", "Medium", "Long" };
@@ -361,7 +362,7 @@ struct TrackSound
             case decaySlope: slope = std::clamp (value, 0, 3); break;
             case resonance: resonanceAmount = std::clamp (value, 0, 4); break;
             case filterType: filterMode = std::clamp (value, 0, lastFilter); break;
-            case driveType: driveMode = std::clamp (value, 0, 2); break;
+            case driveType: driveMode = std::clamp (value, 0, bitcrusher); break;
             case reverbType: reverbMode = std::clamp (value, 0, 2); break;
             case pan: balance = std::clamp (value, -100, 100); break;
         }

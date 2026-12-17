@@ -1428,6 +1428,8 @@ TEST_CASE ("MIDI and UI recording preserve both streams under concurrent input",
 TEST_CASE ("incoming MIDI notes 0-16 select source patterns and M", "[plugin][bridge][midi-input]")
 {
     PluginProcessor plugin;
+    // Keep only one full snapshot on the stack at a time in Debug builds.
+    const auto selectedSource = [&plugin] { return plugin.engineStateSnapshot().staticSource; };
     plugin.prepareToPlay (44100.0, 512);
     REQUIRE (plugin.dispatchUiEngineCommand ("static_source", { 5 }));
 
@@ -1441,7 +1443,7 @@ TEST_CASE ("incoming MIDI notes 0-16 select source patterns and M", "[plugin][br
 
     REQUIRE (PluginProcessorTestPeer::messageThreadWorkPending (plugin));
     PluginProcessorTestPeer::tick (plugin);
-    REQUIRE (plugin.engineStateSnapshot().staticSource == 0);
+    REQUIRE (selectedSource() == 0);
 
     midi.clear();
     midi.addEvent (juce::MidiMessage::noteOn (1, 7, static_cast<juce::uint8> (100)), 0);
@@ -1451,7 +1453,7 @@ TEST_CASE ("incoming MIDI notes 0-16 select source patterns and M", "[plugin][br
     REQUIRE_FALSE (containsNoteOn (midi, 7));
 
     PluginProcessorTestPeer::tick (plugin);
-    REQUIRE (plugin.engineStateSnapshot().staticSource == 7);
+    REQUIRE (selectedSource() == 7);
 
     midi.clear();
     midi.addEvent (juce::MidiMessage::noteOn (1, 15, static_cast<juce::uint8> (100)), 0);
@@ -1461,7 +1463,7 @@ TEST_CASE ("incoming MIDI notes 0-16 select source patterns and M", "[plugin][br
     REQUIRE_FALSE (containsNoteOn (midi, 15));
 
     PluginProcessorTestPeer::tick (plugin);
-    REQUIRE (plugin.engineStateSnapshot().staticSource == 15);
+    REQUIRE (selectedSource() == 15);
 
     midi.clear();
     midi.addEvent (juce::MidiMessage::noteOn (1, 16, static_cast<juce::uint8> (100)), 0);
@@ -1471,7 +1473,7 @@ TEST_CASE ("incoming MIDI notes 0-16 select source patterns and M", "[plugin][br
     REQUIRE_FALSE (containsNoteOn (midi, 16));
 
     PluginProcessorTestPeer::tick (plugin);
-    REQUIRE (plugin.engineStateSnapshot().staticSource == ksh::Constants::mutedStaticSource);
+    REQUIRE (selectedSource() == ksh::Constants::mutedStaticSource);
 }
 
 TEST_CASE ("incoming MIDI source selector affects beat one playback immediately", "[plugin][bridge][midi-input]")
@@ -2279,7 +2281,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     set (1, S::drive, 15);
     set (1, S::reverb, 33);
     set (1, S::reverbType, 2);
-    set (1, S::driveType, 1);
+    set (1, S::driveType, 3);
     set (1, S::delay, 40);
     set (1, S::division, 4);
     set (1, S::delayFeedback, 3);
@@ -2302,7 +2304,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK (restored.sound.filterMode == 5);
     CHECK (restored.sound.slope == 3);
     CHECK (restored.sound.resonanceAmount == 4);
-    CHECK (restored.sound.driveMode == 1);
+    CHECK (restored.sound.driveMode == 3);
     CHECK (restored.sound.echo == 40);
     CHECK (restored.sound.sync == 4);
     CHECK (restored.sound.feedbackMode == 3);
@@ -2427,7 +2429,7 @@ TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "
         {
             const auto type = id == S::drive ? S::driveType : S::reverbType;
             auto previous = render (120);
-            for (int mode : { 1, 2 })
+            for (int mode = 1; mode <= (id == S::drive ? S::bitcrusher : 2); ++mode)
             {
                 sound.set (type, mode);
                 auto next = render (120);
@@ -2573,6 +2575,117 @@ TEST_CASE ("Melodic separates held live notes from generated gates and CC tracks
     CHECK (audio.getMagnitude (250, 250) < 1.0e-7f);
 }
 
+TEST_CASE ("Bitcrusher holds quantized samples at a rate independent of the host", "[sound][melodic]")
+{
+    ksh::soundEffects::Drive effect;
+    constexpr auto mode = ksh::TrackSound::bitcrusher;
+    for (const int rate : { 48000, 96000 })
+    {
+        CHECK (juce::exactlyEqual (effect.process (0.123f, 0, mode, rate), 0.123f));
+        // At full drive the held signal has a step of 1/12 and a 10% dry path.
+        CHECK (effect.process (0.14f, 10, mode, rate) == Catch::Approx (0.164f));
+        for (int i = 1; i < rate / 1500; ++i)
+            CHECK (effect.process (0, 10, mode, rate) == Catch::Approx (0.15f));
+        CHECK (effect.process (0, 10, mode, rate) == 0.0f);
+        CHECK (effect.process (0, 2, 1, rate) == 0.0f);
+        CHECK (effect.process (-0.14f, 10, mode, rate) == Catch::Approx (-0.164f));
+    }
+}
+
+TEST_CASE ("The three Melodic macros are independently lockable", "[melodic][locks]")
+{
+    using P = ksh::MelodicPatch;
+    P patch;
+    ksh::SoundLocks locks {};
+    locks[0] = 101;
+    locks[1] = 76;
+    locks[11] = 1;
+    ksh::MelodicRack::apply (patch, locks);
+    CHECK (patch.values[P::impact] == 100);
+    CHECK (patch.values[P::material] == 75);
+    CHECK (patch.values[P::motion] == -100);
+    CHECK (P::parse (patch.values) == patch);
+    auto previous = nlohmann::json (patch.values);
+    previous[2] = 0;
+    previous.insert (previous.begin() + 24, { 100, 0 });
+    CHECK (P::parse (previous) == patch);
+    previous[2] = previous[25] = 100;
+    CHECK (P::parse (previous) == patch);
+    for (auto key : { P::material, P::impact, P::motion })
+    {
+        auto invalid = patch.values;
+        invalid[key] = 101;
+        CHECK_FALSE (P::parse (invalid));
+    }
+}
+
+TEST_CASE ("Melodic Material colours the note and Motion moves brightness across its attack", "[melodic][sound]")
+{
+    using P = ksh::MelodicPatch;
+    ksh::MelodicSynth synth;
+    synth.prepare (48000);
+    juce::AudioBuffer<float> audio (2, 14400);
+    juce::MidiBuffer notes;
+    notes.addEvent (juce::MidiMessage::noteOn (1, 57, 1.0f), 0);
+    ksh::MelodicSettings settings { true, {} };
+    const auto render = [&] (int material, int motion)
+    {
+        synth.reset();
+        audio.clear();
+        settings.patch.values[P::material] = material;
+        settings.patch.values[P::motion] = motion;
+        synth.render (audio, settings, notes, {}, false);
+        REQUIRE (audio.getMagnitude (0, audio.getNumSamples()) < 1.0f);
+    };
+    // RMS of the first difference relative to the signal weights high
+    // frequencies more heavily, independent of the amp envelope and level.
+    const auto brightness = [&] (int start)
+    {
+        const auto* samples = audio.getReadPointer (0, start);
+        double energy = 0, slope = 0;
+        for (int i = 1; i < 2000; ++i)
+        {
+            const double delta = samples[i] - samples[i - 1];
+            slope += delta * delta;
+            energy += samples[i] * samples[i];
+        }
+        REQUIRE (energy > 1.0e-6);
+        return std::sqrt (slope / energy);
+    };
+    render (0, 0);
+    const auto pure = brightness (0);
+    render (100, 0);
+    CHECK (brightness (0) > 2 * pure);
+    // A3 should keep its octave at 440 Hz through the upper half of Material.
+    for (int material : { 65, 75, 85, 95, 100 })
+    {
+        CAPTURE (material);
+        render (material, 0);
+        const auto energyAt = [&] (double hz)
+        {
+            double real = 0, imag = 0;
+            for (int i = 0; i < 4800; ++i)
+            {
+                const double angle = juce::MathConstants<double>::twoPi * hz * i / 48000;
+                real += audio.getSample (0, i) * std::cos (angle);
+                imag += audio.getSample (0, i) * std::sin (angle);
+            }
+            return real * real + imag * imag;
+        };
+        CHECK (energyAt (440) > 4 * energyAt (606));
+    }
+    for (int material : { 0, 50, 100 })
+    {
+        CAPTURE (material);
+        render (material, -100);
+        const auto brightAttack = brightness (0);
+        const auto softTail = brightness (11000);
+        render (material, 100);
+        CHECK (brightness (0) < brightAttack);
+        CHECK (brightness (11000) > 1.5 * softTail);
+    }
+}
+
 TEST_CASE ("Melodic stays bounded through a full voice bank and repeated XY changes", "[melodic][sound]")
 {
     ksh::MelodicSynth synth;
@@ -2590,9 +2703,47 @@ TEST_CASE ("Melodic stays bounded through a full voice bank and repeated XY chan
         synth.render (audio, settings, out, live, false);
         out.clear();
         REQUIRE (audio.getMagnitude (0, 512) > 0.001f);
+        CAPTURE (block, audio.getMagnitude (0, 512));
         for (int ch = 0; ch < 2; ++ch)
             CHECK (std::all_of (audio.getReadPointer (ch), audio.getReadPointer (ch) + 512,
                                 [] (float sample) { return std::isfinite (sample) && std::abs (sample) <= 1; }));
+    }
+}
+
+TEST_CASE ("Melodic Classic resonance rings at the cutoff and leaves the centre bypassed", "[melodic][sound]")
+{
+    using P = ksh::MelodicPatch;
+    ksh::MelodicSynth synth;
+    synth.prepare (48000);
+    ksh::MelodicSettings settings { true, {} };
+    auto& p = settings.patch.values;
+    p[P::material] = 0;
+    p[P::impact] = 95;
+    juce::MidiBuffer notes;
+    notes.addEvent (juce::MidiMessage::noteOn (1, 69, 0.2f), 0);
+    juce::AudioBuffer<float> audio (2, 9600);
+    const auto render = [&] (int filter, int resonance)
+    {
+        synth.reset();
+        audio.clear();
+        p[P::filter] = filter;
+        p[P::filterResonance] = resonance;
+        synth.render (audio, settings, notes, {}, false);
+        REQUIRE (audio.getMagnitude (0, 9600) < 1.0f);
+        return audio.getRMSLevel (0, 0, 4800);
+    };
+    const auto bypass = render (0, 0);
+    CHECK (render (0, 100) == Catch::Approx (bypass));
+    // Sweep through A4 with both the shared and per-note filters.
+    for (const int env : { 0, 1 })
+    {
+        p[P::filterEnv] = env;
+        const auto dry = render (-66, 0);
+        const auto middle = render (-66, 57);
+        const auto high = render (-66, 100);
+        CHECK (middle > 3 * dry);
+        CHECK (high > middle);
+        CHECK (high > 2 * render (-48, 100));
     }
 }
 
@@ -2633,7 +2784,7 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
     ksh::MelodicSettings settings { true, {} };
     auto legacy = settings.json();
     auto& values = legacy["patch"];
-    for (auto [key, maximum] : { std::pair { P::driveType, 2 }, std::pair { P::reverbType, 2 },
+    for (auto [key, maximum] : { std::pair { P::driveType, 3 }, std::pair { P::reverbType, 2 },
                                  std::pair { P::filterResonance, 100 }, std::pair { P::division, 5 } })
     {
         for (int invalid : { -1, maximum + 1 })
@@ -2643,7 +2794,7 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
             CHECK_FALSE (ksh::MelodicSettings::parse (bad));
         }
     }
-    while (values.size() > P::strike)
+    while (values.size() > P::motion)
         values.erase (values.size() - 1);
     for (int old = 0; old <= 4; ++old)
     {
@@ -2712,7 +2863,11 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
     };
     const auto soft = energy (P::driveType, 0);
     const auto hard = energy (P::driveType, 1);
+    const auto crushed = energy (P::driveType, 3);
+    CHECK (ksh::MelodicSettings::parse (settings.json()) == settings);
     const auto fold = energy (P::driveType, 2);
+    CHECK (crushed > 0);
+    CHECK (std::abs (crushed - fold) > 1.0e-6f);
     CHECK (std::abs (soft - hard) > 1.0e-6f);
     CHECK (std::abs (hard - fold) > 1.0e-6f);
     CHECK (std::abs (energy (P::filterResonance, 100) - fold) > 1.0e-6f);

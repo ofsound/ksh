@@ -1006,7 +1006,8 @@ namespace ksh::ui
                 juce::Path outline;
                 outline.addRoundedRectangle (r, 4);
                 const bool toggleOpen = (icon.isEmpty() || icon == "pads" || icon == "mutes" || icon == "computer" || icon == "jam") && b.getToggleState();
-                paintToolbarButton (g, outline, r, hover || down || b.hasKeyboardFocus (false), toggleOpen || down, b.isEnabled() ? 1.0f : 0.4f);
+                const auto tint = b.isColourSpecified (juce::TextButton::buttonOnColourId) ? b.findColour (juce::TextButton::buttonOnColourId) : Palette::accent;
+                paintToolbarButton (g, outline, r, hover || down || b.hasKeyboardFocus (false), toggleOpen || down, b.isEnabled() ? 1.0f : 0.4f, tint);
                 return;
             }
             const bool insetProjectArtwork = static_cast<bool> (b.getProperties()["insetProjectArtwork"]);
@@ -1025,6 +1026,9 @@ namespace ksh::ui
                     return;
                 }
                 footerSurface (g, r, b.getToggleState(), hover || b.hasKeyboardFocus (true), down, b.isEnabled());
+                const auto hint = b.getProperties()["shortcutHint"].toString();
+                if (hint.isNotEmpty())
+                    drawShortcutHint (g, hint, r.reduced (5, 3), b.getHeight(), juce::Justification::bottomRight);
                 const auto activity = static_cast<float> (b.getProperties()["midiActivity"]);
                 if (activity > 0.0f)
                 {
@@ -1155,10 +1159,12 @@ namespace ksh::ui
                 const auto bounds = b.getLocalBounds().toFloat();
                 const bool patternNumber = static_cast<bool> (b.getProperties()["patternBankNumber"]);
                 const auto insetReduction = static_cast<float> (b.getProperties()["dropdownInsetReduction"]);
-                const auto label = patternNumber ? bounds.withTrimmedLeft (6).withTrimmedRight (22)
+                const bool compactModule = b.getProperties().contains ("moduleSelector") && bounds.getWidth() < 90;
+                const auto label = compactModule ? bounds.withTrimmedLeft (7).withTrimmedRight (22)
+                                 : patternNumber ? bounds.withTrimmedLeft (6).withTrimmedRight (22)
                                                  : bounds.withTrimmedLeft (14 - insetReduction).withTrimmedRight (26 - insetReduction);
                 const float defaultSize = b.getHeight() >= 60 ? 18.0f : 13.0f;
-                const float fontSize = patternNumber ? 20.5f : static_cast<float> (b.getProperties().getWithDefault ("dropdownFontSize", defaultSize));
+                const float fontSize = compactModule ? 14.0f : patternNumber ? 20.5f : static_cast<float> (b.getProperties().getWithDefault ("dropdownFontSize", defaultSize));
                 const auto ink = b.isEnabled() ? Palette::text : Palette::faint;
                 if (static_cast<bool> (b.getProperties()["gridHeaderValue"]))
                     drawGridHeaderValue (g, b, b.getButtonText(), label, fontSize, ink, false);
@@ -1216,6 +1222,12 @@ namespace ksh::ui
                 if (footerControl)
                     g.setColour (footerInk (b.getToggleState(), b.isEnabled()));
                 auto r = b.getLocalBounds().toFloat();
+                if (insetFooterArtwork)
+                {
+                    r = footerArtworkBounds (r);
+                    if (b.isConnectedOnLeft()) r.setLeft (0);
+                    if (b.isConnectedOnRight()) r.setRight (static_cast<float> (b.getWidth()));
+                }
                 if (icon == "menu")
                 {
                     const auto centre = r.getCentre();
@@ -1426,12 +1438,14 @@ namespace ksh::ui
                 }
                 else if (icon == "mainGrid")
                 {
-                    for (int row = 0; row < 3; ++row)
-                        for (int column = 0; column < 3; ++column)
+                    constexpr std::array<int, 4> hits { 5, 2, 8, 5 };
+                    const auto ink = footerInk (b.getToggleState(), b.isEnabled());
+                    for (int row = 0; row < 4; ++row)
+                        for (int column = 0; column < 4; ++column)
                         {
-                            const float x = 2.0f + 7.5f * static_cast<float> (column);
-                            const float y = 2.0f + 7.5f * static_cast<float> (row);
-                            g.fillRoundedRectangle (x, y, 5, 5, 1);
+                            const bool hit = (hits[static_cast<size_t> (row)] & (1 << column)) != 0;
+                            g.setColour (ink.withMultipliedAlpha (hit ? 1.0f : 0.42f));
+                            g.fillRoundedRectangle (1 + 5.75f * static_cast<float> (column), 1 + 5.75f * static_cast<float> (row), 4.75f, 4.75f, 0.9f);
                         }
                 }
                 else if (icon == "melodic")
@@ -1556,7 +1570,10 @@ namespace ksh::ui
             const auto bounds = b.getLocalBounds().toFloat();
             if (static_cast<bool> (b.getProperties()["gridToolbarAction"]))
             {
-                drawButtonLabel (g, b.getButtonText(), bounds, 16.0f, footerInk (down || b.getToggleState(), b.isEnabled()));
+                auto ink = footerInk (down || b.getToggleState(), b.isEnabled());
+                if (b.isEnabled() && b.isColourSpecified (juce::TextButton::buttonOnColourId))
+                    ink = Palette::text.interpolatedWith (b.findColour (juce::TextButton::buttonOnColourId), b.getToggleState() ? 0.8f : 0.4f);
+                drawButtonLabel (g, b.getButtonText(), bounds, b.getHeight() < 50 ? 14.0f : 16.0f, ink);
                 return;
             }
             const bool active = b.getToggleState() || down;

@@ -334,7 +334,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
                 hit.low += alpha * (value - hit.low);
                 if (classicTone != 0)
                     value = classicTone < 0 ? hit.low : value - hit.low;
-                value = soundEffects::saturate (value, drive, sound.driveMode);
+                value = hit.shaper.process (value, drive, sound.driveMode, rate);
                 dry[i] += value * hit.gain * static_cast<float> (decayGain (hit.envelope, sound.slope));
                 hit.envelope -= hit.fadeStep;
             }

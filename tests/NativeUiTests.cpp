@@ -8682,9 +8682,9 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     panel.dials[8].setValue (65, juce::sendNotificationSync);
     CHECK (editor.controller.state.playback.channels[0].sound.balance == -35);
     CHECK (editor.controller.state.playback.channels[0].sound.level == 65);
-    panel.dials[4].chooseType (2);
+    panel.dials[4].chooseType (3);
     panel.dials[5].chooseType (1);
-    CHECK (editor.controller.state.playback.channels[0].sound.driveMode == 2);
+    CHECK (editor.controller.state.playback.channels[0].sound.driveMode == 3);
     CHECK (editor.controller.state.playback.channels[0].sound.reverbMode == 1);
     capture ("sound");
     auto& drive = panel.dials[4];
@@ -8904,6 +8904,8 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     {
         const auto accent = Palette::channel (15, editor.controller.drumColors);
         CHECK (popupAccent (&module->moduleSelector) == accent);
+        CHECK (popupAccent (&module->delaySync) == accent);
+        CHECK (module->filterEG.getName() == "Env");
         for (auto& dial : module->dials)
             if (dial.chooseType)
             {
@@ -8918,6 +8920,15 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     capture ("ipad-rack");
     auto* synthRow = bank->getChildComponent (16);
     REQUIRE (synthRow->isVisible());
+    SoundPanel* synthPanel = nullptr;
+    for (auto* child : synthRow->getChildren())
+        if (auto* candidate = dynamic_cast<SoundPanel*> (child)) synthPanel = candidate;
+    REQUIRE (synthPanel);
+    CHECK_FALSE (synthPanel->moduleSelector.getProperties().contains ("dropdown"));
+    CHECK (synthPanel->dials[0].getName() == "Impact");
+    CHECK (synthPanel->dials[1].getName() == "Motion");
+    for (size_t i = 0; i < 3; ++i)
+        CHECK (synthPanel->dials[i].getBounds().getCentreX() == module->dials[i].getBounds().getCentreX());
     CHECK (synthRow->getY() == last->getBottom());
     CHECK (synthRow->getBottom() == bank->getHeight());
     CHECK (last->getY() == 7 * last->getHeight());
@@ -9200,6 +9211,21 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     CHECK (view->getY() == (phone ? editor.layout.compactHeaderBottom() : Layout::headerHeight));
     const auto xy = view->spectrumBounds();
     CHECK (xy.getHeight() == Catch::Approx (xy.getWidth()));
+    std::vector<SoundDial*> timbre;
+    for (auto* child : view->getChildren())
+        if (auto* dial = dynamic_cast<SoundDial*> (child); dial && dial->getBounds().getCentreX() < xy.getRight())
+            timbre.push_back (dial);
+    REQUIRE (timbre.size() == 3);
+    CHECK (timbre[0]->getTitle() == "Material");
+    CHECK (timbre[1]->getTitle() == "Impact");
+    CHECK (timbre[2]->getTitle() == "Motion");
+    for (auto* dial : timbre)
+    {
+        CHECK_FALSE (dial->chooseType);
+        CHECK_FALSE (dial->chooseResonance);
+        CHECK (dial->getWidth() >= 42);
+        CHECK (dial->getHeight() >= 42);
+    }
     const auto waveform = view->waveformBounds();
     const auto env = view->envelopeBounds();
     REQUIRE_FALSE (waveform.isEmpty());
@@ -9255,6 +9281,13 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     const auto box = view->envelopeBounds();
     CHECK (box.getHeight() >= xy.getHeight() * 0.5f);
     const auto plot = box.reduced (21, 14);
+    const auto transientWidth = [] (int value) { return 0.05f + 0.56f * static_cast<float> (value) / static_cast<float> (100 + value); };
+    const auto& initial = before.patch.values;
+    const float attackX = transientWidth (initial[MelodicPatch::attack]);
+    const float decayX = attackX + transientWidth (initial[MelodicPatch::decay]);
+    const float sustainY = 1 - std::sqrt (0.01f * static_cast<float> (initial[MelodicPatch::sustain]));
+    const float releaseStart = decayX + 0.24f;
+    const float releaseX = releaseStart + 0.02f + 0.0023f * static_cast<float> (initial[MelodicPatch::release]);
     const auto drag = [&] (juce::Point<float> from, juce::Point<float> delta)
     {
         view->mouseDown (gridEvent (*view, from, from, juce::ModifierKeys::leftButtonModifier));
@@ -9262,26 +9295,36 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         view->mouseUp (gridEvent (*view, from + delta, from, 0, true));
     };
     const auto& patch = editor.controller.state.playback.melodic.patch;
-    drag (plot.getRelativePoint (0.0292f, 0.0f), { 19, 0 });
+    for (const auto stage : { MelodicPatch::attack, MelodicPatch::decay })
+    {
+        const auto dragOrigin = stage == MelodicPatch::attack ? plot.getRelativePoint (attackX, 0.0f) : plot.getRelativePoint (decayX, sustainY);
+        const float step = transientWidth (initial[stage] + 1) - transientWidth (initial[stage]);
+        CHECK (step > 0.0023f);
+        drag (dragOrigin, { step * plot.getWidth(), 0 });
+        CHECK (patch.values[stage] == initial[stage] + 1);
+        CHECK (patch.values[MelodicPatch::sustain] == initial[MelodicPatch::sustain]);
+        editor.controller.undo();
+    }
+    drag (plot.getRelativePoint (attackX, 0.0f), { 19, 0 });
     CHECK (patch.values[MelodicPatch::attack] > before.patch.values[MelodicPatch::attack]);
     CHECK (patch.values[MelodicPatch::decay] == before.patch.values[MelodicPatch::decay]);
     editor.controller.undo();
-    drag (plot.getRelativePoint (0.7124f, 1.0f), { 18, -10 });
+    drag (plot.getRelativePoint (releaseX, 1.0f), { 18, -10 });
     CHECK (patch.values[MelodicPatch::release] > before.patch.values[MelodicPatch::release]);
     CHECK (patch.values[MelodicPatch::sustain] == before.patch.values[MelodicPatch::sustain]);
     editor.controller.undo();
-    drag (plot.getRelativePoint (0.37f, 0.40f), { 15, -10 });
+    drag (plot.getRelativePoint ((decayX + releaseStart) / 2, sustainY), { 15, -10 });
     CHECK (patch.values[MelodicPatch::sustain] > before.patch.values[MelodicPatch::sustain]);
     CHECK (patch.values[MelodicPatch::release] == before.patch.values[MelodicPatch::release]);
     editor.controller.undo();
-    drag (plot.getRelativePoint (0.1481f, 0.40f), { 15, -14 });
+    drag (plot.getRelativePoint (decayX, sustainY), { 15, -14 });
     CHECK (patch.values[MelodicPatch::decay] > before.patch.values[MelodicPatch::decay]);
     CHECK (patch.values[MelodicPatch::sustain] > before.patch.values[MelodicPatch::sustain]);
     editor.controller.undo();
     CHECK (patch == before.patch);
-    for (auto [slope, x, y] : { std::tuple { MelodicPatch::attackSlope, 0.0146f, 0.5f },
-                                std::tuple { MelodicPatch::decaySlope, 0.08865f, 0.2f },
-                                std::tuple { MelodicPatch::releaseSlope, 0.65525f, 0.7f } })
+    for (auto [slope, x, y] : { std::tuple { MelodicPatch::attackSlope, attackX / 2, 0.5f },
+                                std::tuple { MelodicPatch::decaySlope, (attackX + decayX) / 2, sustainY / 2 },
+                                std::tuple { MelodicPatch::releaseSlope, (releaseStart + releaseX) / 2, (1 + sustainY) / 2 } })
     {
         drag (plot.getRelativePoint (x, y), { 0, -15 });
         CHECK (patch.values[slope] > 0);
@@ -9304,7 +9347,7 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         CHECK (patch == before.patch);
     }
     using P = MelodicPatch;
-    for (auto [title, key, choice] : { std::tuple { "Filter", P::filterType, 1 }, std::tuple { "Drive", P::driveType, 2 },
+    for (auto [title, key, choice] : { std::tuple { "Filter", P::filterType, 1 }, std::tuple { "Drive", P::driveType, 3 },
                                       std::tuple { "Reverb", P::reverbType, 2 }, std::tuple { "Delay", P::delayFeedback, 3 } })
     {
         SoundDial* dial = nullptr;
@@ -9324,7 +9367,7 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
             REQUIRE (dial->chooseResonance);
             dial->chooseResonance (4);
             CHECK (patch.values[P::filterResonance] == 100);
-            CHECK (patch.values[P::resonance] == before.patch.values[P::resonance]);
+            CHECK (patch.values[P::impact] == before.patch.values[P::impact]);
             editor.controller.undo();
             view->sync();
         }
@@ -9525,10 +9568,12 @@ TEST_CASE ("Rack Mod overwrites one dial independently of the base patch", "[nat
     arm->setToggleState (true, juce::sendNotificationSync);
     SoundDial* dial = nullptr;
     SoundDial* release = nullptr;
+    SoundDial* motion = nullptr;
     const auto find = [&] (const auto& self, juce::Component& component) -> void
     {
         if (auto* d = dynamic_cast<SoundDial*> (&component); d && d->getTitle() == "Volume track 1") dial = d;
         if (auto* d = dynamic_cast<SoundDial*> (&component); d && d->getTitle() == "Melodic Release") release = d;
+        if (auto* d = dynamic_cast<SoundDial*> (&component); d && d->getTitle() == "Melodic Motion") motion = d;
         for (auto* child : component.getChildren()) self (self, *child);
     };
     find (find, editor);
@@ -9549,6 +9594,15 @@ TEST_CASE ("Rack Mod overwrites one dial independently of the base patch", "[nat
     CHECK (editor.controller.cell ({ 0, 0 }).soundLocks[8] == 0);
     REQUIRE (release);
     const auto base = editor.controller.state.playback.melodic.patch;
+    REQUIRE (motion);
+    motion->onDragStart();
+    motion->setValue (-65, juce::sendNotificationSync);
+    motion->onDragEnd();
+    auto modulated = base;
+    MelodicRack::apply (modulated, editor.controller.state.playback.sourceSettings[0].melodicLocks[0]);
+    CHECK (modulated.values[MelodicPatch::motion] == -65);
+    CHECK (modulated.values[MelodicPatch::material] == base.values[MelodicPatch::material]);
+    editor.controller.undo();
     release->onDragStart();
     release->setValue (67, juce::sendNotificationSync);
     release->onDragEnd();
@@ -9654,18 +9708,30 @@ TEST_CASE ("Record Mod works in individual editors and shared Mod follows the fi
     chooser->dismiss();
     synth->open();
     synth->recordMod.setToggleState (true, juce::sendNotificationSync);
-    SoundDial* resonance = nullptr;
+    SoundDial* material = nullptr;
     for (auto* child : synth->getChildren())
-        if (child->getTitle() == "Resonance") resonance = dynamic_cast<SoundDial*> (child);
-    REQUIRE (resonance);
+        if (child->getTitle() == "Material") material = dynamic_cast<SoundDial*> (child);
+    REQUIRE (material);
     const auto before = editor.controller.state.playback.melodic.patch;
-    resonance->onDragStart();
-    resonance->setValue (59, juce::sendNotificationSync);
-    resonance->onDragEnd();
-    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][0] == 60);
+    material->onDragStart();
+    material->setValue (59, juce::sendNotificationSync);
+    editor.sync();
+    CHECK (juce::roundToInt (material->getValue()) == 59);
+    for (int block = 0; block < 32 && processor.getCurrentStepForUi() == 1; ++block)
+        processor.processBlock (audio, midi);
+    REQUIRE (processor.getCurrentStepForUi() == 2);
+    editor.sync();
+    CHECK (juce::roundToInt (material->getValue()) == 59);
+    material->setValue (72, juce::sendNotificationSync);
+    material->onDragEnd();
+    CHECK (juce::roundToInt (material->getValue()) == 72);
+    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[1][1] == 73);
+    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][1] == 60);
     CHECK (editor.controller.state.playback.melodic.patch == before);
     editor.controller.undo();
-    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][0] == 0);
+    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][1] == 0);
+    CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[1][1] == 0);
+    CHECK (juce::roundToInt (material->getValue()) == before.values[MelodicPatch::material]);
     synth->setVisible (false);
     editor.layout.firstTrack = 0;
     editor.sync();

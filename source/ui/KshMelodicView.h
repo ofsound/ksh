@@ -12,6 +12,7 @@ public:
     ~MelodicView() override;
     void open();
     void sync();
+    void updatePlayback (bool force = false);
     void resized() override;
     void paint (juce::Graphics&) override;
     void visibilityChanged() override;
@@ -28,11 +29,14 @@ public:
     bool browsing() const { return browser.isVisible(); }
     std::function<void(bool)> onVisibility;
     juce::TextButton recordMod { "Record Mod" };
+    std::function<MelodicPatch()> playbackPatch;
     std::function<bool (MelodicPatch::Control, int)> captureControl;
     std::function<void()> endControlGesture;
 
 private:
     EditorController& controller;
+    MelodicPatch displayedPatch;
+    SoundHitPulse notePulse;
     ProjectBrowser browser;
     class PluckPreview;
     std::unique_ptr<PluckPreview> previewWave;
@@ -41,7 +45,7 @@ private:
     juce::TextButton solo { "Solo" };
     std::array<juce::TextButton, 4> pitchButtons;
     std::array<juce::Rectangle<int>, 2> pitchLabels;
-    std::array<SoundDial, 18> dials;
+    std::array<SoundDial, 16> dials;
     juce::Rectangle<float> envelope, envelopeValues;
     struct EnvelopeDrag
     {

@@ -10,21 +10,38 @@ namespace
     {
         const char* name;
         Patch patch;
-        constexpr Factory (const char* title, Patch sound) : name (title), patch (sound)
+        constexpr Factory (const char* title, int tilt, int focus, int material, int impact, int motion,
+                           int attack, int decay, int sustain, int release, int width, int drive, int level,
+                           int reverb = 0, int delay = 0) : name (title)
         {
-            patch.values[Patch::delayFeedback] = Patch {}.values[Patch::delayFeedback];
-            patch.values[Patch::division] = Patch {}.values[Patch::division];
+            auto& v = patch.values;
+            v[Patch::tilt] = tilt;
+            v[Patch::focus] = focus;
+            v[Patch::material] = material;
+            v[Patch::impact] = impact;
+            v[Patch::motion] = motion;
+            v[Patch::attack] = attack;
+            v[Patch::decay] = decay;
+            v[Patch::sustain] = sustain;
+            v[Patch::release] = release;
+            v[Patch::width] = width;
+            v[Patch::drive] = drive;
+            v[Patch::level] = level;
+            v[Patch::reverb] = reverb;
+            v[Patch::delay] = delay;
         }
+        constexpr explicit Factory (const char* title) : name (title) {}
     };
     constexpr std::array factory {
-        Factory { "Prism Keys", {} },
-        Factory { "Felt", { { 19, 64, 93, 25, 7, 49, 12, 32, 38, 22, 72 } } },
-        Factory { "Wire Bells", { { 71, 34, 99, 78, 0, 66, 0, 67, 84, 9, 69 } } },
-        Factory { "Mist", { { 34, 74, 69, 68, 65, 63, 77, 74, 98, 4, 57 } } },
-        Factory { "Reed Choir", { { 46, 83, 90, 74, 35, 60, 85, 52, 57, 31, 60 } } },
-        Factory { "Charcoal Bass", { { 17, 27, 79, 30, 3, 38, 68, 23, 0, 55, 74 } } },
-        Factory { "Dust Pluck", { { 60, 46, 51, 49, 0, 29, 0, 21, 61, 25, 72 } } },
-        Factory { "Halo", { { 66, 22, 97, 33, 52, 67, 50, 82, 80, 7, 58 } } }
+        Factory { "Clean Pluck" },
+        Factory { "Prism Keys",    45, 62,  75, 64,  32,  4, 43, 36, 41, 65,  8, 62, 18 },
+        Factory { "Felt",          31, 58,  33, 82, -72,  7, 49, 12, 32, 38, 12, 66 },
+        Factory { "Wire Bells",    52, 44, 100, 97, -16,  0, 66,  0, 67, 84,  4, 58, 26 },
+        Factory { "Mist",          38, 64,  12, 14,  82, 55, 63, 77, 74, 98,  4, 47, 36 },
+        Factory { "Reed Choir",    46, 65,  25, 34,  22, 28, 60, 85, 52, 57, 19, 48, 16 },
+        Factory { "Charcoal Bass", 25, 39,  48, 45, -57,  2, 38, 68, 23,  0, 38, 54 },
+        Factory { "Dust Pluck",    58, 46,  56, 39, -94,  0, 26,  0, 21, 61, 17, 54 },
+        Factory { "Halo",          54, 38,  74, 51, 100, 16, 67, 50, 72, 80,  5, 54, 32, 17 }
     };
     struct DialSpec
     {
@@ -34,19 +51,17 @@ namespace
         Patch::Control menu = Patch::count;
     };
     constexpr std::array controls {
-        DialSpec { Patch::resonance, "Resonance" },
-        DialSpec { Patch::harmonics, "Harmonics" },
-        DialSpec { Patch::strike, "Strike" },
-        DialSpec { Patch::stretch, "Stretch" },
-        DialSpec { Patch::bloom, "Bloom" },
+        DialSpec { Patch::material, "Material" },
+        DialSpec { Patch::impact, "Impact" },
+        DialSpec { Patch::motion, "Motion" },
         DialSpec { Patch::filter, "Filter", TrackSound::filter, Patch::filterType },
         DialSpec { Patch::filterResonance, "Filter Res" },
-        DialSpec { Patch::filterEnv, "Env > Filter" },
+        DialSpec { Patch::filterEnv, "Filter Env" },
         DialSpec { Patch::drive, "Drive", TrackSound::drive, Patch::driveType },
-        DialSpec { Patch::width, "Width" },
         DialSpec { Patch::reverb, "Reverb", TrackSound::reverb, Patch::reverbType },
         DialSpec { Patch::delay, "Delay", TrackSound::delay, Patch::delayFeedback },
         DialSpec { Patch::division, "Sync", TrackSound::division },
+        DialSpec { Patch::width, "Width" },
         DialSpec { Patch::level, "Level" },
         DialSpec { Patch::attack, "Attack" },
         DialSpec { Patch::decay, "Decay" },
@@ -200,10 +215,14 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         addAndMakeVisible (button);
         button->setTitle (button->getButtonText());
     }
+    for (auto* button : { &power, &solo, &recordMod, &presets, &load, &save, &done })
+        button->getProperties().set ("gridToolbarAction", true);
+    undo.getProperties().set ("historySegment", 0);
+    redo.getProperties().set ("historySegment", 1);
     recordMod.setTitle ("Record Melodic modulation");
     recordMod.setClickingTogglesState (true);
     recordMod.setColour (juce::TextButton::buttonOnColourId, Palette::recording);
-    recordMod.setTooltip ("Record shared rack controls during playback, including Release, Filter, EG and Sync.");
+    recordMod.setTooltip ("Record shared rack controls during playback, including Release, Filter, Env and Sync.");
     power.setToggleable (true);
     power.setTooltip ("Play all Note tracks and incoming MIDI through Melodic.");
     power.onClick = [this]
@@ -228,6 +247,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     {
         auto& button = pitchButtons[i];
         addAndMakeVisible (button);
+        button.getProperties().set ("gridToolbarAction", true);
         button.setButtonText (i % 2 ? "+" : "-");
         button.setTitle (juce::String (pitchNames[i / 2]) + (i % 2 ? " up" : " down"));
         button.onClick = [this, i]
@@ -269,36 +289,34 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
                      : seconds < 1 ? juce::String (juce::roundToInt (seconds * 1000)) + " ms" : juce::String (seconds, 2) + " s";
             };
         }
-        if (spec.value == Patch::resonance)
-            dial.shortCaption = "Res";
-        if (spec.value == Patch::harmonics)
-            dial.shortCaption = "Harm";
         if (spec.value == Patch::filterResonance)
             dial.shortCaption = "Filt Res";
-        if (spec.value == Patch::filterEnv)
-            dial.shortCaption = "Filt Env";
-        if (spec.value == Patch::bloom || spec.value == Patch::filterEnv)
+        if (spec.value == Patch::motion || spec.value == Patch::filterEnv)
             dial.setRange (-100, 100, 1);
-        if (spec.value == Patch::strike)
-            dial.setTooltip ("Turn sustained noise into a short strike that lets the resonators ring.");
-        if (spec.value == Patch::stretch)
-            dial.setTooltip ("Spread the upper harmonics toward metallic overtones while keeping the root in tune.");
-        if (spec.value == Patch::bloom)
-            dial.setTooltip ("Turn left to damp the upper harmonics or right to let them fade in.");
+        if (spec.value == Patch::material)
+        {
+            dial.setTooltip ("Blend from pure through hollow to bright while keeping the harmonics in tune.");
+            dial.formatValue = [] (int value)
+            {
+                constexpr std::array names { "Pure", "Soft", "Hollow", "Full", "Bright" };
+                return juce::String (names[static_cast<size_t> ((value + 12) / 25)]) + " " + juce::String (value);
+            };
+        }
+        if (spec.value == Patch::impact)
+            dial.setTooltip ("Move from airy sustain through a pluck to a hard, ringing hit.");
+        if (spec.value == Patch::motion)
+            dial.setTooltip ("Turn left for a bright attack that softens, right for overtones that swell after the attack.");
         if (spec.value == Patch::filterResonance)
             dial.setTooltip ("Emphasize the cutoff or tighten the bandpass width.");
         if (spec.value == Patch::filterEnv)
-        {
-            dial.setName (juce::String::fromUTF8 ("Env → Filter"));
             dial.setTooltip ("Each note's amp envelope sweeps up to five octaves. Bandpass stays active at center.");
-        }
         const auto change = [this] (Patch::Control key, int value, const juce::String& label)
         {
             auto settings = controller.state.playback.melodic;
             settings.patch.values[key] = value;
             if (captureControl && captureControl (key, value))
             {
-                previewWave->request (settings.patch, controller.state.playback.tempo);
+                updatePlayback();
                 return;
             }
             apply (settings, "Melodic " + label);
@@ -346,7 +364,6 @@ void MelodicView::sync()
         xyPointer.reset();
         envelopeDrag.reset();
     }
-    if (isVisible()) previewWave->request (controller.state.playback.melodic.patch, controller.state.playback.tempo);
     browser.refreshCurrentProject();
     const auto& settings = controller.state.playback.melodic;
     if (!settings.enabled || settings.muted)
@@ -370,12 +387,26 @@ void MelodicView::sync()
     if (current != juce::File())
         title = selected.name + (selected.patch == settings.patch ? "" : " *");
     presets.setButtonText (title);
+    updatePlayback (true);
+}
+
+void MelodicView::updatePlayback (bool force)
+{
+    // Keep playback and held Mod values out of preset saves and base patch edits.
+    const auto& state = controller.state.playback;
+    const auto patch = playbackPatch && (recordMod.getToggleState() || !controller.editing())
+                         ? playbackPatch() : state.melodic.patch;
+    if (isVisible()) previewWave->request (patch, state.tempo);
+    if (isVisible() && notePulse.update (controller.processor.takeMelodicHit(), juce::Time::getMillisecondCounterHiRes()))
+        repaint (spectrum.getSmallestIntegerContainer().removeFromTop (32));
+    if (!force && patch == displayedPatch) return;
+    displayedPatch = patch;
     for (size_t i = 0; i < dials.size(); ++i)
     {
         dials[i].accent = Palette::accent;
         if (controls[i].menu != Patch::count)
-            dials[i].syncEffect (settings.patch.values[controls[i].menu], (settings.patch.values[Patch::filterResonance] + 12) / 25, Palette::accent);
-        dials[i].setValue (settings.patch.values[controls[i].value], juce::dontSendNotification);
+            dials[i].syncEffect (patch.values[controls[i].menu], (patch.values[Patch::filterResonance] + 12) / 25, Palette::accent);
+        dials[i].setValue (patch.values[controls[i].value], juce::dontSendNotification);
     }
     repaint();
 }
@@ -471,8 +502,9 @@ void MelodicView::resized()
     place (solo, compact ? 50 : 76);
     recordMod.setButtonText (compact ? "Rec Mod" : "Record Mod");
     place (recordMod, narrow ? 74 : compact ? 84 : 122);
-    place (undo, side + 4);
-    place (redo, side + 4);
+    auto history = header.removeFromLeft (2 * side + 8).reduced (2, 0);
+    undo.setBounds (history.removeFromLeft (side + 2));
+    redo.setBounds (history.withTrimmedLeft (-1));
     for (size_t i = 0; i < pitchControls.size(); ++i)
     {
         const int labelWidth = narrow ? 36 : compact ? 54 : 116;
@@ -498,13 +530,22 @@ void MelodicView::resized()
     envelope = area.toFloat().reduced (3).withHeight (static_cast<float> (graphHeight - 6) * 0.5f);
     area.setTop (juce::roundToInt (envelope.getBottom()));
     auto strip = area.removeFromBottom (std::min (dialHeight, std::max (42, area.getHeight() - 60)));
-    // A common baseline keeps all fourteen controls usable on smaller screens.
+    // Centre the three timbre controls under the spectrum on wide layouts.
     strip = strip.withX (dialRow.getX()).withWidth (dialRow.getWidth());
-    for (size_t i = 0; i < bottomDials; ++i)
+    const int filterGap = compact ? 5 : 18;
+    const int driveGap = compact ? 10 : 28;
+    const int timbreWidth = std::max (left.getWidth(), (strip.getWidth() - filterGap - driveGap) / 4);
+    auto timbre = strip.removeFromLeft (timbreWidth);
+    for (size_t i = 0; i < 3; ++i)
+        dials[i].setBounds (timbre.removeFromLeft (timbre.getWidth() / static_cast<int> (3 - i)));
+    strip.removeFromLeft (filterGap);
+    int dialSpace = strip.getWidth() - driveGap;
+    for (size_t i = 3; i < bottomDials; ++i)
     {
-        if (i == 5 || i == 8) strip.removeFromLeft (compact ? 5 : 18);
-        const int gaps = (i < 5 ? 2 : i < 8 ? 1 : 0) * (compact ? 5 : 18);
-        dials[i].setBounds (strip.removeFromLeft ((strip.getWidth() - gaps) / static_cast<int> (bottomDials - i)));
+        if (controls[i].value == Patch::drive) strip.removeFromLeft (driveGap);
+        const int width = dialSpace / static_cast<int> (bottomDials - i);
+        dials[i].setBounds (strip.removeFromLeft (width));
+        dialSpace -= width;
     }
     const int gap = std::clamp (area.getHeight() - 52, 0, compact ? 6 : 12);
     auto fields = area.withTrimmedTop (gap);
@@ -527,26 +568,37 @@ namespace
         static constexpr std::array bends { Patch::attackSlope, Patch::decaySlope, Patch::count, Patch::releaseSlope };
         static constexpr std::array ramps { 0u, 1u, 3u };
         static constexpr std::array ends { 1u, 2u, 3u, 4u };
-        static constexpr float travel = 0.23f;
+        // Give short attacks and decays twice the drag travel near zero.
+        // Invert the same curve for dragging so the handle follows the pointer.
+        static float transientWidth (float x)
+        {
+            return 0.05f + 0.28f * (2 * x / (1 + x));
+        }
+        static float transientValue (float width)
+        {
+            const float t = std::clamp ((width - 0.05f) / 0.28f, 0.0f, 1.0f);
+            return t / (2 - t);
+        }
 
-        // The hold is illustrative. Give time stages independent lengths,
-        // borrowing space from the hold only when long ramps need it.
+        // At maximum A + D + R (33% + 33% + 25%), keep 9% for sustain.
+        static constexpr float hold = 0.24f, compressionStart = 0.66f, compression = 0.6f;
+        static constexpr float releaseTravel = 0.23f;
         static float endPosition (float duration)
         {
-            return duration + 0.45f - 0.8f * std::max (0.0f, duration - 0.5f);
+            return duration + hold - compression * std::max (0.0f, duration - compressionStart);
         }
         static float durationAt (float end)
         {
-            return end - 0.45f + 4 * std::max (0.0f, end - 0.95f);
+            return end - hold + compression / (1 - compression) * std::max (0.0f, end - hold - compressionStart);
         }
 
         EnvelopeGraph (juce::Rectangle<float> box, const Patch& patch)
         {
             plot = box.reduced (21, 14);
             const auto norm = [&] (Patch::Control c) { return static_cast<float> (patch.values[c]) * 0.01f; };
-            const float a = 0.02f + travel * norm (Patch::attack);
-            const float d = 0.02f + travel * norm (Patch::decay);
-            const float r = 0.02f + travel * norm (Patch::release);
+            const float a = transientWidth (norm (Patch::attack));
+            const float d = transientWidth (norm (Patch::decay));
+            const float r = 0.02f + releaseTravel * norm (Patch::release);
             const float end = endPosition (a + d + r);
             // A square root puts the first 1% step ten percent above silence.
             // Keep the low end linear and preserve the upper curve.
@@ -599,8 +651,7 @@ juce::Rectangle<int> MelodicView::waveformBounds() const
 
 void MelodicView::paintEnvelope (juce::Graphics& g)
 {
-    const auto& patch = controller.state.playback.melodic.patch;
-    const EnvelopeGraph graph (envelope, patch);
+    const EnvelopeGraph graph (envelope, displayedPatch);
     const auto accent = Palette::accent;
     g.setColour (Palette::app);
     g.fillRoundedRectangle (envelope, 9);
@@ -670,9 +721,9 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
             handle = std::clamp (static_cast<int> (x * 4), 0, 3);
         }
         else
-            handle = EnvelopeGraph (envelope, settings.patch).hit (e.position);
+            handle = EnvelopeGraph (envelope, displayedPatch).hit (e.position);
         if (handle < 0) return;
-        envelopeDrag = EnvelopeDrag { e.source.getIndex(), handle, settings.patch, readout };
+        envelopeDrag = EnvelopeDrag { e.source.getIndex(), handle, displayedPatch, readout };
         controller.begin ("Melodic envelope");
         repaint();
         return;
@@ -695,15 +746,16 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
         change (graph.stages[i], -drag.y * 0.75f);
     else
     {
-        if (i != 2)
+        const float dx = drag.x / graph.plot.getWidth();
+        if (i < 2)
         {
-            float dx = drag.x / graph.plot.getWidth();
-            if (i == 3)
-            {
-                const float end = (graph.nodes[4].x - graph.plot.getX()) / graph.plot.getWidth();
-                dx = graph.durationAt (end + dx) - graph.durationAt (end);
-            }
-            change (graph.stages[i], dx * 100 / graph.travel);
+            const float width = (graph.nodes[i + 1].x - graph.nodes[i].x) / graph.plot.getWidth();
+            settings.patch.values[graph.stages[i]] = juce::roundToInt (100 * graph.transientValue (width + dx));
+        }
+        else if (i == 3)
+        {
+            const float end = (graph.nodes[4].x - graph.plot.getX()) / graph.plot.getWidth();
+            change (Patch::release, (graph.durationAt (end + dx) - graph.durationAt (end)) * 100 / graph.releaseTravel);
         }
         if (i == 1 || i == 2)
         {
@@ -713,7 +765,7 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
     }
     if (handle == 3 && captureControl && captureControl (Patch::release, settings.patch.values[Patch::release]))
     {
-        previewWave->request (settings.patch, controller.state.playback.tempo);
+        updatePlayback();
         return;
     }
     apply (settings, "Melodic envelope");
@@ -771,6 +823,11 @@ void MelodicView::paint (juce::Graphics& g)
     curve.closeSubPath();
     g.setColour (accent.withAlpha (0.09f));
     g.fillPath (curve);
+    const auto led = spectrum.getTopRight().translated (-16, 16);
+    g.setColour (accent.withAlpha (0.25f * notePulse.intensity));
+    g.fillEllipse (led.x - 10, led.y - 10, 20, 20);
+    g.setColour (Palette::border.interpolatedWith (accent.brighter (0.6f), notePulse.intensity));
+    g.fillEllipse (led.x - 4, led.y - 4, 8, 8);
     text (g, "Noise Spectrum", spectrum.reduced (12, 5).withHeight (22), 17, Palette::text, true, juce::Justification::centredLeft);
     g.setColour (accent.withAlpha (0.25f * glowScale));
     g.fillEllipse (spectrum.withSizeKeepingCentre (32, 32).withCentre (point));
@@ -783,7 +840,7 @@ void MelodicView::paint (juce::Graphics& g)
 void MelodicView::mouseMove (const juce::MouseEvent& e)
 {
     const int hit = !e.source.isTouch() && envelope.contains (e.position)
-                  ? EnvelopeGraph (envelope, controller.state.playback.melodic.patch).hit (e.position) : -1;
+                  ? EnvelopeGraph (envelope, displayedPatch).hit (e.position) : -1;
     const int node = hit == 2 ? -1 : hit;
     if (hoveredNode != node)
     {
@@ -849,7 +906,12 @@ void MelodicView::mouseUp (const juce::MouseEvent& e)
 
 void MelodicView::visibilityChanged()
 {
-    if (isVisible()) previewWave->request (controller.state.playback.melodic.patch, controller.state.playback.tempo);
+    if (isVisible())
+    {
+        controller.processor.takeMelodicHit();
+        notePulse = {};
+        updatePlayback (true);
+    }
     if (onVisibility) onVisibility (isVisible());
     if (!isVisible())
     {

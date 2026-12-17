@@ -494,7 +494,7 @@ TEST_CASE ("Songs and independent sound locks round trip in v1 projects", "[engi
     auto state = engine.serializeForPersistence();
     CHECK_FALSE (state.contains ("song"));
     CHECK_FALSE (state.contains ("soundLocks"));
-    state["melodicLocks"] = { { 0, 1, 2, 68, true } };
+    state["melodicLocks"] = { { 0, 1, 0, 81 }, { 0, 1, 1, 76 }, { 0, 1, 2, 68, true }, { 0, 1, 11, 201, true } };
     state["song"] = { { "enabled", true }, { "blocks", { { 15, 1 }, { 2, 8 } } } };
     Cell cell;
     for (size_t i = 0; i < TrackSound::lanes.size(); ++i)

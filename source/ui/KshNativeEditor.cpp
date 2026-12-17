@@ -526,6 +526,7 @@ namespace ksh::ui
             if (layout.hasFooter() && !syncing) sync();
         };
         addChildComponent (moduleView);
+        melodicView.playbackPatch = [this] { return moduleView.displayedMelodicPatch(); };
         melodicView.captureControl = [this] (MelodicPatch::Control key, int value)
         {
             for (size_t i = 0; i < MelodicRack::controls.size(); ++i)
@@ -1625,6 +1626,7 @@ namespace ksh::ui
         zoomSelection.setToggleState (zoomed, juce::dontSendNotification);
         const juce::String action = zoomed ? "Zoom Out" : "Zoom to Selection";
         zoomSelection.setTitle (action);
+        zoomSelection.getProperties().set ("shortcutHint", layout.standalone && !layout.usesTouchInspector() ? "Z" : "");
         zoomSelection.setTooltip (enabled ? action + (layout.standalone ? " (Z)" : "") : juce::String ("Select cells to zoom"));
     }
 
@@ -2189,6 +2191,7 @@ namespace ksh::ui
     {
         footerNotice = std::move (message);
         footerHelp.setAlpha (0.0f);
+        noticeStart = juce::Time::getMillisecondCounterHiRes();
         noticeTimer.startTimer (1800);
         repaint();
     }
@@ -2221,9 +2224,16 @@ namespace ksh::ui
         {
             bounds = juce::Rectangle<float> (juce::jmin (300.0f, getWidth() - 16.0f), 40)
                          .withCentre ({ getWidth() * 0.5f, getHeight() - 62.0f });
-            controlSurface (g, bounds, true);
         }
-        text (g, footerNotice, bounds, 16, Palette::text, true);
+        const auto face = bounds.withSizeKeepingCentre (std::min (bounds.getWidth(), 40.0f + juce::GlyphArrangement::getStringWidth (font (16, true), footerNotice)), std::min (40.0f, bounds.getHeight()));
+        const float age = static_cast<float> (juce::Time::getMillisecondCounterHiRes() - noticeStart);
+        const float flash = std::max (0.0f, 1.0f - age / 600.0f);
+        controlSurface (g, face, true);
+        g.setColour (Palette::accent.withAlpha (0.18f * flash));
+        g.drawRoundedRectangle (face, 6, 6);
+        g.setColour (Palette::accent.withAlpha (0.48f + 0.52f * flash));
+        g.drawRoundedRectangle (face, 6, 1.5f);
+        text (g, footerNotice, face.reduced (8, 0), 16, Palette::text, true);
     }
 
     void NativeEditor::paint (juce::Graphics& g)
@@ -3646,7 +3656,11 @@ namespace ksh::ui
         // Drain hits immediately before repainting, without an audio-thread wakeup
         // or an additional frame of delay between the processor and editor timers.
         controller.processor.emitPendingNoteHitsForUi();
+        if (noticeTimer.isTimerRunning())
+            repaint (0, getHeight() - 100, getWidth(), 100);
+        if (noteChooser.isVisible()) noteChooser.repaintAnchor();
         moduleView.updateActivity();
+        if (melodicView.isVisible()) melodicView.updatePlayback();
         if (noteChooser.isVisible() && !moduleView.isVisible() && juce::isPositiveAndBelow (noteChooserChannel, Constants::maxChannels))
         {
             controller.processor.takeSoundActivity (static_cast<size_t> (noteChooserChannel));

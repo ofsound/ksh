@@ -95,6 +95,7 @@ private:
             double cursor = 0, speed = 1, envelope = 1, fadeStep = 0;
             float gain = 0;
             float low = 0;
+            soundEffects::Drive shaper;
         };
         std::array<Hit, 12> hits {};
         size_t next = 0;

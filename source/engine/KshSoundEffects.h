@@ -19,6 +19,37 @@ inline float saturate (float value, float drive, int mode)
     return shaped / (1.0f + 0.25f * drive);
 }
 
+// Each drum hit and synth channel owns its hold state across audio blocks.
+struct Drive
+{
+    double remaining = 0;
+    float held = 0;
+
+    float process (float input, float drive, int mode, double rate)
+    {
+        if (mode != TrackSound::bitcrusher || drive <= 0)
+        {
+            remaining = 0;
+            return saturate (input, drive, mode);
+        }
+
+        const float x = std::min (1.0f, drive * 0.1f);
+        if (remaining <= 0)
+        {
+            // Reduce resolution first, then push the clock down to 1.5 kHz.
+            // Carry fractional samples so the clock tracks at any host rate.
+            const float steps = std::exp2 (12.0f - 10.0f * x);
+            const float gain = 1.0f + 2.0f * x;
+            const float signal = std::clamp (input * gain, -1.0f, 1.0f);
+            held = std::round (signal * steps) / (steps * gain);
+            remaining += std::max (1.0, rate * (1.0 + 31.0 * x * x * x) / 48000.0);
+        }
+        remaining -= 1;
+        // Keep some dry attack and quiet tails even at maximum reduction.
+        return input + (held - input) * (0.9f * x * (2 - x));
+    }
+};
+
 inline size_t delaySamples (double rate, double bpm, int division)
 {
     return static_cast<size_t> (std::max (1.0, std::round (rate * 60.0 / std::clamp (bpm, 20.0, 300.0)

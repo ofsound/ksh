@@ -164,6 +164,12 @@ public:
             b->setTitle (b->getButtonText());
             addAndMakeVisible (*b);
         }
+        mode.getProperties().set ("gridToolbarAction", true);
+        close.getProperties().set ("gridToolbarAction", true);
+        undo.getProperties().set ("icon", "undo");
+        redo.getProperties().set ("icon", "redo");
+        undo.getProperties().set ("historySegment", 0);
+        redo.getProperties().set ("historySegment", 1);
         mode.setToggleable (true);
         mode.setTooltip ("Loop the arrangement during playback. Turn off to play the selected pattern.");
         mode.onClick = [this]
@@ -223,8 +229,8 @@ public:
         mode.setBounds (top.removeFromLeft (116));
         close.setBounds (top.removeFromRight (74));
         top.removeFromRight (10);
-        redo.setBounds (top.removeFromRight (66));
-        undo.setBounds (top.removeFromRight (66));
+        redo.setBounds (top.removeFromRight (42));
+        undo.setBounds (top.removeFromRight (41).withTrimmedRight (-1));
         body.removeFromTop (7);
         const int columns = body.getWidth() >= 16 * 44 ? 16 : 8;
         const int height = getHeight() >= 450 ? 78 : 44;

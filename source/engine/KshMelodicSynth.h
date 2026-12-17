@@ -62,7 +62,7 @@ private:
     std::array<bool, 33> pedal {};
     std::array<float, 33> bend {};
     MelodicPatch patch;
-    juce::SmoothedValue<float> muteGain, level, drive, width, strike, bloom, depth;
+    juce::SmoothedValue<float> muteGain, level, drive, width, impactAmount, motionAmount, depth;
     float burstDecay = 0, cutoffHz = 0, filterQ = 0;
     std::array<float, 4> brightnessDecay {};
     bool voiceFilter = false;
@@ -70,6 +70,7 @@ private:
     using Stereo = std::array<float, 2>;
     juce::SmoothedValue<float> lowPass, highPass, room;
     Stereo low {}, bass {};
+    std::array<soundEffects::Drive, 2> shapers {};
     Ladder ladder;
     soundEffects::Reverb<2> verb;
     soundEffects::Delay<2> delay;

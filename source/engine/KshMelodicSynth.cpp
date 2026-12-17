@@ -6,6 +6,29 @@ namespace ksh
 {
 using P = MelodicPatch;
 
+namespace
+{
+    float ladderResonance (int style, float amount)
+    {
+        if (style >= TrackSound::firstBandpass) return 0.22f + 0.66f * amount;
+        return 0.22f + 0.76f * amount * (1.6f - 0.6f * amount);
+    }
+
+    void configureSynthPeak (soundEffects::FilterPeak& peak, double rate, double hz, float amount)
+    {
+        // The drum peak is intentionally gentle. For pitched material, drive
+        // both its Q and its return harder as the control approaches maximum.
+        peak.configure (rate, hz, amount * (2.4f + 0.6f * amount));
+    }
+
+    float applySynthPeak (soundEffects::FilterPeak& peak, int channel, float input)
+    {
+        // Limit only the resonant return when a harmonic crosses the cutoff.
+        const float ring = peak.process (channel, input) - input;
+        return input + ring / std::sqrt (1.0f + 0.25f * ring * ring);
+    }
+}
+
 void MelodicSynth::Envelope::configure (const P& parameters, double sampleRate)
 {
     const auto step = [&] (P::Control control) { return static_cast<float> (1.0 / (sampleRate * parameters.seconds (control))); };
@@ -46,7 +69,7 @@ void MelodicSynth::prepare (double sampleRate)
     ladder.prepare (rate, 2);
     burstDecay = static_cast<float> (std::exp (-1.0 / (rate * 0.024)));
     for (size_t i = 1; i < brightnessDecay.size(); ++i)
-        brightnessDecay[i] = static_cast<float> (std::exp (-static_cast<double> (i) / (rate * 0.27)));
+        brightnessDecay[i] = static_cast<float> (std::exp (-static_cast<double> (i) / (rate * 0.135)));
     for (auto& voice : voices)
     {
         voice.ladder.prepare (rate, 1);
@@ -54,7 +77,7 @@ void MelodicSynth::prepare (double sampleRate)
         for (auto& mode : voice.modes)
             mode.gain.reset (rate, 0.012);
     }
-    for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &strike, &bloom, &depth, &muteGain })
+    for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &impactAmount, &motionAmount, &depth, &muteGain })
         smoother->reset (rate, 0.012);
     reset();
 }
@@ -68,6 +91,7 @@ void MelodicSynth::reset()
     peakFilter.reset();
     ladder.clear();
     low = bass = {};
+    shapers = {};
     age = keys = 0;
     pedal.fill (false);
     bend.fill (0);
@@ -93,35 +117,57 @@ void MelodicSynth::configure (Voice& voice, bool start)
         voice.ladder.clear();
     }
     if (voiceFilter && p[P::filterType] != 0)
-        voice.ladder.configure (p[P::filterType], p[P::filter], rate, 0.22f + 0.66f * filterQ);
+        voice.ladder.configure (p[P::filterType], p[P::filter], rate, ladderResonance (p[P::filterType], filterQ));
 
     // Four noise-driven complex poles. Sample the spectral envelope at each
     // resonance so moving XY doesn't require a separate FFT for every note.
     const int transpose = 12 * p[P::octaveShift] + p[P::semitones];
     const double fundamental = 440 * std::exp2 ((voice.note + transpose - 69 + static_cast<double> (bend[static_cast<size_t> (voice.channel)])) / 12);
-    const double q = 3 * std::exp2 (p[P::resonance] * 0.07);
-    constexpr std::array ratios { 1, 2, 3, 6 };
-    const double stretch = p[P::stretch] * 0.01;
-    const double stiffness = 0.075 * stretch * stretch;
+    // Impact moves from breath to a focused mallet. The exponential Q
+    // needs a slower rise at the top to leave room for pitched sounds.
+    const double hardness = p[P::impact] * 0.01;
+    const double air = 1 - hardness;
+    const double focus = 1 - air * air * (0.52 + 0.48 * air);
+    const double q = 3 * std::exp2 (7 * focus);
+
+    // Material crossfades harmonic levels only. Even during a glide the
+    // resonators stay on the root, octave, twelfth and double-octave fifth.
+    constexpr std::array ratios { 1.0, 2.0, 3.0, 6.0 };
+    constexpr std::array<std::array<double, 4>, 3> levels {{
+        { 1, 0, 0, 0 }, { 1, 0.09, 0.55, 0.06 }, { 1, 0.92, 0.68, 0.45 }
+    }};
+    const double position = p[P::material] * 0.02;
+    const size_t index = position < 1 ? 0 : 1;
+    const double x = position - static_cast<double> (index);
+    const double mix = x * x * (3 - 2 * x);
+    const double movement = p[P::motion] * 0.01;
+    const double depthAmount = std::abs (movement);
     std::array<double, 4> gains {};
     double power = 0;
-    for (size_t i = 0; i < ratios.size(); ++i)
+    for (size_t i = 0; i < gains.size(); ++i)
     {
         auto& mode = voice.modes[i];
-        // Stretch only the upper modes, keeping the played pitch fixed.
         const double ratio = ratios[i];
-        const double hz = fundamental * ratio * std::sqrt ((1 + stiffness * ratio * ratio) / (1 + stiffness));
+        const double hz = fundamental * ratio;
         const double omega = juce::MathConstants<double>::twoPi * hz / rate;
-        const double radius = std::exp (-omega / (2 * q));
+        // Let high modes ring long enough to survive a short strike.
+        const double ringing = i == 0 ? 1 : std::sqrt (ratio) * (1 + 0.65 * movement * hardness);
+        const double radius = std::exp (-omega / (2 * q * ringing));
         mode.cosine = static_cast<float> (radius * std::cos (omega));
         mode.sine = static_cast<float> (radius * std::sin (omega));
         mode.excitation = static_cast<float> (std::sqrt (6 * (1 - radius * radius)));
         const double octave = std::log2 (hz / 1000);
         const double db = patch.spectrumDb (octave);
-        gains[i] = hz >= 0.46 * rate ? 0 : std::pow (10.0, db / 20) * (i == 0 ? 1 : p[P::harmonics] * 0.015 / std::sqrt (ratios[i]));
-        power += gains[i] * gains[i];
+        // Give Motion some energy to move even on the softest material.
+        const double amount = std::lerp (levels[index][i], levels[index + 1][i], mix);
+        const double weight = i == 0 ? 1 : amount * (0.65 + 0.5 * hardness) + depthAmount * (0.58 - 0.25 * amount);
+        const double rolloff = std::clamp ((0.46 - hz / rate) * 25, 0.0, 1.0);
+        gains[i] = rolloff * std::pow (10.0, db / 20) * weight;
+        // Motion only exposes the upper modes for part of a short note. Count
+        // half their power at full travel to recover up to 3 dB of the loss.
+        power += gains[i] * gains[i] * (i == 0 ? 1 : 1 - 0.5 * depthAmount);
     }
-    for (size_t i = 0; i < ratios.size(); ++i)
+    for (size_t i = 0; i < gains.size(); ++i)
     {
         auto& mode = voice.modes[i];
         const auto target = static_cast<float> (gains[i] / std::sqrt (std::max (1.0e-12, power)));
@@ -129,7 +175,7 @@ void MelodicSynth::configure (Voice& voice, bool start)
         {
             // A short initial impulse gets high-Q modes ringing immediately.
             mode.real = std::max (0.0f, 1.25f - 0.05f * static_cast<float> (p[P::attack]));
-            mode.real += 0.009f * static_cast<float> (p[P::strike]);
+            mode.real += 0.009f * static_cast<float> (p[P::impact]);
             mode.imag = 0;
             mode.brightness = 1;
             mode.gain.setCurrentAndTargetValue (target);
@@ -206,7 +252,7 @@ float MelodicSynth::filterVoice (Voice& voice, float sample, float octaves)
             const auto target = static_cast<float> (1 - std::exp (-juce::MathConstants<double>::twoPi * hz / rate));
             if (voice.coefficient <= 0) voice.coefficient = target;
             voice.increment = (target - voice.coefficient) * 0.125f;
-            voice.peak.configure (rate, hz, filterQ);
+            configureSynthPeak (voice.peak, rate, hz, filterQ);
         }
         voice.filterCountdown = 8;
     }
@@ -215,7 +261,8 @@ float MelodicSynth::filterVoice (Voice& voice, float sample, float octaves)
         return voice.ladder.mono (sample);
     voice.coefficient += voice.increment;
     voice.low += voice.coefficient * (sample - voice.low);
-    return voice.peak.process (0, voice.filterMode < 0 ? voice.low : sample - voice.low);
+    const float filtered = voice.filterMode < 0 ? voice.low : sample - voice.low;
+    return filterQ > 0 ? applySynthPeak (voice.peak, 0, filtered) : filtered;
 }
 
 MelodicSynth::Stereo MelodicSynth::effects (Stereo sample, size_t lag)
@@ -227,7 +274,9 @@ MelodicSynth::Stereo MelodicSynth::effects (Stereo sample, size_t lag)
         {
             low[i] += lp * (sample[i] - low[i]);
             bass[i] += hp * (low[i] - bass[i]);
-            sample[i] = peakFilter.process (static_cast<int> (i), low[i] - (hp > 0 ? bass[i] : 0));
+            const float filtered = low[i] - (hp > 0 ? bass[i] : 0);
+            sample[i] = filterQ > 0 && patch.values[P::filter] != 0
+                      ? applySynthPeak (peakFilter, static_cast<int> (i), filtered) : filtered;
             if (hp <= 0) bass[i] = 0;
         }
     }
@@ -263,8 +312,8 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         {
             return static_cast<float> (1 - std::exp (-juce::MathConstants<double>::twoPi * hz / rate));
         };
-        strike.setTargetValue (static_cast<float> (patch.values[P::strike]) * 0.01f);
-        bloom.setTargetValue (static_cast<float> (patch.values[P::bloom]) * 0.01f);
+        impactAmount.setTargetValue (static_cast<float> (patch.values[P::impact]) * 0.01f);
+        motionAmount.setTargetValue (static_cast<float> (patch.values[P::motion]) * 0.01f);
         depth.setTargetValue (static_cast<float> (patch.values[P::filterEnv]) * 0.05f);
         filterQ = static_cast<float> (patch.values[P::filterResonance]) * 0.01f;
         const int toneValue = patch.values[P::filter];
@@ -273,16 +322,16 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         const double cutoff = Ladder::frequency (style, toneValue);
         cutoffHz = static_cast<float> (cutoff);
         voiceFilter = (toneValue != 0 || style >= TrackSound::firstBandpass) && patch.values[P::filterEnv] != 0;
-        const bool useLadder = ladder.configure (voiceFilter ? 0 : style, toneValue, rate, 0.22f + 0.66f * filterQ);
+        const bool useLadder = ladder.configure (voiceFilter ? 0 : style, toneValue, rate, ladderResonance (style, filterQ));
         if (useLadder || voiceFilter) low = bass = {};
         const bool classic = !voiceFilter && !useLadder;
-        peakFilter.configure (rate, cutoff, classic && toneValue != 0 ? filterQ : 0.0f);
+        configureSynthPeak (peakFilter, rate, cutoff, classic && toneValue != 0 ? filterQ : 0.0f);
         lowPass.setTargetValue (classic && tone < 0 ? coefficient (cutoff) : 1.0f);
         highPass.setTargetValue (classic && tone > 0 ? coefficient (cutoff) : 0.0f);
         room.setTargetValue (soundEffects::reverbSend (patch.values[P::reverb]));
         delay.setSend (static_cast<float> (patch.values[P::delay]) * 0.01f);
         if (!active)
-            for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &strike, &bloom, &depth })
+            for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &impactAmount, &motionAmount, &depth })
                 smoother->setCurrentAndTargetValue (smoother->getTargetValue());
         for (auto& voice : voices)
             if (voice.envelope.isActive())
@@ -317,15 +366,19 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                 playing[count++] = &voice;
         for (; position < end; ++position)
         {
-            const float impact = strike.getNextValue();
-            const float bloomAmount = bloom.getNextValue();
+            const float impact = impactAmount.getNextValue();
+            const float movement = motionAmount.getNextValue();
             const float sweep = depth.getNextValue();
             float mid = 0, side = 0;
             for (size_t i = 0; i < count; ++i)
             {
                 auto& voice = *playing[i];
                 float signal = 0;
-                const float feed = 1.0f - impact * (1.0f - voice.burst);
+                // Shorten the exciter towards the hammer end of Impact.
+                const float burst = voice.burst * (1 - impact * impact * (1 - voice.burst));
+                const float feed = 1.0f - impact * (1.0f - burst);
+                // A little sustained energy lets positive Motion speak after a hard hit.
+                const float upperFeed = feed + 0.24f * std::max (0.0f, movement) * (1 - feed);
                 voice.burst *= burstDecay;
                 for (size_t partial = 0; partial < voice.modes.size(); ++partial)
                 {
@@ -334,14 +387,14 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                     random ^= random >> 17;
                     random ^= random << 5;
                     const float noise = static_cast<float> (random) * (2.0f / 4294967296.0f) - 1;
-                    const float real = mode.cosine * mode.real - mode.sine * mode.imag + noise * mode.excitation * feed;
+                    const float real = mode.cosine * mode.real - mode.sine * mode.imag + noise * mode.excitation * (partial == 0 ? feed : upperFeed);
                     mode.imag = mode.sine * mode.real + mode.cosine * mode.imag;
                     mode.real = real;
                     float gain = mode.gain.getNextValue();
                     if (partial != 0)
                     {
-                        // Negative Bloom damps overtones. Positive Bloom lets them build.
-                        gain *= bloomAmount < 0 ? 1 + bloomAmount * (1 - mode.brightness) : 1 - bloomAmount * mode.brightness;
+                        // Negative Motion damps overtones. Positive Motion lets them build.
+                        gain *= movement < 0 ? 1 + movement * (1 - mode.brightness * mode.brightness) : 1 - movement * mode.brightness;
                         mode.brightness *= brightnessDecay[partial];
                     }
                     signal += mode.imag * gain;
@@ -355,8 +408,9 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             }
             const float gain = level.getNextValue() * muteGain.getNextValue(), saturation = drive.getNextValue();
             side *= width.getNextValue();
-            const auto shape = [this, saturation] (float sample) { return soundEffects::saturate (sample, saturation, patch.values[P::driveType]); };
-            const auto frame = effects ({ shape (mid - side), shape (mid + side) }, lag);
+            const int mode = patch.values[P::driveType];
+            const auto frame = effects ({ shapers[0].process (mid - side, saturation, mode, rate),
+                                          shapers[1].process (mid + side, saturation, mode, rate) }, lag);
             left[position] += gain * (right ? frame[0] : (frame[0] + frame[1]) * 0.5f);
             if (right)
                 right[position] += gain * frame[1];

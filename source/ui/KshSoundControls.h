@@ -90,7 +90,8 @@ namespace ksh::ui
                 return TrackSound::divisions;
             if (control == TrackSound::delay)
                 return TrackSound::feedbackNames;
-            return control == TrackSound::drive ? TrackSound::driveNames : TrackSound::reverbNames;
+            if (control == TrackSound::drive) return TrackSound::driveNames;
+            return TrackSound::reverbNames;
         }
 
         void syncEffect (int type, int resonance, juce::Colour colour)
@@ -136,7 +137,7 @@ namespace ksh::ui
             menuPress = false;
             wheelReadout.stopTimer();
             const int distance = control == TrackSound::sample ? 135 : 160;
-            setMouseDragSensitivity (event.source.isMouse() && event.mods.isShiftDown() ? distance * 5 : event.source.isPen() ? distance * 3 : distance);
+            setMouseDragSensitivity (event.source.isMouse() && event.mods.isShiftDown() ? distance * 5 : event.source.isPen() ? distance * 3 : event.source.isTouch() ? distance * 2 : distance);
             pressed = event.mods.isLeftButtonDown() && !event.mods.isPopupMenu();
             repaint();
             if (chooseType && (event.mods.isPopupMenu() || control == TrackSound::division))
@@ -146,22 +147,23 @@ namespace ksh::ui
                 showTypes();
                 return;
             }
-            if (chooseType && !event.source.isMouse() && event.mods.isLeftButtonDown() && event.getNumberOfClicks() == 1)
+            if ((event.source.isTouch() || (chooseType && !event.source.isMouse())) && pressed && event.getNumberOfClicks() == 1)
             {
                 pendingPress.emplace (event);
-                startTimer (450);
+                if (chooseType) startTimer (450);
                 return;
             }
             juce::Slider::mouseDown (event);
         }
         void mouseDrag (const juce::MouseEvent& event) override
         {
-            if (menuPress || (isTimerRunning() && event.getDistanceFromDragStart() < 4))
+            if (menuPress || (pendingPress && event.getDistanceFromDragStart() < 4))
                 return;
             if (pendingPress)
             {
                 stopTimer();
-                juce::Slider::mouseDown (*pendingPress);
+                // Start at the first deliberate finger movement, after contact settles.
+                juce::Slider::mouseDown (event.source.isTouch() ? event : *pendingPress);
                 pendingPress.reset();
             }
             juce::Slider::mouseDrag (event);
@@ -232,7 +234,7 @@ namespace ksh::ui
                              : control == TrackSound::tune ? (value > 0 ? "+" : "") + juce::String (value) + " st"
                              : control == TrackSound::decay ? decayLabel (value)
                              : sample ? juce::String (value + 1)
-                             : bipolar && (control == TrackSound::volume || control == TrackSound::filterEnv) ? (value > 0 ? "+" : "") + juce::String (value) + "%"
+                             : bipolar && (control == TrackSound::volume || control == TrackSound::filterEnv || control == TrackSound::motion) ? (value > 0 ? "+" : "") + juce::String (value) + "%"
                              : control == TrackSound::filter && effectType >= TrackSound::firstBandpass ? bandpassLabel (value)
                              : bipolar && value == 0 ? juce::String (control == TrackSound::pan ? "C" : "Off")
                              : bipolar ? juce::String (control == TrackSound::pan ? (value < 0 ? "L " : "R ") : (value < 0 ? "LP " : "HP ")) + juce::String (std::abs (value))
@@ -546,11 +548,10 @@ namespace ksh::ui
             addAndMakeVisible (moduleSelector);
             moduleSelector.setTitle ("Sound module");
             moduleSelector.setTooltip ("Choose sound module");
-            moduleSelector.getProperties().set ("dropdown", true);
+            if (!melodic) moduleSelector.getProperties().set ("dropdown", true);
             moduleSelector.getProperties().set ("moduleSelector", true);
             moduleSelector.getProperties().set ("rackSelector", mode == Mode::rack);
             moduleSelector.getProperties().set ("dropdownFontSize", 17.0f);
-            moduleSelector.getProperties().set ("dropdownInsetReduction", 5.0f);
             moduleSelector.onClick = [this]
             {
                 juce::StringArray items;
@@ -563,20 +564,20 @@ namespace ksh::ui
                 moduleSelector.setTitle ("Open Melodic");
                 moduleSelector.setTooltip ("Open Noise Spectrum and the full synth controls.");
                 moduleSelector.getProperties().set ("rackSelector", true);
-                moduleSelector.getProperties().set ("icon", "");
+                moduleSelector.getProperties().set ("gridToolbarAction", true);
                 moduleSelector.onClick = nullptr;
             }
-            const auto& lanes = melodic ? MelodicRack::lanes : TrackSound::lanes;
+            const auto lanes = MelodicRack::lanesFor (melodic);
             for (size_t i = 0; i < dials.size(); ++i)
             {
                 auto& d = dials[i];
-                d.configure (lanes[i].control, lanes[i].label);
+                const auto& lane = lanes[melodic ? MelodicRack::rackDials[i] : i];
+                d.configure (lane.control, lane.label);
                 if (melodic)
                 {
                     d.setTitle ("Melodic " + d.getName());
-                    d.setDoubleClickReturnValue (true, MelodicPatch {}.values[MelodicRack::controls[i]]);
-                    if (i == 0) d.shortCaption = "Res";
-                    if (i == 1) d.shortCaption = "Harm";
+                    d.setDoubleClickReturnValue (true, MelodicPatch {}.values[MelodicRack::controls[MelodicRack::rackDials[i]]]);
+                    d.setRange (lane.low, lane.high, 1);
                     if (i == 2) d.shortCaption = "Rel";
                 }
                 if (d.control == TrackSound::tune)
@@ -597,7 +598,7 @@ namespace ksh::ui
                 d.onDragEnd = [this] { gesture (false); };
                 addAndMakeVisible (d);
             }
-            filterEG.configure (TrackSound::filterEnv, "EG");
+            filterEG.configure (TrackSound::filterEnv, "Env");
             filterEG.setTooltip (melodic ? "Sweep the filter with each note's amp envelope." : "Sweep the filter over 150 ms after each hit, independently of Decay.");
             delaySync.configure (TrackSound::division, "Sync");
             for (auto* dial : { &filterEG, &delaySync })
@@ -626,6 +627,7 @@ namespace ksh::ui
             moduleSelector.setColour (juce::TextButton::buttonOnColourId, colour);
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.accent = delaySync.accent = colour;
+            delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (values[P::filterEnv], juce::dontSendNotification);
             delaySync.setValue (values[P::division], juce::dontSendNotification);
             dials[2].releaseSlope = values[P::releaseSlope];
@@ -635,7 +637,7 @@ namespace ksh::ui
                 auto& dial = dials[i];
                 if (i >= 3) dial.syncEffect (values[types[i - 3]], (values[P::filterResonance] + 12) / 25, colour);
                 dial.accent = colour;
-                dial.setValue (values[MelodicRack::controls[i]], juce::dontSendNotification);
+                dial.setValue (values[MelodicRack::controls[MelodicRack::rackDials[i]]], juce::dontSendNotification);
             }
             repaint();
         }
@@ -647,6 +649,7 @@ namespace ksh::ui
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             const auto& p = sound.current();
             filterEG.accent = delaySync.accent = colour;
+            delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (p.filterEnvelope, juce::dontSendNotification);
             delaySync.setValue (sound.sync, juce::dontSendNotification);
             dials[2].setDecaySample (sound);
@@ -683,19 +686,21 @@ namespace ksh::ui
                 const auto layout = singleTrack ? stripLayout (area.getWidth(), Layout::touchTarget) : rackLayout;
                 auto selector = area.removeFromLeft (layout.selector);
                 moduleSelector.setBounds (selector.withSizeKeepingCentre (selector.getWidth() - 6, layout.buttonHeight));
-                if (melodic)
-                {
-                    auto tone = area.removeFromLeft (layout.sample + layout.dial);
-                    dials[0].setBounds (tone.removeFromLeft (tone.getWidth() / 2));
-                    dials[1].setBounds (tone);
-                }
-                else placeSample (area.removeFromLeft (layout.sample));
+                const int inset = std::clamp ((layout.sample - minimumSampleWidth) / 3, 0, 12);
+                auto sampleSlot = area.removeFromLeft (layout.sample - inset);
+                if (melodic) dials[0].setBounds (sampleSlot);
+                else placeSample (sampleSlot);
+                dials[1].setBounds (area.removeFromLeft (layout.dial));
+                area.removeFromLeft (inset);
                 int remaining = area.getWidth() - (singleTrack ? 3 : 2) * layout.gap;
+                // Share the effects gap around Drive without shrinking the dial targets.
+                const int driveGap = layout.gap * 3 / 5;
                 const size_t end = singleTrack ? 11 : 9;
-                for (size_t i = melodic ? 2 : 1; i < end; ++i)
+                for (size_t i = 2; i < end; ++i)
                 {
-                    if (i == 3 || i == 6 || i == 9)
-                        area.removeFromLeft (layout.gap);
+                    if (i == 3 || i == 9) area.removeFromLeft (layout.gap);
+                    if (i == 5) area.removeFromLeft (driveGap);
+                    if (i == 6) area.removeFromLeft (layout.gap - driveGap);
                     const int width = remaining / static_cast<int> (end - i);
                     ordered[i]->setBounds (area.removeFromLeft (width));
                     remaining -= width;
@@ -718,8 +723,13 @@ namespace ksh::ui
                 line = line.withSizeKeepingCentre (line.getWidth() * remaining / columns, line.getHeight());
                 if (row == 0)
                     placeSample (line.removeFromLeft (std::max (minimumSampleWidth, line.getWidth() / columns)));
+                const int driveGap = row == 0 ? std::clamp (line.getWidth() - (columns - 1) * Layout::touchTarget, 0, 12) : 0;
                 for (int column = row == 0 ? 1 : 0; column < remaining; ++column)
-                    ordered[static_cast<size_t> (row * columns + column)]->setBounds (line.removeFromLeft (line.getWidth() / (remaining - column)));
+                {
+                    const int width = (line.getWidth() - driveGap) / (remaining - column);
+                    if (column == columns - 1) line.removeFromLeft (driveGap);
+                    ordered[static_cast<size_t> (row * columns + column)]->setBounds (line.removeFromLeft (width));
+                }
             }
         }
         void selectModule (int index)

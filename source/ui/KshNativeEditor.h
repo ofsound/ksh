@@ -158,6 +158,7 @@ namespace ksh::ui
         std::array<juce::TextButton, 6> projectButtons;
         void showFooterNotice (juce::String message);
         juce::String footerNotice;
+        double noticeStart = 0;
         juce::TimedCallback noticeTimer { [this] { noticeTimer.stopTimer(); footerHelp.setAlpha (1.0f); repaint(); } };
         juce::Component recordingStrip;
         std::array<TrackTriggerButton, Constants::maxChannels> recordingPads;

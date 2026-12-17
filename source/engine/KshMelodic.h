@@ -11,10 +11,11 @@ namespace ksh
 {
 struct MelodicPatch
 {
-    enum Control : size_t { tilt, focus, resonance, harmonics, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, driveType, reverbType, filterResonance, division, strike, stretch, bloom, filterEnv, delayFeedback, count };
+    enum Control : size_t { tilt, focus, impact, material, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, driveType, reverbType, filterResonance, division, motion, filterEnv, delayFeedback, count };
     // Normalised integer controls keep project equality and undo exact.
-    std::array<int, count> values { 40, 62, 85, 56, 4, 43, 36, 41, 65, 14, 72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 2 };
+    std::array<int, count> values { 50, 50, 70, 32, 12, 32, 16, 24, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 2 };
     bool operator== (const MelodicPatch&) const = default;
+
     float seconds (Control stage) const
     {
         const float x = static_cast<float> (values[stage]) * 0.01f;
@@ -37,22 +38,31 @@ struct MelodicPatch
     }
     static std::optional<MelodicPatch> parse (const nlohmann::json& data)
     {
-        if (!data.is_array() || (data.size() != count && data.size() != delayFeedback && data.size() != strike && data.size() != driveType && data.size() != attackSlope && data.size() != filterType && data.size() != octaveShift))
+        // Earlier arrays had two more timbre fields. Discard them on import
+        // so no saved value can defeat the three macros, even on session restore.
+        const auto size = data.size();
+        const bool old = size == 28 || size == 29;
+        if (!data.is_array() || (!old && size != count && size != motion && size != driveType && size != attackSlope && size != filterType && size != octaveShift))
             return {};
         MelodicPatch patch;
-        for (size_t i = 0; i < data.size(); ++i)
+        for (size_t index = 0; index < size; ++index)
         {
+            const auto& value = data[index];
+            if (!value.is_number_integer()) return {};
+            if (size != count && (index == 2 || index == 25))
+            {
+                if (value < 0 || value > 100) return {};
+                continue;
+            }
+            const size_t i = !old || index < 24 ? index : index == 24 ? impact : index - 2;
             const int limit = i == octaveShift || i == delayFeedback ? 3 : i == semitones ? 12 : i == division ? 5
-                            : i == filterResonance && data.size() == strike ? 4 : i == filterType ? TrackSound::lastFilter
-                            : i == driveType || i == reverbType ? 2 : 100;
-            const int minimum = i == octaveShift || i == semitones || i == filter || i == bloom || i == filterEnv || (i >= attackSlope && i <= releaseSlope) ? -limit : 0;
-            if (!data[i].is_number_integer() || data[i] < minimum || data[i] > limit)
-                return {};
-            patch.values[i] = data[i].get<int>();
+                            : i == filterResonance && size == motion ? 4 : i == filterType ? TrackSound::lastFilter
+                            : i == driveType ? TrackSound::bitcrusher : i == reverbType ? 2 : 100;
+            const int minimum = i == octaveShift || i == semitones || i == filter || i == motion || i == filterEnv || (i >= attackSlope && i <= releaseSlope) ? -limit : 0;
+            if (value < minimum || value > limit) return {};
+            patch.values[i] = value.get<int>();
         }
-        // The previous full patch stored five filter resonance presets.
-        if (data.size() == strike)
-            patch.values[filterResonance] *= 25;
+        if (size == motion) patch.values[filterResonance] *= 25;
         return patch;
     }
 };
@@ -62,24 +72,37 @@ struct MelodicRack
     using P = MelodicPatch;
     using T = TrackSound;
     static constexpr std::array<T::Lane, SoundLocks {}.size()> lanes {{
-        { T::noiseResonance, "Resonance", 0, 100 }, { T::harmonics, "Harmonics", 0, 100 },
+        { T::impact, "Impact", 0, 100 }, { T::material, "Material", 0, 100 },
         { T::release, "Release", 0, 100 }, T::lanes[3], T::lanes[4], T::lanes[5], T::lanes[6],
-        { T::width, "Width", 0, 100 }, { T::volume, "Level", 0, 100 }, T::lanes[9], T::lanes[10]
+        { T::width, "Width", 0, 100 }, { T::volume, "Level", 0, 100 }, T::lanes[9], T::lanes[10],
+        { T::motion, "Motion", -100, 100 }
     }};
-    static constexpr std::array controls { P::resonance, P::harmonics, P::release, P::filter, P::drive,
-                                           P::reverb, P::delay, P::width, P::level, P::filterEnv, P::division };
+    static constexpr std::array controls { P::impact, P::material, P::release, P::filter, P::drive,
+                                           P::reverb, P::delay, P::width, P::level, P::filterEnv, P::division,
+                                           P::motion };
+    static_assert (controls.size() == lanes.size());
+    static constexpr std::array<size_t, 7> rackDials { 0, 11, 2, 3, 4, 5, 6 };
+    static constexpr std::span<const T::Lane> lanesFor (bool synth)
+    {
+        if (synth) return lanes;
+        return T::lanes;
+    }
     static void apply (MelodicPatch& patch, const SoundLocks& locks)
     {
         for (size_t i = 0; i < lanes.size(); ++i)
             if (locks[i]) patch.values[controls[i]] = lanes[i].decode (locks[i]);
     }
-    static bool validEdit (const nlohmann::json& e, bool allowErase)
+    static size_t storedLane (size_t lane, bool old)
+    {
+        return old && lane == 11 ? 0 : old && lane == 12 ? 11 : lane;
+    }
+    static bool validEdit (const nlohmann::json& e, bool allowErase, bool old = false)
     {
         if (!e.is_array() || (e.size() != 4 && e.size() != 5) || (e.size() == 5 && !e[4].is_boolean())
             || !std::all_of (e.begin(), e.begin() + 4, [] (const auto& v) { return v.is_number_integer(); })
             || e[0] < 0 || e[0] >= Constants::sourceCount || e[1] < 0 || e[1] >= Constants::maxSteps
-            || e[2] < 0 || e[2] >= lanes.size()) return false;
-        const auto& lane = lanes[e[2].get<size_t>()];
+            || e[2] < 0 || e[2] >= lanes.size() + (old ? 1u : 0u)) return false;
+        const auto& lane = lanes[storedLane (e[2].get<size_t>(), old)];
         return e[3] >= (allowErase ? 0 : 1) && e[3] <= lane.high - lane.low + 1;
     }
 };

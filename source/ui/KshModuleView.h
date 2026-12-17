@@ -210,7 +210,7 @@ namespace ksh::ui
             {
                 const int control = edit[1].get<int>();
                 const auto track = edit[0].get<size_t>() - 1;
-                const auto& lanes = track == synthRow ? MelodicRack::lanes : TrackSound::lanes;
+                const auto lanes = MelodicRack::lanesFor (track == synthRow);
                 for (size_t i = 0; i < lanes.size(); ++i)
                 {
                     const auto& lane = lanes[i];
@@ -357,7 +357,7 @@ namespace ksh::ui
             recordLocks.setBounds (header.removeFromLeft (compact ? 92 : 114));
             const auto space = header.withTrimmedLeft (80).withTrimmedRight (64);
             const int width = std::clamp (space.getWidth(), 0, Layout::fullGridStart - Layout::loopEdgeSpace);
-            master.setBounds (std::max (space.getX(), (getWidth() - width) / 2), space.getY(), width, space.getHeight());
+            master.setBounds (space.getRight() - width, space.getY(), width, space.getHeight());
             repaint (0, 0, getWidth(), header.getBottom());
         }
 
@@ -620,7 +620,7 @@ namespace ksh::ui
     public:
         bool captureControl (juce::TextButton& arm, size_t track, int control, int value)
         {
-            const auto& lanes = track == synthRow ? MelodicRack::lanes : TrackSound::lanes;
+            const auto lanes = MelodicRack::lanesFor (track == synthRow);
             if (!arm.getToggleState() || !std::ranges::any_of (lanes, [control] (auto lane) { return lane.control == control; }))
                 return false;
             return capture ({{ track + 1, control, value }}, arm);
@@ -648,6 +648,9 @@ namespace ksh::ui
             redo.onClick = [this] { controller.redo(); };
             addAndMakeVisible (viewport);
             addAndMakeVisible (master);
+            select.getProperties().set ("gridToolbarAction", true);
+            deselect.getProperties().set ("gridToolbarAction", true);
+            recordLocks.getProperties().set ("gridToolbarAction", true);
             addAndMakeVisible (recordLocks);
             recordLocks.setTitle ("Record Mod");
             recordLocks.setTooltip ("While playing, turn a dial to overwrite its lane until release.");
@@ -879,20 +882,26 @@ namespace ksh::ui
             return sound;
         }
 
+        MelodicPatch displayedMelodicPatch() const
+        {
+            const auto position = lockPosition();
+            const auto& state = controller.state.playback;
+            auto patch = state.melodic.patch;
+            if (position.source >= 0 && controller.processor.getCurrentStepForUi() > 0)
+            {
+                const auto ramp = parameterRamp (state, Constants::maxChannels, position.globalStep, position.source, position.loop);
+                MelodicRack::apply (patch, ramp.at (controller.processor.getStepFractionForUi()));
+            }
+            MelodicRack::apply (patch, heldLocks[synthRow]);
+            return patch;
+        }
+
         void syncDials (size_t i)
         {
             auto& strip = strips[i];
             if (i == synthRow)
             {
-                const auto position = lockPosition();
-                const auto& state = controller.state.playback;
-                auto patch = state.melodic.patch;
-                if (position.source >= 0 && controller.processor.getCurrentStepForUi() > 0)
-                {
-                    const auto ramp = parameterRamp (state, Constants::maxChannels, position.globalStep, position.source, position.loop);
-                    MelodicRack::apply (patch, ramp.at (controller.processor.getStepFractionForUi()));
-                }
-                MelodicRack::apply (patch, heldLocks[i]);
+                const auto patch = displayedMelodicPatch();
                 strip.panel->syncMelodic (patch, Palette::accent);
                 strip.pan.setValue (patch.values[MelodicPatch::width], juce::dontSendNotification);
                 strip.level.setValue (patch.values[MelodicPatch::level], juce::dontSendNotification);

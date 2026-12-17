@@ -1567,7 +1567,7 @@ namespace ksh::ui
             auto& lane = lockLanes[static_cast<size_t> (ch)];
             const bool synth = ch == synthTrack;
             const bool soundLane = (channel.sound.enabled || synth) && controller.source() >= 0;
-            if (!soundLane) lane = 0;
+            if (!soundLane || lane > static_cast<int> (MelodicRack::lanesFor (synth).size())) lane = 0;
             // Route header taps to the grid so they switch tracks without editing the controls.
             const bool drawing = drag == Drag::velocityDraw;
             for (auto* control : std::array<juce::Component*, 5> { &r.label, &r.note, &r.more, &r.direction, &r.mute })
@@ -1608,7 +1608,7 @@ namespace ksh::ui
                 r.note.repaint();
                 fullPaint = true;
             }
-            const auto& lanes = synth ? MelodicRack::lanes : TrackSound::lanes;
+            const auto lanes = MelodicRack::lanesFor (synth);
             const auto label = lane ? juce::String (lanes[static_cast<size_t> (lane - 1)].label) : juce::String();
             const auto src = static_cast<size_t> (controller.source());
             const bool hasLocks = soundLane && (synth
@@ -2353,7 +2353,7 @@ namespace ksh::ui
 
     void PatternGrid::showSoundLane (int channel, int lane)
     {
-        if (!juce::isPositiveAndBelow (channel, layout.channels) || lane < 0 || lane > static_cast<int> (TrackSound::lanes.size())
+        if (!juce::isPositiveAndBelow (channel, layout.channels) || lane < 0 || lane > static_cast<int> (MelodicRack::lanesFor (channel == melodicModTrack()).size())
             || muteMode || controller.source() < 0 || hasActiveGesture() || controller.editing()) return;
         const auto& track = controller.state.playback.channels[static_cast<size_t> (channel)];
         if (!track.sound.enabled && channel != melodicModTrack()) return;
@@ -2372,15 +2372,17 @@ namespace ksh::ui
         const auto& state = controller.state.playback;
         const bool synth = !state.channels[idx].sound.enabled;
         if ((synth && ch != melodicModTrack()) || controller.source() < 0) return;
-        const auto& lanes = synth ? MelodicRack::lanes : TrackSound::lanes;
+        const auto lanes = MelodicRack::lanesFor (synth);
         choicePanel.reset (synth ? juce::String ("Melodic  /  Shared Mod") : "Mod  /  Track " + juce::String (ch + 1),
                            synth ? Palette::accent : button.findColour (juce::TextButton::textColourOnId));
         const auto src = static_cast<size_t> (controller.source());
         const auto& row = state.sources[src][idx];
-        // Match the mixer order while preserving the stored lane IDs.
-        constexpr std::array<size_t, 11> order { 0, 1, 2, 3, 9, 4, 5, 6, 10, 7, 8 };
-        for (const size_t i : order)
+        // Group the synth macros together without moving the stored lane IDs.
+        constexpr std::array<size_t, 12> synthOrder { 1, 0, 11, 2, 3, 9, 4, 5, 6, 10, 7, 8 };
+        constexpr std::array<size_t, 11> drumOrder { 0, 1, 2, 3, 9, 4, 5, 6, 10, 7, 8 };
+        for (const size_t i : synth ? std::span<const size_t> (synthOrder) : std::span<const size_t> (drumOrder))
         {
+            if (i >= lanes.size()) continue;
             const bool used = synth ? std::ranges::any_of (state.sourceSettings[src].melodicLocks, [i] (const auto& locks) { return locks[i] != 0; })
                                     : std::ranges::any_of (row, [i] (const Cell& cell) { return cell.soundLocks[i] != 0; });
             const int id = static_cast<int> (i + 1);
@@ -2390,7 +2392,7 @@ namespace ksh::ui
         choicePanel.add (21, currentLane ? "Draw " + juce::String (lanes[static_cast<size_t> (currentLane - 1)].label) : "Draw velocity");
         if (currentLane) choicePanel.add (22, "Clear lane");
         else if (!layout.usesTouchInspector()) choicePanel.add (23, "Clear track");
-        choicePanel.open (button, button.getLocalBounds(), 4, 3,
+        choicePanel.open (button, button.getLocalBounds(), 4, synth ? 4 : 3,
             [this, ch, idx, synth, currentLane, epoch = controller.state.documentEpoch, source = controller.source()](int id)
             {
                 if (!id || epoch != controller.state.documentEpoch || source != controller.source() || muteMode || controller.editing()
@@ -2428,7 +2430,7 @@ namespace ksh::ui
         const auto laneIndex = static_cast<size_t> (lockLanes[static_cast<size_t> (ch)] - 1);
         const auto& state = controller.state.playback;
         const bool synth = !state.channels[static_cast<size_t> (ch)].sound.enabled;
-        const auto& lane = (synth ? MelodicRack::lanes : TrackSound::lanes)[laneIndex];
+        const auto& lane = MelodicRack::lanesFor (synth)[laneIndex];
         const auto colour = synth ? Palette::accent : Palette::channel (ch, controller.drumColors);
         g.setColour (gridBackdropColour());
         g.fillRect (area);
@@ -2516,7 +2518,7 @@ namespace ksh::ui
         const auto index = static_cast<size_t> (id - 1);
         const auto& state = controller.state.playback;
         const bool synth = !state.channels[static_cast<size_t> (ch)].sound.enabled;
-        const auto& lane = (synth ? MelodicRack::lanes : TrackSound::lanes)[index];
+        const auto& lane = MelodicRack::lanesFor (synth)[index];
         const auto loop = synth ? LoopRange { 0, state.stepCount } : controller.loop (ch);
         auto edits = nlohmann::json::array();
         for (int step = loop.loopStart; step < loop.loopStart + loop.loopLength; ++step)
