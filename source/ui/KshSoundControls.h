@@ -74,6 +74,7 @@ namespace ksh::ui
             setMouseCursor (id == TrackSound::division ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::UpDownResizeCursor);
             if (id == TrackSound::division)
             {
+                syncList = std::make_unique<ChoiceList> (*this);
                 setTooltip ("Choose the delay division.");
                 chooseType = [this] (int index) { setValue (index, juce::sendNotificationSync); };
             }
@@ -181,7 +182,15 @@ namespace ksh::ui
             {
                 menuPress = true;
                 pressed = false;
-                showTypes();
+                if (syncList)
+                {
+                    juce::StringArray items;
+                    for (const auto* division : TrackSound::divisions) items.add (division);
+                    syncList->open (std::move (items), juce::roundToInt (getValue()), chooseType,
+                                    syncFace().toNearestInt(), event.source.isMouse() ? 32 : 42);
+                }
+                else
+                    showTypes();
                 return;
             }
             if ((event.source.isTouch() || (chooseType && !event.source.isMouse())) && pressed && event.getNumberOfClicks() == 1)
@@ -298,8 +307,7 @@ namespace ksh::ui
             else g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
             if (control == TrackSound::division)
             {
-                auto face = area.reduced (2, 0);
-                face = face.withSizeKeepingCentre (face.getWidth(), std::min (32.0f, face.getHeight()));
+                auto face = syncFace();
                 g.setColour (accent.withAlpha (pressed || isMouseOver() ? 0.20f : 0.07f));
                 g.fillRoundedRectangle (face, 5);
                 g.setColour (accent.withAlpha (0.4f));
@@ -503,6 +511,14 @@ namespace ksh::ui
             repaint();
         } };
         std::optional<juce::MouseEvent> pendingPress;
+        std::unique_ptr<ChoiceList> syncList;
+        juce::Rectangle<float> syncFace() const
+        {
+            auto area = artworkBounds();
+            area.removeFromTop (getHeight() < 100 ? 16 : 21);
+            area = area.reduced (2, 0);
+            return area.withSizeKeepingCentre (area.getWidth(), std::min (32.0f, area.getHeight()));
+        }
         bool menuPress = false;
         void timerCallback() override
         {

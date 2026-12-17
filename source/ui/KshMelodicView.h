@@ -31,7 +31,7 @@ public:
     std::function<void(bool)> onVisibility;
     juce::TextButton recordMod { "Record Mod" };
     std::function<MelodicPatch()> playbackPatch;
-    std::function<bool (MelodicPatch::Control, int)> captureControl;
+    std::function<bool (const MelodicPatch&, std::initializer_list<MelodicPatch::Control>)> captureControls;
     std::function<void()> endControlGesture;
 
 private:
@@ -53,6 +53,7 @@ private:
         int pointer, handle;
         MelodicPatch original;
         bool readout;
+        bool decayMoved = false, sustainMoved = false;
     };
     std::optional<EnvelopeDrag> envelopeDrag;
     int hoveredNode = -1;

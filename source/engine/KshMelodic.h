@@ -75,11 +75,14 @@ struct MelodicRack
         { T::impact, "Impact", 0, 100 }, { T::material, "Material", 0, 100 },
         { T::release, "Release", 0, 100 }, T::lanes[3], T::lanes[4], T::lanes[5], T::lanes[6],
         { T::width, "Width", 0, 100 }, { T::volume, "Level", 0, 100 }, T::lanes[9], T::lanes[10],
-        { T::motion, "Motion", -100, 100 }
+        { T::motion, "Motion", -100, 100 },
+        // Append new lanes so v1 projects retain their original lane IDs.
+        { T::attack, "Attack", 0, 100 }, { T::decay, "Decay", 0, 100 }, { T::sustain, "Sustain", 0, 100 },
+        { T::spectrumX, "X (Tilt)", 0, 100 }, { T::spectrumY, "Y (Focus)", 0, 100 }
     }};
     static constexpr std::array controls { P::impact, P::material, P::release, P::filter, P::drive,
                                            P::reverb, P::delay, P::width, P::level, P::filterEnv, P::division,
-                                           P::motion };
+                                           P::motion, P::attack, P::decay, P::sustain, P::tilt, P::focus };
     static_assert (controls.size() == lanes.size());
     static constexpr std::array<size_t, 7> rackDials { 0, 11, 2, 3, 4, 5, 6 };
     static constexpr std::span<const T::Lane> lanesFor (bool synth)
@@ -101,7 +104,7 @@ struct MelodicRack
         if (!e.is_array() || (e.size() != 4 && e.size() != 5) || (e.size() == 5 && !e[4].is_boolean())
             || !std::all_of (e.begin(), e.begin() + 4, [] (const auto& v) { return v.is_number_integer(); })
             || e[0] < 0 || e[0] >= Constants::sourceCount || e[1] < 0 || e[1] >= Constants::maxSteps
-            || e[2] < 0 || e[2] >= lanes.size() + (old ? 1u : 0u)) return false;
+            || e[2] < 0 || e[2] >= (old ? 13u : lanes.size())) return false;
         const auto& lane = lanes[storedLane (e[2].get<size_t>(), old)];
         return e[3] >= (allowErase ? 0 : 1) && e[3] <= lane.high - lane.low + 1;
     }

@@ -227,7 +227,7 @@ namespace ksh::ui
         value.soundLocks = saved.soundLocks;
         return value;
     }
-    const SoundLocks& EditorController::selectedLocks (int step) const
+    SoundLocks EditorController::selectedLocks (int step) const
     {
         return lockSelection.melodic ? state.playback.sourceSettings[static_cast<size_t> (source())].melodicLocks[static_cast<size_t> (step)]
                                      : cell ({ lockSelection.channel, step }).soundLocks;

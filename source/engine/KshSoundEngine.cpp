@@ -201,7 +201,7 @@ void SoundEngine::Block::setLocks (size_t track, int sampleOffset, const SoundLo
     sounds[track].applyLocks (locks);
 }
 
-void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity, const SoundLocks* origin)
+void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity, const DrumLocks* origin)
 {
     if (!synth.strips)
         return;

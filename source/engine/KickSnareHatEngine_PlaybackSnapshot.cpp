@@ -19,15 +19,11 @@ void KickSnareHatEngine::fillPlaybackSnapshot (PlaybackSnapshot& snapshot) const
     {
         auto& lanes = snapshot.glideLanes[src];
         lanes.fill (0);
-        const auto mask = [] (const SoundLocks& locks)
-        {
-            return static_cast<uint16_t> (locks.glideBits[0] | (locks.glideBits[1] << 8));
-        };
         for (size_t ch = 0; ch < sources[src].size(); ++ch)
             for (const auto& cell : sources[src][ch])
-                lanes[ch] |= mask (cell.soundLocks);
+                lanes[ch] |= cell.soundLocks.glideMask();
         for (const auto& locks : sourceSettings[src].melodicLocks)
-            lanes.back() |= mask (locks);
+            lanes.back() |= locks.glideMask();
     }
     snapshot.sourceChannelMutes = sourceChannelMutes;
     snapshot.channels = channels;

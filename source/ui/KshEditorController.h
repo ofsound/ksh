@@ -172,7 +172,7 @@ namespace ksh::ui
             std::bitset<Constants::maxSteps> steps;
         };
         LockSelection lockSelection;
-        const SoundLocks& selectedLocks (int step) const;
+        SoundLocks selectedLocks (int step) const;
         std::optional<bool> lockGlideState() const;
         void toggleLockGlide();
         bool glidesToNext (Location) const;

@@ -97,7 +97,7 @@ struct PlaybackSnapshot : PlaybackMacros
     Song song;
     SongTimeline timeline;
     MelodicSettings melodic {};
-    std::array<std::array<uint16_t, Constants::maxChannels + 1>, Constants::sourceCount> glideLanes {};
+    std::array<std::array<uint32_t, Constants::maxChannels + 1>, Constants::sourceCount> glideLanes {};
     /** Bumped when the message thread deliberately chooses new generated sources;
         the audio thread then adopts {@link generated} instead of its own choices. */
     unsigned long generationVersion = 0;

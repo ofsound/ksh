@@ -121,11 +121,27 @@ private:
 };
 
 // Zero is unlocked. The remaining codes store offsets from the dial minimum.
-struct SoundLocks : std::array<uint8_t, 12>
+template <size_t N>
+struct ParameterLocks : std::array<uint8_t, N>
 {
-    // Two bytes cover all drum and shared synth lanes.
-    std::array<uint8_t, 2> glideBits {};
-    bool operator== (const SoundLocks&) const = default;
+    static_assert (N <= 32);
+    std::array<uint8_t, (N + 7) / 8> glideBits {};
+    constexpr ParameterLocks() = default;
+    // Playback ramps can hold either kind of lock. Only widen at that boundary.
+    template <size_t M> requires (M < N)
+    constexpr ParameterLocks (const ParameterLocks<M>& other) : std::array<uint8_t, N> {}
+    {
+        std::copy (other.begin(), other.end(), this->begin());
+        std::copy (other.glideBits.begin(), other.glideBits.end(), glideBits.begin());
+    }
+    bool operator== (const ParameterLocks&) const = default;
+    uint32_t glideMask() const
+    {
+        uint32_t mask = 0;
+        for (size_t i = 0; i < glideBits.size(); ++i)
+            mask |= static_cast<uint32_t> (glideBits[i]) << (8 * i);
+        return mask;
+    }
     bool glides (size_t lane) const { return (*this)[lane] && (glideBits[lane / 8] & (1 << (lane % 8))); }
     void setGlide (size_t lane, bool on)
     {
@@ -140,12 +156,16 @@ struct SoundLocks : std::array<uint8_t, 12>
     }
 };
 
+// Drum locks live in every cell. The wider set is shared once per pattern step.
+using DrumLocks = ParameterLocks<11>;
+using SoundLocks = ParameterLocks<17>;
+
 struct Cell
 {
     // Pack the generated-source coordinates beside the locks to keep snapshots compact.
     static_assert (Constants::sourceCount <= 128 && Constants::maxSteps <= 128);
     bool enabled = false;
-    SoundLocks soundLocks {};
+    DrumLocks soundLocks {};
     int8_t source = -1;
     int8_t sourceStep = 0;
     int velocity = 100;
@@ -284,7 +304,7 @@ inline bool Cell::unconditional() const
 
 struct TrackSound
 {
-    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion };
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion, attack, sustain, spectrumX, spectrumY };
     struct Lane
     {
         Control control;
@@ -299,7 +319,7 @@ struct TrackSound
         { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 },
         { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, 5 }
     }};
-    void applyLocks (const SoundLocks& locks)
+    void applyLocks (const auto& locks)
     {
         for (size_t i = 0; i < lanes.size(); ++i)
             if (locks[i] != 0)

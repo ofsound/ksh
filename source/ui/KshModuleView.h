@@ -189,7 +189,7 @@ namespace ksh::ui
                 const Location pos { ch, soundLockStep (controller.state.playback, ch, position.globalStep, position.source, position.loop) };
                 if (!pos.valid()) continue;
                 auto cell = controller.state.playback.sources[static_cast<size_t> (position.source)][i][static_cast<size_t> (pos.step)];
-                for (size_t j = 0; j < heldLocks[i].size(); ++j)
+                for (size_t j = 0; j < cell.soundLocks.size(); ++j)
                     if (heldLocks[i][j]) cell.soundLocks[j] = heldLocks[i][j];
                 controller.editSourceCell (position.source, pos, cell);
             }
@@ -624,6 +624,22 @@ namespace ksh::ui
             if (!arm.getToggleState() || !std::ranges::any_of (lanes, [control] (auto lane) { return lane.control == control; }))
                 return false;
             return capture ({{ track + 1, control, value }}, arm);
+        }
+
+        // Capture both axes of a gesture at one playhead position.
+        bool captureMelodic (juce::TextButton& arm, const MelodicPatch& patch, std::initializer_list<MelodicPatch::Control> keys)
+        {
+            if (!arm.getToggleState()) return false;
+            auto edits = nlohmann::json::array();
+            for (const auto key : keys)
+            {
+                const auto& controls = MelodicRack::controls;
+                const auto it = std::ranges::find (controls, key);
+                if (it == controls.end()) return false;
+                const auto lane = static_cast<size_t> (it - controls.begin());
+                edits.push_back ({ synthRow + 1, MelodicRack::lanes[lane].control, patch.values[key] });
+            }
+            return capture (edits, arm);
         }
 
         void endControlGesture()

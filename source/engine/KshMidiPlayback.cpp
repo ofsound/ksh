@@ -220,7 +220,7 @@ LockRamp parameterRamp (const PlaybackSnapshot& state, int channel, int global, 
                        : soundLockStep (state, channel, global + offset, source, loop);
     };
     const auto& settings = state.sourceSettings[src];
-    const auto locksAt = [&] (int step) -> const SoundLocks&
+    const auto locksAt = [&] (int step) -> SoundLocks
     {
         const auto index = static_cast<size_t> (step);
         return melodic ? settings.melodicLocks[index] : state.sources[src][ch][index].soundLocks;

@@ -527,12 +527,9 @@ namespace ksh::ui
         };
         addChildComponent (moduleView);
         melodicView.playbackPatch = [this] { return moduleView.displayedMelodicPatch(); };
-        melodicView.captureControl = [this] (MelodicPatch::Control key, int value)
+        melodicView.captureControls = [this] (const MelodicPatch& patch, std::initializer_list<MelodicPatch::Control> keys)
         {
-            for (size_t i = 0; i < MelodicRack::controls.size(); ++i)
-                if (MelodicRack::controls[i] == key)
-                    return moduleView.captureControl (melodicView.recordMod, Constants::maxChannels, MelodicRack::lanes[i].control, value);
-            return false;
+            return moduleView.captureMelodic (melodicView.recordMod, patch, keys);
         };
         melodicView.endControlGesture = [this] { moduleView.endControlGesture(); };
         moduleView.openMelodic = [this] { melodicButton.onClick(); };

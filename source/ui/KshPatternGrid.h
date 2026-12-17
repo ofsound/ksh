@@ -278,7 +278,7 @@ namespace ksh::ui
         bool velocityDrawTouchTap = false;
         std::array<int, Constants::maxChannels> lockLanes {}; // One-based, zero shows steps.
         bool eraseLocks = false, selectLocks = false, pendingLockDrag = false;
-        int melodicModTrack() const;
+        bool hasMelodicMod (int channel) const;
         void showLockMenu (int);
         void paintLocks (juce::Graphics&, int, juce::Rectangle<float>);
         void drawLocks (juce::Point<float>, juce::Rectangle<float>);

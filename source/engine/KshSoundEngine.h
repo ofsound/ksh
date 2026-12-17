@@ -57,7 +57,7 @@ public:
         }
         std::span<const MelodicLockEvent> melodicEvents() const { return { synth.motion.data(), eventCount }; }
         void setLocks (size_t track, int sampleOffset, const SoundLocks&);
-        void triggerSound (int track, int sampleOffset, int velocity, const SoundLocks* origin = nullptr);
+        void triggerSound (int track, int sampleOffset, int velocity, const DrumLocks* origin = nullptr);
         void finishTracks (bool soloMelodic);
         void finish();
 

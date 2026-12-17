@@ -222,7 +222,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     recordMod.setTitle ("Record Melodic modulation");
     recordMod.setClickingTogglesState (true);
     recordMod.setColour (juce::TextButton::buttonOnColourId, Palette::recording);
-    recordMod.setTooltip ("Record shared rack controls during playback, including Release, Filter, Env and Sync.");
+    recordMod.setTooltip ("Record shared modulation during playback, including ADSR and both Noise Spectrum axes.");
     power.setToggleable (true);
     power.setTooltip ("Play all Note tracks and incoming MIDI through Melodic.");
     power.onClick = [this]
@@ -247,8 +247,8 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     {
         auto& button = pitchButtons[i];
         addAndMakeVisible (button);
-        button.getProperties().set ("gridToolbarAction", true);
-        button.setButtonText (i % 2 ? "+" : "-");
+        button.setMouseClickGrabsKeyboardFocus (false);
+        button.setButtonText (juce::String::fromUTF8 (i % 2 ? "+" : "−"));
         button.setTitle (juce::String (pitchNames[i / 2]) + (i % 2 ? " up" : " down"));
         button.onClick = [this, i]
         {
@@ -314,7 +314,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         {
             auto settings = controller.state.playback.melodic;
             settings.patch.values[key] = value;
-            if (captureControl && captureControl (key, value))
+            if (captureControls && captureControls (settings.patch, { key }))
             {
                 updatePlayback();
                 return;
@@ -398,7 +398,7 @@ void MelodicView::updatePlayback (bool force)
                          ? playbackPatch() : state.melodic.patch;
     if (isVisible()) previewWave->request (patch, state.tempo);
     if (isVisible() && notePulse.update (controller.processor.takeMelodicHit(), juce::Time::getMillisecondCounterHiRes()))
-        repaint (spectrum.getSmallestIntegerContainer().removeFromTop (32));
+        repaint (waveformBounds());
     if (!force && patch == displayedPatch) return;
     displayedPatch = patch;
     for (size_t i = 0; i < dials.size(); ++i)
@@ -498,6 +498,11 @@ void MelodicView::resized()
     const bool compact = area.getWidth() < 1200;
     const bool narrow = area.getWidth() < 880;
     const int side = compact ? 42 : Layout::touchTarget;
+    for (auto& button : pitchButtons)
+    {
+        button.getProperties().set ("gridToolbarAction", !compact);
+        button.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 18.0f);
+    }
     auto header = area.removeFromTop (side);
     const auto place = [&] (juce::TextButton& button, int w) { button.setBounds (header.removeFromLeft (w).reduced (2, 0)); };
     place (power, narrow ? 84 : compact ? 96 : 112);
@@ -661,6 +666,16 @@ void MelodicView::paintEnvelope (juce::Graphics& g)
     g.drawRoundedRectangle (envelope, 9, 1);
     // Keep the editable curve and handles above the inset even at high sustain.
     previewWave->paint (g);
+    const auto wave = waveformBounds().toFloat();
+    const float inset = std::min (12.0f, wave.getHeight() * 0.32f);
+    const auto led = wave.getTopRight().translated (-inset, inset);
+    const auto light = juce::Rectangle<float> (8, 8).withCentre (led);
+    g.setColour (Palette::surface);
+    g.fillEllipse (light.expanded (1.5f));
+    g.setColour (accent.withAlpha (0.25f * notePulse.intensity));
+    g.fillEllipse (light.expanded (std::min (6.0f, inset - 4.0f)));
+    g.setColour (Palette::border.interpolatedWith (accent.brighter (0.6f), notePulse.intensity));
+    g.fillEllipse (light);
     juce::Path line;
     line.startNewSubPath (graph.nodes[0]);
     for (size_t i = 0; i < 4; ++i)
@@ -765,10 +780,23 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
             settings.patch.values[Patch::sustain] = juce::roundToInt (level < 0.4f ? 40 * level : 100 * level * level);
         }
     }
-    if (handle == 3 && captureControl && captureControl (Patch::release, settings.patch.values[Patch::release]))
+    if (handle < 4 && captureControls)
     {
-        updatePlayback();
-        return;
+        const bool joint = handle == 1 && !envelopeDrag->readout;
+        // Keep writing each touched axis even when it returns to its starting value.
+        if (joint)
+        {
+            envelopeDrag->decayMoved |= settings.patch.values[Patch::decay] != original.values[Patch::decay];
+            envelopeDrag->sustainMoved |= settings.patch.values[Patch::sustain] != original.values[Patch::sustain];
+        }
+        const bool captured = envelopeDrag->decayMoved && envelopeDrag->sustainMoved
+            ? captureControls (settings.patch, { Patch::decay, Patch::sustain })
+            : captureControls (settings.patch, { envelopeDrag->sustainMoved ? Patch::sustain : graph.stages[i] });
+        if (captured)
+        {
+            updatePlayback();
+            return;
+        }
     }
     apply (settings, "Melodic envelope");
 }
@@ -777,8 +805,7 @@ void MelodicView::paint (juce::Graphics& g)
 {
     g.fillAll (Palette::shell);
     paintEnvelope (g);
-    const auto& settings = controller.state.playback.melodic;
-    const auto& p = settings.patch.values;
+    const auto& p = displayedPatch.values;
     const auto accent = Palette::accent;
     for (size_t i = 0; i < pitchControls.size(); ++i)
     {
@@ -814,7 +841,7 @@ void MelodicView::paint (juce::Graphics& g)
     {
         const float t = static_cast<float> (i) / 128;
         const float octave = t * 10 - 5;
-        const float db = static_cast<float> (settings.patch.spectrumDb (octave));
+        const float db = static_cast<float> (displayedPatch.spectrumDb (octave));
         const auto pos = spectrum.getRelativePoint (t, 0.5f - db / 84);
         if (i == 0) curve.startNewSubPath (pos);
         else curve.lineTo (pos);
@@ -826,11 +853,6 @@ void MelodicView::paint (juce::Graphics& g)
     curve.closeSubPath();
     g.setColour (accent.withAlpha (0.09f));
     g.fillPath (curve);
-    const auto led = spectrum.getTopRight().translated (-16, 16);
-    g.setColour (accent.withAlpha (0.25f * notePulse.intensity));
-    g.fillEllipse (led.x - 10, led.y - 10, 20, 20);
-    g.setColour (Palette::border.interpolatedWith (accent.brighter (0.6f), notePulse.intensity));
-    g.fillEllipse (led.x - 4, led.y - 4, 8, 8);
     text (g, "Noise Spectrum", spectrum.reduced (12, 5).withHeight (22), 17, Palette::text, true, juce::Justification::centredLeft);
     g.setColour (accent.withAlpha (0.25f * glowScale));
     g.fillEllipse (spectrum.withSizeKeepingCentre (32, 32).withCentre (point));
@@ -891,7 +913,10 @@ void MelodicView::mouseDrag (const juce::MouseEvent& e)
         auto& p = settings.patch.values;
         p[Patch::tilt] = std::clamp (juce::roundToInt (100 * (e.position.x - spectrum.getX()) / spectrum.getWidth()), 0, 100);
         p[Patch::focus] = std::clamp (juce::roundToInt (100 * (spectrum.getBottom() - e.position.y) / spectrum.getHeight()), 0, 100);
-        apply (settings, "Noise Spectrum");
+        if (captureControls && captureControls (settings.patch, { Patch::tilt, Patch::focus }))
+            updatePlayback();
+        else
+            apply (settings, "Noise Spectrum");
     }
 }
 

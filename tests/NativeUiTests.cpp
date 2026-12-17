@@ -8675,7 +8675,16 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (panel.dials[6].effectType == 2);
     panel.dials[6].chooseType (1);
     CHECK (editor.controller.state.playback.channels[0].sound.feedbackMode == 1);
-    panel.delaySync.chooseType (2);
+    auto& sync = panel.delaySync;
+    const auto syncPoint = sync.getLocalBounds().toFloat().getCentre();
+    sync.mouseDown (gridEvent (sync, syncPoint, syncPoint, juce::ModifierKeys::leftButtonModifier));
+    sync.mouseUp (gridEvent (sync, syncPoint, syncPoint, 0));
+    auto* syncList = dynamic_cast<ChoiceList*> (editor.getComponentAt (editor.getLocalPoint (&sync, syncPoint.toInt())));
+    REQUIRE (syncList);
+    capture ("sync-list");
+    CHECK (syncList->keyPressed (juce::KeyPress (juce::KeyPress::upKey)));
+    CHECK (syncList->keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
+    CHECK_FALSE (syncList->isVisible());
     CHECK (editor.controller.state.playback.channels[0].sound.sync == 2);
     REQUIRE (panel.dials.size() == 9);
     CHECK (panel.dials[8].getSliderStyle() == juce::Slider::RotaryVerticalDrag);
@@ -9678,7 +9687,7 @@ TEST_CASE ("Shift or held Select scopes the scale inspector to a track range", "
     CHECK_FALSE (input.inScaleRange);
 }
 
-TEST_CASE ("Record Mod works in individual editors and shared Mod follows the first Note track", "[native-ui][mod]")
+TEST_CASE ("Record Mod works in individual editors and shared Mod appears on every Note track", "[native-ui][mod]")
 {
     using AP = juce::AudioProcessor;
     AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
@@ -9750,6 +9759,46 @@ TEST_CASE ("Record Mod works in individual editors and shared Mod follows the fi
     CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[0][1] == 0);
     CHECK (editor.controller.state.playback.sourceSettings[0].melodicLocks[1][1] == 0);
     CHECK (juce::roundToInt (material->getValue()) == before.values[MelodicPatch::material]);
+    const auto& locks = editor.controller.state.playback.sourceSettings[0].melodicLocks[1];
+    const int left = juce::ModifierKeys::leftButtonModifier;
+    const auto xy = synth->spectrumBounds();
+    const auto start = xy.getRelativePoint (0.3f, 0.1f);
+    const auto end = xy.getRelativePoint (0.8f, 0.7f);
+    synth->mouseDown (gridEvent (*synth, start, start, left));
+    synth->mouseDrag (gridEvent (*synth, end, start, left, true));
+    synth->mouseUp (gridEvent (*synth, end, start, 0, true));
+    CHECK (locks[15] == 81);
+    CHECK (locks[16] == 31);
+    CHECK (editor.controller.state.playback.melodic.patch == before);
+    editor.controller.undo();
+    CHECK (locks[15] == 0);
+    CHECK (locks[16] == 0);
+    for (const auto& [name, lane] : { std::pair { "Attack", 12u }, { "Decay", 13u }, { "Sustain", 14u }, { "Release", 2u } })
+    {
+        SoundDial* dial = nullptr;
+        for (auto* child : synth->getChildren())
+            if (child->getTitle() == name) dial = dynamic_cast<SoundDial*> (child);
+        REQUIRE (dial);
+        dial->onDragStart();
+        dial->setValue (57, juce::sendNotificationSync);
+        dial->onDragEnd();
+        CHECK (locks[lane] == 58);
+        CHECK (editor.controller.state.playback.melodic.patch == before);
+        editor.controller.undo();
+        CHECK (locks[lane] == 0);
+    }
+    const auto plot = synth->envelopeBounds().reduced (21, 14);
+    const auto width = [] (int v) { return 0.05f + 0.56f * static_cast<float> (v) / static_cast<float> (100 + v); };
+    const auto node = plot.getRelativePoint (width (before.values[MelodicPatch::attack]) + width (before.values[MelodicPatch::decay]), 0.6f);
+    const auto moved = node.translated (12, -10);
+    synth->mouseDown (gridEvent (*synth, node, node, left));
+    synth->mouseDrag (gridEvent (*synth, moved, node, left, true));
+    synth->mouseUp (gridEvent (*synth, moved, node, 0, true));
+    CHECK (locks[13] > before.values[MelodicPatch::decay] + 1);
+    CHECK (locks[14] > before.values[MelodicPatch::sustain] + 1);
+    CHECK (editor.controller.state.playback.melodic.patch == before);
+    editor.controller.undo();
+    CHECK (locks == SoundLocks {});
     synth->setVisible (false);
     editor.layout.firstTrack = 0;
     editor.sync();
@@ -9761,7 +9810,19 @@ TEST_CASE ("Record Mod works in individual editors and shared Mod follows the fi
         return false;
     };
     REQUIRE (hasMod (9));
-    CHECK_FALSE (hasMod (10));
+    REQUIRE (hasMod (10));
+    auto* first = chooserButton (*grid, "Mod track 9");
+    auto* second = chooserButton (*grid, "Mod track 10");
+    REQUIRE ((first && second));
+    first->onClick();
+    for (const auto* label : { "Attack", "Decay", "Sustain", "Release", "X (Tilt)", "Y (Focus)" })
+        REQUIRE (chooserButton (grid->choicePanel, label));
+    captureMainView (editor, "shared-mod.png");
+    chooserButton (grid->choicePanel, "Attack")->onClick();
+    second->onClick();
+    chooserButton (grid->choicePanel, "Y (Focus)")->onClick();
+    CHECK (first->getButtonText() == "Att");
+    CHECK (second->getButtonText().startsWith ("Y"));
     editor.controller.command ("channel_cc", { 9, 1, 74, 1 }, "CC");
     CHECK_FALSE (hasMod (9));
     CHECK (hasMod (10));

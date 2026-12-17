@@ -8,18 +8,19 @@ namespace ksh::ui
     class ChoiceList final : public juce::Component
     {
     public:
-        explicit ChoiceList (juce::TextButton& source) : anchor (source)
+        explicit ChoiceList (juce::Component& source) : anchor (source), button (dynamic_cast<juce::TextButton*> (&source))
         {
             setVisible (false);
             setAlwaysOnTop (true);
             setWantsKeyboardFocus (true);
-            anchor.setTriggeredOnMouseDown (true);
+            if (button) button->setTriggeredOnMouseDown (true);
             anchor.setViewportIgnoreDragFlag (true);
             anchor.addMouseListener (this, false);
         }
         ~ChoiceList() override { anchor.removeMouseListener (this); }
 
-        void open (juce::StringArray items, int current, std::function<void (int)> select)
+        void open (juce::StringArray items, int current, std::function<void (int)> select,
+                   juce::Rectangle<int> face = {}, int itemHeight = 42)
         {
             if (isVisible()) { close(); return; }
             auto* root = anchor.getTopLevelComponent();
@@ -29,15 +30,16 @@ namespace ksh::ui
             highlighted = -1;
             onSelect = std::move (select);
             setBounds (root->getLocalBounds());
-            const auto source = root->getLocalArea (&anchor, anchor.getLocalBounds());
-            const auto scale = static_cast<float> (source.getHeight()) / static_cast<float> (anchor.getHeight());
-            const int target = juce::roundToInt (42 * scale);
+            if (face.isEmpty()) face = anchor.getLocalBounds();
+            const auto source = root->getLocalArea (&anchor, face);
+            const auto scale = static_cast<float> (source.getHeight()) / static_cast<float> (face.getHeight());
+            const int target = juce::roundToInt (static_cast<float> (itemHeight) * scale);
             const int below = getHeight() - source.getBottom();
             const bool up = below < target * choices.size() && source.getY() > below;
             rowHeight = std::max (1, std::min (target, (up ? source.getY() : below) / choices.size()));
             const int height = rowHeight * choices.size();
             list = { source.getX(), up ? source.getY() - height : source.getBottom(), source.getWidth(), height };
-            anchor.setToggleState (true, juce::dontSendNotification);
+            if (button) button->setToggleState (true, juce::dontSendNotification);
             root->addAndMakeVisible (*this);
             toFront (true);
         }
@@ -45,7 +47,7 @@ namespace ksh::ui
         void close()
         {
             setVisible (false);
-            anchor.setToggleState (false, juce::dontSendNotification);
+            if (button) button->setToggleState (false, juce::dontSendNotification);
             if (auto* parent = getParentComponent()) parent->removeChildComponent (this);
         }
 
@@ -67,8 +69,9 @@ namespace ksh::ui
                     g.setColour (accent);
                     g.fillRect (row.withWidth (3));
                 }
-                text (g, choices[i], row.reduced (10, 0), static_cast<float> (rowHeight) * 0.43f,
-                      i == selected ? accent : Palette::text, true, juce::Justification::centredLeft);
+                const auto size = static_cast<float> (rowHeight) * 0.43f;
+                text (g, choices[i], row.reduced (button ? 10.0f : 4.0f, 0), button ? size : std::min (size, row.getWidth() * 0.32f),
+                      i == selected ? accent : Palette::text, true, button ? juce::Justification::centredLeft : juce::Justification::centred);
             }
             g.setColour (accent.withAlpha (0.65f));
             g.drawRect (list);
@@ -88,6 +91,7 @@ namespace ksh::ui
         void mouseUp (const juce::MouseEvent& e) override
         {
             if (!isVisible()) return;
+            if (!button && e.eventComponent == &anchor && e.getDistanceFromDragStart() <= 5) return;
             const int item = index (e);
             if (item >= 0) choose (item);
             else if (e.eventComponent == this || e.getDistanceFromDragStart() > 5) close();
@@ -105,7 +109,8 @@ namespace ksh::ui
             return true;
         }
     private:
-        juce::TextButton& anchor;
+        juce::Component& anchor;
+        juce::TextButton* const button;
         juce::StringArray choices;
         std::function<void (int)> onSelect;
         juce::Rectangle<int> list;
