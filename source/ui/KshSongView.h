@@ -240,7 +240,7 @@ public:
             const int end = body.getWidth() * (i % columns + 1) / columns;
             pool[static_cast<size_t> (i)] = { body.getX() + x, body.getY() + i / columns * height, end - x, height };
         }
-        body.removeFromTop (height * (16 / columns) + 30);
+        body.removeFromTop (height * (16 / columns) + 8);
         area = body.withTrimmedRight (8);
         int x = area.getX(), y = 0;
         const int row = getHeight() < 450 ? 56 : 80;
@@ -275,9 +275,6 @@ public:
             text (g, juce::String (source + 1), box.removeFromTop (compact ? 18 : 27), compact ? 15 : 20, Palette::text, true);
             drawPreview (g, box.reduced (4, 0).withTrimmedBottom (4), source, length (source));
         }
-        const auto hint = area.withY (area.getY() - 29).withHeight (28);
-        text (g, song().count == Song::capacity ? juce::String ("Song full") : juce::String::fromUTF8 ("Tap to append   ·   Drag to arrange   ·   Right-click or hold a block for length"),
-              hint.toFloat(), 14, Palette::muted, true);
         g.setColour (Palette::app);
         g.fillRoundedRectangle (area.toFloat(), 7);
         if (!song().count)

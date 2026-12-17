@@ -2517,7 +2517,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         const auto& pattern = phoneButton (editor, "Open pattern settings");
         const auto& menu = phoneButton (editor, "Open menu");
         constexpr int gap = 10;
-        CHECK (velocity.getX() == (hasPatternRail ? 0 : phoneButton (editor, "Pattern bank").getRight() + gap));
+        CHECK (velocity.getX() == (hasPatternRail ? gridBoundsInEditor (grid).getX() : phoneButton (editor, "Pattern bank").getRight() + gap));
         CHECK (zoom.getX() == select.getRight());
         CHECK (undo.getX() - zoom.getRight() == gap);
         CHECK (redo.getX() == undo.getRight());
@@ -2578,11 +2578,11 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
             const auto first = phoneButton (editor, "Select pattern 1").getBounds();
             const auto rightColumn = phoneButton (editor, "Select pattern 9").getBounds();
             const auto mute = phoneButton (editor, "M").getBounds();
-            CHECK (first.getX() > gridBoundsInEditor (grid).getRight());
+            CHECK (first.getX() == 0);
             CHECK (first.getY() == 0);
             CHECK (rightColumn.getY() == first.getY());
             CHECK (rightColumn.getX() > first.getRight());
-            CHECK (rightColumn.getRight() == editor.getWidth());
+            CHECK (rightColumn.getRight() < gridBoundsInEditor (grid).getX());
             CHECK (mute.getX() == first.getX());
             CHECK (mute.getRight() == rightColumn.getRight());
             CHECK (mute.getBottom() == editor.getHeight());
@@ -2656,7 +2656,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     if (hasPatternRail)
     {
         auto& nextPattern = phoneButton (editor, "Select pattern 4");
-        REQUIRE (performancePad.getParentComponent()->getRight() < nextPattern.getX());
+        REQUIRE (performancePad.getParentComponent()->getX() > phoneButton (editor, "Select pattern 12").getRight());
         nextPattern.onClick();
         CHECK (editor.controller.source() == 3);
         CHECK (performancePad.isVisible());
@@ -3241,6 +3241,7 @@ TEST_CASE ("Touch track pencil opens freehand drawing for just that track", "[na
     CHECK (editor.getComponentAt (editor.getLocalArea (&draw, draw.getLocalBounds()).getCentre()) == &draw);
     capturePhone (editor, phone ? "phone-pencil" : "ipad-pencil");
     draw.onClick();
+    if (!phone) phoneButton (editor, "Draw velocity").onClick();
     capturePhone (editor, phone ? "phone-velocity" : "ipad-velocity");
     CHECK_FALSE (draw.isVisible());
     auto& header = phone ? static_cast<juce::Component&> (grid.trackSettingsButton (0)) : grid.trackNoteInput (0);
@@ -3272,11 +3273,14 @@ TEST_CASE ("Touch track pencil opens freehand drawing for just that track", "[na
     if (phone)
         grid.trackSettingsButton (1).onClick();
     else
-        grid.noteChooserRequested (1, grid.trackNoteInput (1));
+        draw.onClick();
     auto& clear = phoneButton (editor, "Clear track");
     CHECK (editor.getComponentAt (editor.getLocalArea (&clear, clear.getLocalBounds()).getCentre()) == &clear);
-    clear.onClick();
-    CHECK (editor.controller.cell ({ 1, 0 }).enabled);
+    if (phone)
+    {
+        clear.onClick();
+        CHECK (editor.controller.cell ({ 1, 0 }).enabled);
+    }
     clear.onClick();
     CHECK_FALSE (editor.controller.cell ({ 1, 0 }).enabled);
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);

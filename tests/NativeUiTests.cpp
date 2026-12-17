@@ -7830,8 +7830,9 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     CHECK (editor.keyPressed (juce::KeyPress ('2')) == standalone);
     if (standalone)
     {
-        CHECK (editor.keyPressed (juce::KeyPress ('3')));
         CHECK (std::ranges::any_of (footer, [] (auto* b) { return b->getTitle() == "Sound modules" && dynamic_cast<juce::Button*> (b)->getToggleState(); }));
+        CHECK (editor.keyPressed (juce::KeyPress ('3')));
+        CHECK (std::ranges::any_of (footer, [] (auto* b) { return b->getTitle() == "Melodic" && dynamic_cast<juce::Button*> (b)->getToggleState(); }));
         CHECK (editor.keyPressed (juce::KeyPress ('4')));
         CHECK (editor.keyPressed (juce::KeyPress ('1')));
     }
@@ -8749,7 +8750,7 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (editor.getComponentAt (pattern->getBounds().getCentre()) == pattern);
     auto* melodic = chooserButton (editor, "Melodic");
     REQUIRE (melodic);
-    CHECK (melodic->getRight() == toggle->getX());
+    CHECK (toggle->getRight() == melodic->getX());
     melodic->onClick();
     CHECK (melodic->getToggleState());
     CHECK (editor.getComponentAt (melodic->getBounds().getCentre()) == melodic);
@@ -8758,9 +8759,9 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     CHECK (editor.keyPressed (juce::KeyPress ('1')));
     CHECK (gridButton->getToggleState());
     CHECK_FALSE (moduleView->isVisible());
-    CHECK (editor.keyPressed (juce::KeyPress ('2')));
-    CHECK (melodic->getToggleState());
     CHECK (editor.keyPressed (juce::KeyPress ('3')));
+    CHECK (melodic->getToggleState());
+    CHECK (editor.keyPressed (juce::KeyPress ('2')));
     CHECK_FALSE (melodic->getToggleState());
     CHECK (moduleView->isVisible());
     CHECK (toggle->getToggleState());
@@ -8906,6 +8907,7 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
         CHECK (popupAccent (&module->moduleSelector) == accent);
         CHECK (popupAccent (&module->delaySync) == accent);
         CHECK (module->filterEG.getName() == "Env");
+        CHECK (popupAccent (&module->filterEG) == accent);
         for (auto& dial : module->dials)
             if (dial.chooseType)
             {
@@ -8968,6 +8970,13 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     REQUIRE (amount.effectNames().size() == 4);
     amount.chooseType (3);
     CHECK (editor.controller.state.playback.channels[15].sound.feedbackMode == 3);
+    REQUIRE (module->filterEG.chooseType);
+    module->filterEG.chooseType (3);
+    CHECK (editor.controller.state.playback.channels[15].sound.current().filterEnvelope == 50);
+    module->filterEG.chooseType (5);
+    CHECK (editor.controller.state.playback.channels[15].sound.current().filterEnvelope == -50);
+    module->filterEG.chooseType (2);
+    CHECK (editor.controller.state.playback.channels[15].sound.current().filterEnvelope == 0);
     module->delaySync.chooseType (5);
     CHECK (editor.controller.state.playback.channels[15].sound.sync == 5);
     juce::MouseWheelDetails scroll {};
@@ -9206,6 +9215,15 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     button->onClick();
     CHECK_FALSE (editor.controller.state.playback.melodic.enabled);
     button->onClick();
+    CHECK (chooserButton (*view, "Done") == nullptr);
+    SoundDial* filterEnv = nullptr;
+    for (auto* child : view->getChildren())
+        if (child->getTitle() == "Filter Env") filterEnv = dynamic_cast<SoundDial*> (child);
+    REQUIRE (filterEnv);
+    REQUIRE (filterEnv->chooseType);
+    filterEnv->chooseType (1);
+    CHECK (editor.controller.state.playback.melodic.patch.values[MelodicPatch::filterEnv] == -50);
+    editor.controller.undo();
     const auto before = editor.controller.state.playback.melodic;
     REQUIRE (before.enabled);
     CHECK (view->getY() == (phone ? editor.layout.compactHeaderBottom() : Layout::headerHeight));
@@ -9428,7 +9446,7 @@ TEST_CASE ("Song footer supports append, reorder, undo and switching back to Gri
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
     editor.setVisible (true);
     int position = 0;
-    for (const auto& title : { "Grid", "Melodic", "Sound modules", "Song" })
+    for (const auto& title : { "Grid", "Sound modules", "Melodic", "Song" })
     {
         auto* button = chooserButton (editor, title);
         if (juce::String (title) == "Melodic" && !button) continue;

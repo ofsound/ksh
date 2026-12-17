@@ -60,7 +60,14 @@ namespace ksh::ui
             setTextBoxStyle (NoTextBox, false, 0, 0);
             setRange (id == TrackSound::tune ? -24 : id == TrackSound::filter || id == TrackSound::pan ? -100 : 0,
                       id == TrackSound::tune ? 24 : id == TrackSound::sample ? 9 : 100, 1);
-            if (id == TrackSound::filterEnv) setRange (-100, 100, 1);
+            if (id == TrackSound::filterEnv)
+            {
+                setRange (-100, 100, 1);
+                chooseType = [this] (int index)
+                {
+                    setValue (index == 5 ? -getValue() : (index - 2) * 50, juce::sendNotificationSync);
+                };
+            }
             if (id == TrackSound::division) setRange (0, 5, 1);
             setMouseDragSensitivity (id == TrackSound::sample ? 135 : 160);
             setDoubleClickReturnValue (true, id == TrackSound::division ? 3 : id == TrackSound::decay ? 100 : id == TrackSound::volume ? 80 : 0);
@@ -82,6 +89,11 @@ namespace ksh::ui
 
         std::span<const char* const> effectNames() const
         {
+            if (control == TrackSound::filterEnv)
+            {
+                static constexpr std::array depths { "-100%", "-50%", "Off", "+50%", "+100%" };
+                return depths;
+            }
             if (control == TrackSound::decay)
                 return TrackSound::slopeNames;
             if (control == TrackSound::filter)
@@ -128,6 +140,31 @@ namespace ksh::ui
                 return juce::Slider::keyPressed (key);
             stepSample (key == juce::KeyPress::upKey ? 1 : -1);
             return true;
+        }
+
+        // Gantari has proportional digits. Keep signs, units and decimal points
+        // stationary while adjacent values change, even in narrow rack slots.
+        static void drawValue (juce::Graphics& g, const juce::String& label, juce::Rectangle<float> bounds)
+        {
+            const auto type = g.getCurrentFont();
+            const auto slot = juce::GlyphArrangement::getStringWidth (type, "0");
+            juce::GlyphArrangement glyphs;
+            glyphs.addLineOfText (type, label, 0, 0);
+            float width = 0;
+            for (int i = 0; i < glyphs.getNumGlyphs(); ++i)
+            {
+                auto& glyph = glyphs.getGlyph (i);
+                const float advance = glyph.getBounds().getWidth();
+                const float cell = juce::CharacterFunctions::isDigit (glyph.getCharacter()) ? slot : advance;
+                glyph.moveBy (width + (cell - advance) * 0.5f - glyph.getLeft(), 0);
+                width += cell;
+            }
+            if (width <= 0 || bounds.isEmpty()) return;
+            const auto scale = std::min (1.0f, bounds.getWidth() / width);
+            juce::Graphics::ScopedSaveState state (g);
+            g.addTransform (juce::AffineTransform::scale (scale, 1.0f).translated (
+                bounds.getCentreX() - width * scale * 0.5f, bounds.getCentreY() + (type.getAscent() - type.getDescent()) * 0.5f));
+            glyphs.draw (g);
         }
 
         void mouseDown (const juce::MouseEvent& event) override
@@ -257,7 +294,8 @@ namespace ksh::ui
             auto captionText = reveal ? label : getName();
             if (! reveal && shortCaption.isNotEmpty() && caption.getWidth() < 76.0f)
                 captionText = shortCaption;
-            g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
+            if (reveal) drawValue (g, captionText, caption);
+            else g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
             if (control == TrackSound::division)
             {
                 auto face = area.reduced (2, 0);
@@ -305,7 +343,7 @@ namespace ksh::ui
                 const auto type = font (std::min (24.0f, number.getWidth() * 0.50f), true);
                 g.setFont (label.length() > 1 ? type.withExtraKerningFactor (0.05f) : type);
                 g.setColour (pressed ? Palette::text : accent);
-                g.drawText (label, number, juce::Justification::centred, false);
+                drawValue (g, label, number);
                 return;
             }
             const float sweep = moduleDial ? juce::MathConstants<float>::twoPi : juce::MathConstants<float>::pi * 1.5f;
@@ -378,7 +416,7 @@ namespace ksh::ui
                           centre.getPointOnCircumference (radius - 2, angle) }, compact ? 2.0f : 3.5f);
             g.setColour (Palette::text);
             g.setFont (font (juce::jlimit (11.0f, 18.0f, availableRadius * 0.39f), true));
-            g.drawFittedText (label, face.reduced (2, 0).toNearestInt(), juce::Justification::centred, 1);
+            drawValue (g, label, face.reduced (2, 0));
         }
 
     private:
@@ -484,10 +522,19 @@ namespace ksh::ui
                 menu.addSectionHeader ("Decay slope");
             if (control == TrackSound::delay)
                 menu.addSectionHeader ("Delay feedback");
-            const int active = control == TrackSound::division ? juce::roundToInt (getValue()) : effectType;
+            const bool envelope = control == TrackSound::filterEnv;
+            if (envelope) menu.addSectionHeader ("Filter envelope depth");
+            const int value = juce::roundToInt (getValue());
+            const int active = envelope ? (value % 50 == 0 ? value / 50 + 2 : -1)
+                                        : control == TrackSound::division ? value : effectType;
             const auto names = effectNames();
             for (int i = 0; i < static_cast<int> (names.size()); ++i)
                 menu.addItem (i + 1, names[static_cast<size_t> (i)], true, i == active);
+            if (envelope)
+            {
+                menu.addSeparator();
+                menu.addItem (6, "Invert polarity", value != 0);
+            }
             if (chooseResonance)
             {
                 juce::PopupMenu resonance;
@@ -627,6 +674,7 @@ namespace ksh::ui
             moduleSelector.setColour (juce::TextButton::buttonOnColourId, colour);
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.accent = delaySync.accent = colour;
+            filterEG.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (values[P::filterEnv], juce::dontSendNotification);
             delaySync.setValue (values[P::division], juce::dontSendNotification);
@@ -649,6 +697,7 @@ namespace ksh::ui
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             const auto& p = sound.current();
             filterEG.accent = delaySync.accent = colour;
+            filterEG.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (p.filterEnvelope, juce::dontSendNotification);
             delaySync.setValue (sound.sync, juce::dontSendNotification);

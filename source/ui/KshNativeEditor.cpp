@@ -691,13 +691,6 @@ namespace ksh::ui
                 (void) controller.processor.auditionTrackFromUi (noteChooserChannel);
         };
         grid.noteChooserRequested = [this] (int ch, juce::Component& input) { showNoteChooser (ch, input); };
-        noteChooser.clearTrack.onClick = [this]
-        {
-            if (!noteChooserMatches() || !noteChooser.clearFlash.confirm())
-                return;
-            controller.clearTrack (noteChooserChannel);
-            noteChooser.dismiss();
-        };
         noteChooser.onDismiss = [this]
         {
             noteChooser.recordMod.setToggleState (false, juce::dontSendNotification);
@@ -1499,8 +1492,6 @@ namespace ksh::ui
     }
     void NativeEditor::syncNoteChooserControls()
     {
-        noteChooser.clearTrack.setVisible (layout.touchTracks && !layout.phoneTrackControls);
-        noteChooser.clearTrack.setEnabled (controller.source() >= 0);
         noteChooser.recordMod.setEnabled (controller.source() >= 0 && !grid.isMuteMode() && noteChooser.audioAvailable);
         if (!noteChooser.recordMod.isEnabled()) noteChooser.recordMod.setToggleState (false, juce::dontSendNotification);
         noteChooser.soundSolo.setEnabled (controller.source() >= 0);
@@ -1987,7 +1978,8 @@ namespace ksh::ui
     void NativeEditor::resized()
     {
         const auto content = getLocalBounds().withTrimmedBottom (layout.hasFooter() ? Layout::footerHeight : 0);
-        const auto soundArea = content.withTrimmedTop (layout.compact ? layout.compactHeaderBottom() : Layout::headerHeight);
+        melodicView.setBackVisible (!layout.hasFooter());
+        const auto soundArea = content.withTrimmedLeft (layout.compactPatternRailWidth()).withTrimmedTop (layout.compact ? layout.compactHeaderBottom() : Layout::headerHeight);
         melodicView.setBounds (soundArea);
         moduleView.setBounds (soundArea);
         songView.setBounds (soundArea);
@@ -2248,7 +2240,7 @@ namespace ksh::ui
             if (const int railWidth = layout.compactPatternRailWidth(); railWidth != 0 && patterns.front().isVisible())
             {
                 g.setColour (Palette::shell);
-                g.fillRect (getLocalBounds().removeFromRight (railWidth));
+                g.fillRect (getLocalBounds().removeFromLeft (railWidth));
             }
             if (layout.phoneTrackControls && panel >= Panel::project && panel <= Panel::midi)
             {

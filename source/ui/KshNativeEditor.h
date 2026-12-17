@@ -94,7 +94,7 @@ namespace ksh::ui
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
         juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, songMenu { "Song" }, compactMutes { "Mute Mode" };
-        const std::array<juce::TextButton*, 4> viewButtons { &gridToggle, &melodicToggle, &moduleToggle, &songToggle };
+        const std::array<juce::TextButton*, 4> viewButtons { &gridToggle, &moduleToggle, &melodicToggle, &songToggle };
         void syncViewButtons();
         juce::TextButton moduleButton { "Sound modules" };
         juce::TextButton modifierToggle { "Shift/Option shortcuts" };

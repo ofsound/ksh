@@ -1026,7 +1026,9 @@ namespace ksh::ui
             g.fillAll (Palette::shell);
             const auto bounds = master.getBounds().toFloat();
             text (g, "Master", bounds.withX (bounds.getX() - 80).withWidth (80), 17, Palette::text, true);
-            text (g, juce::String (juce::roundToInt (master.getValue())) + "%", bounds.withX (bounds.getRight()).withWidth (64), 16, Palette::text, true);
+            g.setFont (font (16, true));
+            g.setColour (Palette::text);
+            SoundDial::drawValue (g, juce::String (juce::roundToInt (master.getValue())) + "%", bounds.withX (bounds.getRight()).withWidth (64));
             if (count == 0)
                 text (g, "Choose Sound on a track to add a module.", getLocalBounds().toFloat(), 18, Palette::muted, true);
         }

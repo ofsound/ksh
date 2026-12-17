@@ -11,6 +11,7 @@ public:
     MelodicView (EditorController&, juce::PropertiesFile&);
     ~MelodicView() override;
     void open();
+    void setBackVisible (bool visible) { back.setVisible (visible); }
     void sync();
     void updatePlayback (bool force = false);
     void resized() override;
@@ -40,7 +41,7 @@ private:
     ProjectBrowser browser;
     class PluckPreview;
     std::unique_ptr<PluckPreview> previewWave;
-    juce::TextButton power { "Melodic" }, undo, redo, presets, load { "Load" }, save { "Save" }, done { "Done" };
+    juce::TextButton power { "Melodic" }, undo, redo, presets, load { "Load" }, save { "Save" }, back { "Back" };
     ChoiceList factoryList { presets };
     juce::TextButton solo { "Solo" };
     std::array<juce::TextButton, 4> pitchButtons;

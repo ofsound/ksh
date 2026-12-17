@@ -247,9 +247,9 @@ namespace ksh::ui
     inline void drawButtonLabel (juce::Graphics& g, const juce::String& label, juce::Rectangle<float> bounds, float size, juce::Colour ink)
     {
         auto type = font (size, true);
-        if (label.length() > 1 && label.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZ "))
+        if (label == "Tap" || (label.length() > 1 && label.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZ ")))
         {
-            const auto tracked = type.withExtraKerningFactor (0.05f);
+            const auto tracked = type.withExtraKerningFactor (label == "Tap" ? 0.09f : 0.05f);
             if (juce::GlyphArrangement::getStringWidth (tracked, label) <= bounds.getWidth())
                 type = tracked;
         }

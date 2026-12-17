@@ -56,7 +56,7 @@ namespace
         DialSpec { Patch::motion, "Motion" },
         DialSpec { Patch::filter, "Filter", TrackSound::filter, Patch::filterType },
         DialSpec { Patch::filterResonance, "Filter Res" },
-        DialSpec { Patch::filterEnv, "Filter Env" },
+        DialSpec { Patch::filterEnv, "Filter Env", TrackSound::filterEnv },
         DialSpec { Patch::drive, "Drive", TrackSound::drive, Patch::driveType },
         DialSpec { Patch::reverb, "Reverb", TrackSound::reverb, Patch::reverbType },
         DialSpec { Patch::delay, "Delay", TrackSound::delay, Patch::delayFeedback },
@@ -210,12 +210,12 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         lastFolder = folder;
         if (isShowing()) grabKeyboardFocus();
     };
-    for (auto* button : { &power, &solo, &recordMod, &undo, &redo, &presets, &load, &save, &done })
+    for (auto* button : { &power, &solo, &recordMod, &undo, &redo, &presets, &load, &save, &back })
     {
         addAndMakeVisible (button);
         button->setTitle (button->getButtonText());
     }
-    for (auto* button : { &power, &solo, &recordMod, &presets, &load, &save, &done })
+    for (auto* button : { &power, &solo, &recordMod, &presets, &load, &save, &back })
         button->getProperties().set ("gridToolbarAction", true);
     undo.getProperties().set ("historySegment", 0);
     redo.getProperties().set ("historySegment", 1);
@@ -263,7 +263,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     redo.setTitle ("Redo");
     undo.onClick = [this] { controller.undo(); sync(); };
     redo.onClick = [this] { controller.redo(); sync(); };
-    done.onClick = [this] { setVisible (false); };
+    back.onClick = [this] { setVisible (false); };
     presets.setTitle ("Factory presets");
     presets.getProperties().set ("dropdown", true);
     presets.onClick = [this] { factoryMenu(); };
@@ -291,7 +291,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         }
         if (spec.value == Patch::filterResonance)
             dial.shortCaption = "Filt Res";
-        if (spec.value == Patch::motion || spec.value == Patch::filterEnv)
+        if (spec.value == Patch::motion)
             dial.setRange (-100, 100, 1);
         if (spec.value == Patch::material)
         {
@@ -404,6 +404,8 @@ void MelodicView::updatePlayback (bool force)
     for (size_t i = 0; i < dials.size(); ++i)
     {
         dials[i].accent = Palette::accent;
+        if (controls[i].value == Patch::filterEnv)
+            dials[i].setColour (juce::PopupMenu::highlightedTextColourId, Palette::accent);
         if (controls[i].menu != Patch::count)
             dials[i].syncEffect (patch.values[controls[i].menu], (patch.values[Patch::filterResonance] + 12) / 25, Palette::accent);
         dials[i].setValue (patch.values[controls[i].value], juce::dontSendNotification);
@@ -514,8 +516,8 @@ void MelodicView::resized()
         pitchLabels[i] = group;
     }
     const int fileWidth = narrow ? 46 : compact ? 54 : 76;
-    for (auto* button : { &done, &save, &load })
-        button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
+    for (auto* button : { &back, &save, &load })
+        if (button->isVisible()) button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
     presets.setBounds (header.reduced (narrow ? 2 : 4, 0));
     area.removeFromTop (10);
     const int dialHeight = std::clamp (area.getHeight() / 3, 64, 148);
@@ -783,14 +785,15 @@ void MelodicView::paint (juce::Graphics& g)
         const int value = p[pitchControls[i]];
         auto bounds = pitchLabels[i].toFloat();
         const auto number = (value > 0 ? "+" : "") + juce::String (value);
-        if (bounds.getWidth() < 90)
+        const bool stacked = bounds.getWidth() < 90;
+        if (stacked)
         {
             const auto name = bounds.getWidth() < 64 ? (i == 0 ? "Oct" : "Semi") : pitchNames[i];
             text (g, name, bounds.removeFromTop (18), 12, Palette::muted, true);
-            text (g, number, bounds, 18, value ? accent : Palette::text, true);
         }
-        else
-            text (g, juce::String (pitchNames[i]) + " " + number, bounds, 16, value ? accent : Palette::text, true);
+        g.setFont (font (stacked ? 18 : 16, true));
+        g.setColour (value ? accent : Palette::text);
+        SoundDial::drawValue (g, stacked ? number : juce::String (pitchNames[i]) + " " + number, bounds);
     }
     const auto point = spectrum.getRelativePoint (static_cast<float> (p[Patch::tilt]) / 100, 1 - static_cast<float> (p[Patch::focus]) / 100);
     constexpr float glowScale = 0.30f;

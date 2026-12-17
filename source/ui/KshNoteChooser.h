@@ -117,9 +117,6 @@ namespace ksh::ui
                 addAndMakeVisible (*button);
                 button->setToggleable (true);
             }
-            addChildComponent (clearTrack);
-            clearTrack.setTitle ("Clear track");
-            clearTrack.setTooltip ("Double-tap to clear this track");
             addChildComponent (soundPanel);
             addChildComponent (recordMod);
             recordMod.setTitle ("Record sound modulation");
@@ -186,8 +183,7 @@ namespace ksh::ui
         std::function<void (int)> onChoose, onNavigate;
         std::function<void (bool, int, int)> onControllerChange;
         std::function<void()> onDismiss;
-        juce::TextButton clearTrack { "Clear Track" }, soundSolo { "Solo" }, recordMod { "Record Mod" };
-        ClearFlash clearFlash { clearTrack };
+        juce::TextButton soundSolo { "Solo" }, recordMod { "Record Mod" };
         SoundPanel soundPanel { SoundPanel::Mode::singleTrack };
         TrackSound displayedSound;
         void showPlaybackSound (const TrackSound& value)
@@ -264,7 +260,6 @@ namespace ksh::ui
         void open (const juce::String& trackName, const Channel& track, juce::Component* input)
         {
             cancelControllerGestures();
-            clearFlash.cancel();
             recordMod.setToggleState (false, juce::dontSendNotification);
             returnFocus = input;
             setDescription ("Editing track " + trackName + ". Up and Down switch tracks.");
@@ -397,7 +392,6 @@ namespace ksh::ui
             if (!sound.enabled) recordMod.setToggleState (false, juce::dontSendNotification);
             if (!menuPage) soundSolo.setBounds (header.removeFromLeft (86).withWidth (80));
             recordMod.setBounds (header.removeFromLeft (116));
-            clearTrack.setBounds (modeBounds.withRight (panel.getRight()).withLeft (panel.getRight() - 132));
             soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.withTrimmedTop (54).withTrimmedBottom (8));
             const int controlsWidth = std::min (304, content.getWidth());
             auto controls = menuPage ? content.withY (modeBounds.getBottom() + 26).withSize (controlsWidth, 77)

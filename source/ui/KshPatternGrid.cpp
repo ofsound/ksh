@@ -575,6 +575,21 @@ namespace ksh::ui
             {
                 if (muteMode || controller.source() < 0 || hasActiveGesture() || gesturePointer || controller.editing())
                     return;
+                if (layout.usesTouchInspector() && !layout.clearInTrackSettings())
+                {
+                    auto& button = tracks[static_cast<size_t> (ch)].draw;
+                    choicePanel.reset ("Track " + juce::String (ch + 1), Palette::channel (ch, controller.drumColors));
+                    choicePanel.add (21, button.getTooltip());
+                    choicePanel.add (23, "Clear track");
+                    choicePanel.open (button, button.getLocalBounds(), 2, 0,
+                        [this, ch, epoch = controller.state.documentEpoch, source = controller.source()](int id)
+                        {
+                            if (epoch != controller.state.documentEpoch || source != controller.source() || muteMode || controller.editing()) return;
+                            if (id == 21) beginVelocityDrawing (ch);
+                            if (id == 23) controller.clearTrack (ch);
+                        });
+                    return;
+                }
                 if (isShowing())
                     grabKeyboardFocus();
                 beginVelocityDrawing (ch);
@@ -2391,7 +2406,7 @@ namespace ksh::ui
         choicePanel.add (20, "Steps", currentLane == 0);
         choicePanel.add (21, currentLane ? "Draw " + juce::String (lanes[static_cast<size_t> (currentLane - 1)].label) : "Draw velocity");
         if (currentLane) choicePanel.add (22, "Clear lane");
-        else if (!layout.usesTouchInspector()) choicePanel.add (23, "Clear track");
+        else choicePanel.add (23, "Clear track");
         choicePanel.open (button, button.getLocalBounds(), 4, synth ? 4 : 3,
             [this, ch, idx, synth, currentLane, epoch = controller.state.documentEpoch, source = controller.source()](int id)
             {
