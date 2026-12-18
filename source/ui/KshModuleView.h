@@ -243,6 +243,7 @@ namespace ksh::ui
                 auto& values = synth.patch.values;
                 for (size_t j = 0; j < MelodicRack::lanes.size(); ++j)
                     if (MelodicRack::lanes[j].control == id) values[MelodicRack::controls[j]] = value;
+                if (id == TrackSound::filterTime) synth.patch.filterTimeIndex = value;
                 if (id == TrackSound::delayFeedback) values[P::delayFeedback] = value;
                 if (id == TrackSound::division) values[P::division] = value;
                 if (id == TrackSound::driveType) values[P::driveType] = value;
@@ -540,6 +541,7 @@ namespace ksh::ui
                 const int parameter = control == TrackSound::filterType || control == TrackSound::resonance ? TrackSound::filter
                                     : control == TrackSound::decaySlope ? TrackSound::decay
                                     : control == TrackSound::driveType ? TrackSound::drive
+                                    : control == TrackSound::filterTime ? TrackSound::filterEnv
                                     : control == TrackSound::delayFeedback ? TrackSound::delay
                                     : control == TrackSound::reverbType ? TrackSound::reverb
                                     : control;

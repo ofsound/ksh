@@ -31,6 +31,15 @@ struct MidiPlaybackResult
     bool playing = false;        ///< Whether the transport was advancing this block.
     bool generatedSourcesChanged = false; ///< A refresh window picked new sources this block.
 
+    void clear()
+    {
+        // Only the counted entries are live. New events overwrite them in full.
+        cycleVisitCount = noteHitCount = 0;
+        noteHitsDropped = playing = generatedSourcesChanged = false;
+        currentStepOneBased = latestGlobalStep = 0;
+        stepFraction = 0;
+    }
+
     void addNoteHit (const NativeHit& hit)
     {
         if (noteHitCount < noteHits.size())
@@ -124,21 +133,22 @@ public:
     /** Releases held notes and treats the next block as a fresh transport start (bypass). */
     void suspend (juce::MidiBuffer& midiOut);
 
-    /** endGlobalStepExclusive bounds lookahead when rendering a finite MIDI export. */
-    MidiPlaybackResult processBlock (const PlaybackSnapshot& snapshot,
-                                     double ppqPosition,
-                                     double bpm,
-                                     bool isPlaying,
-                                     int numSamples,
-                                     juce::MidiBuffer& midiOut,
-                                     const MidiPatternSelectionBlock& patternSelections = {},
-                                     const HostLoopRange& hostLoop = {},
-                                     double callbackTimeMs = 0.0,
-                                     std::optional<int> endGlobalStepExclusive = std::nullopt,
-                                     int firstPlaybackSample = 0,
-                                     const PlaybackMacros* blockMacros = nullptr,
-                                     PlaybackPageLoop pageLoop = {},
-                                     SoundEngine::Block* soundEngine = nullptr);
+    /** endGlobalStepExclusive bounds lookahead when rendering a finite MIDI export.
+        The result belongs to the runner and is valid until its next block. */
+    const MidiPlaybackResult& processBlock (const PlaybackSnapshot& snapshot,
+                                            double ppqPosition,
+                                            double bpm,
+                                            bool isPlaying,
+                                            int numSamples,
+                                            juce::MidiBuffer& midiOut,
+                                            const MidiPatternSelectionBlock& patternSelections = {},
+                                            const HostLoopRange& hostLoop = {},
+                                            double callbackTimeMs = 0.0,
+                                            std::optional<int> endGlobalStepExclusive = std::nullopt,
+                                            int firstPlaybackSample = 0,
+                                            const PlaybackMacros* blockMacros = nullptr,
+                                            PlaybackPageLoop pageLoop = {},
+                                            SoundEngine::Block* soundEngine = nullptr);
 
     /** Sources currently chosen for generative modes, tagged with the engine generation they extend. */
     [[nodiscard]] GeneratedSourcesFrame generatedSourcesFrame() const;
@@ -201,6 +211,8 @@ private:
     std::optional<int> lastEmittedGlobalStep;
     std::optional<int> lastScheduledGlobalStep;
     std::optional<int> anticipatedLoopStep;
+    // Keep both event arrays off the audio thread's stack, even on the first block.
+    const std::unique_ptr<MidiPlaybackResult> blockResult = std::make_unique<MidiPlaybackResult>();
     const std::unique_ptr<BlockAttack[]> blockAttacks = std::make_unique<BlockAttack[]> (maxBlockAttacks);
     size_t blockAttackCount = 0;
     std::array<int64_t, midiKeyCount> gateDeadlines {};

@@ -14,6 +14,7 @@
 class PluginProcessorTestPeer
 {
 public:
+    static void usePhoneKit (PluginProcessor& processor) { processor.phoneStarterKit = true; }
     static void setRecordingClock (PluginProcessor& processor, double ppq, double timestampMs,
                                    ksh::HostLoopRange loop = {}, bool playing = true)
     {
@@ -984,6 +985,27 @@ TEST_CASE ("in-app edits mark the project modified until it is saved or loaded",
     const std::string_view incomplete = R"({"v":1,"channels":[],"sourceChannelMutes":[],"cells":[]})";
     REQUIRE_FALSE (plugin.loadStateFromData (incomplete.data(), static_cast<int> (incomplete.size())));
     REQUIRE (plugin.engineStateSnapshot().sources[0][0][0].enabled);
+}
+
+TEST_CASE ("Processor startup callbacks are independent of previous memory contents", "[plugin][bridge][startup]")
+{
+    // The engine reports its first change from inside its constructor. Reuse
+    // storage with both flag values and the byte seen in the sanitizer report.
+    struct alignas (PluginProcessor) Storage { std::byte bytes[sizeof (PluginProcessor)]; };
+    auto storage = std::make_unique<Storage>();
+    const auto revisionAfterLaunch = [&] (std::byte fill)
+    {
+        std::fill_n (storage->bytes, sizeof (PluginProcessor), fill);
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+        auto* plugin = std::construct_at (reinterpret_cast<PluginProcessor*> (storage->bytes));
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+        const auto revision = plugin->getUiBridge().getRevision();
+        std::destroy_at (plugin);
+        return revision;
+    };
+    const auto zeroed = revisionAfterLaunch (std::byte { 0 });
+    CHECK (revisionAfterLaunch (std::byte { 1 }) == zeroed);
+    CHECK (revisionAfterLaunch (std::byte { 0x40 }) == zeroed);
 }
 
 TEST_CASE ("ui revision bumps without an editor and leaves the default project intact", "[plugin][bridge]")
@@ -2276,6 +2298,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     set (1, S::filter, -40);
     set (1, S::filterType, 5);
     set (1, S::filterEnv, -67);
+    set (1, S::filterTime, 4);
     set (1, S::resonance, 4);
     set (1, S::decaySlope, 3);
     set (1, S::drive, 15);
@@ -2308,6 +2331,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK (restored.sound.echo == 40);
     CHECK (restored.sound.sync == 4);
     CHECK (restored.sound.feedbackMode == 3);
+    CHECK (restored.sound.filterTimeIndex == 4);
     CHECK (restored.sound.level == 55);
     CHECK (restored.sound.balance == -100);
 }
@@ -2968,4 +2992,58 @@ TEST_CASE ("Both ladder slopes reject the opposite frequency band on either side
     CHECK (response (4, 0, 500) > response (5, 0, 500));
     CHECK (response (2, -50, 8000) < response (1, -50, 8000));
     CHECK (response (2, 50, 100) < response (1, 50, 100));
+}
+
+TEST_CASE ("New iPhone projects put the C minor pentatonic octave after six drum tracks", "[iphone][starter-kit]")
+{
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    PluginProcessorTestPeer::usePhoneKit (processor);
+    processor.resetProject();
+    const auto document = processor.editorDocument();
+    constexpr std::array notes { 48, 51, 53, 55, 58, 60 };
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        const auto& drum = document.settings.channels[i].sound;
+        CHECK (drum.enabled);
+        CHECK (drum.selected == std::min (static_cast<int> (i), 3));
+        const auto& track = document.settings.channels[i + notes.size()];
+        CHECK_FALSE (track.sound.enabled);
+        CHECK_FALSE (track.controller);
+        CHECK (track.note == notes[i]);
+    }
+}
+
+TEST_CASE ("Filter time changes only the synth sweep and attack can start immediately", "[melodic][sound]")
+{
+    using P = ksh::MelodicPatch;
+    ksh::MelodicSettings settings { true, {} };
+    auto& patch = settings.patch;
+    patch.values[P::attack] = 0;
+    CHECK (patch.seconds (P::attack) == Catch::Approx (0.0));
+    patch.values[P::attack] = 1;
+    CHECK (patch.seconds (P::attack) > 0);
+    CHECK (patch.seconds (P::attack) < 0.0005f);
+    patch.values[P::attack] = 10;
+    CHECK (patch.seconds (P::attack) == Catch::Approx (0.0035));
+    patch.values[P::attack] = 0;
+    patch.values[P::filter] = -60;
+    juce::MidiBuffer notes;
+    notes.addEvent (juce::MidiMessage::noteOn (1, 60, 0.6f), 0);
+    const auto render = [&] (int timing, int amount)
+    {
+        ksh::MelodicSynth synth;
+        synth.prepare (48000);
+        juce::AudioBuffer<float> audio (2, 4800);
+        audio.clear();
+        patch.filterTimeIndex = timing;
+        patch.values[P::filterEnv] = amount;
+        synth.render (audio, settings, notes, {}, false);
+        return audio.getRMSLevel (0, 2400, 2400);
+    };
+    CHECK (render (0, 0) == Catch::Approx (render (4, 0)));
+    CHECK (std::abs (render (0, 60) - render (4, 60)) > 1.0e-6f);
+    CHECK (ksh::MelodicSettings::parse (settings.json()) == settings);
 }

@@ -14,13 +14,14 @@ struct MelodicPatch
     enum Control : size_t { tilt, focus, impact, material, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, driveType, reverbType, filterResonance, division, motion, filterEnv, delayFeedback, count };
     // Normalised integer controls keep project equality and undo exact.
     std::array<int, count> values { 50, 50, 70, 32, 12, 32, 16, 24, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 2 };
+    int filterTimeIndex = 2;
     bool operator== (const MelodicPatch&) const = default;
 
     float seconds (Control stage) const
     {
         const float x = static_cast<float> (values[stage]) * 0.01f;
         const float maximum = stage == attack ? 3 : stage == decay ? 4 : 6;
-        return (stage == attack ? 0.0005f : 0.002f) + maximum * x * x * x;
+        return (stage == attack ? 0.0005f * std::min (1.0f, x * 10) : 0.002f) + maximum * x * x * x;
     }
 
     // Positive slopes lift the curve above its straight line. The same
@@ -36,6 +37,18 @@ struct MelodicPatch
         return (values[tilt] - 50) * 0.12 * octave
             + (values[focus] - 50) * 0.36 * std::exp (-0.32 * octave * octave);
     }
+    static std::optional<MelodicPatch> fromDocument (const nlohmann::json& document)
+    {
+        auto patch = parse (document.at ("patch"));
+        if (patch && document.contains ("filterTime"))
+        {
+            const auto& time = document["filterTime"];
+            if (!time.is_number_integer() || time < 0 || time > 4) return {};
+            patch->filterTimeIndex = time.get<int>();
+        }
+        return patch;
+    }
+
     static std::optional<MelodicPatch> parse (const nlohmann::json& data)
     {
         // Earlier arrays had two more timbre fields. Discard them on import
@@ -72,7 +85,7 @@ struct MelodicRack
     using P = MelodicPatch;
     using T = TrackSound;
     static constexpr std::array<T::Lane, SoundLocks {}.size()> lanes {{
-        { T::impact, "Impact", 0, 100 }, { T::material, "Material", 0, 100 },
+        { T::impact, "Tone", 0, 100 }, { T::material, "Material", 0, 100 },
         { T::release, "Release", 0, 100 }, T::lanes[3], T::lanes[4], T::lanes[5], T::lanes[6],
         { T::width, "Width", 0, 100 }, { T::volume, "Level", 0, 100 }, T::lanes[9], T::lanes[10],
         { T::motion, "Motion", -100, 100 },
@@ -126,6 +139,7 @@ struct MelodicSettings
     nlohmann::json json() const
     {
         nlohmann::json result { { "enabled", enabled }, { "patch", patch.values } };
+        if (patch.filterTimeIndex != 2) result["filterTime"] = patch.filterTimeIndex;
         if (muted) result["muted"] = true;
         return result;
     }
@@ -134,7 +148,7 @@ struct MelodicSettings
         if (!data.is_object() || !data.contains ("enabled") || !data["enabled"].is_boolean() || !data.contains ("patch"))
             return {};
         if (data.contains ("muted") && !data["muted"].is_boolean()) return {};
-        if (const auto patch = MelodicPatch::parse (data["patch"]))
+        if (const auto patch = MelodicPatch::fromDocument (data))
             return MelodicSettings { data["enabled"].get<bool>(), *patch, data.value ("muted", false) };
         return {};
     }

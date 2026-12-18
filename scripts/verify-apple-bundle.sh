@@ -32,6 +32,15 @@ verify_version() {
     printf 'Verified version %s (build %s) in %s\n' "$version" "$build_number" "$plist"
 }
 
+verify_dsym() {
+    local binary=$1 symbols=$2 expected actual
+    [[ -f "$symbols" ]] || fail "Missing debug symbols: $symbols"
+    expected=$(xcrun dwarfdump --uuid "$binary" | awk '/^UUID:/ {print $2, $3}' | sort)
+    actual=$(xcrun dwarfdump --uuid "$symbols" | awk '/^UUID:/ {print $2, $3}' | sort)
+    [[ -n "$expected" && "$expected" == "$actual" ]] || fail "$symbols: UUID mismatch for $binary"
+    printf 'Verified matching debug symbols for %s\n' "$binary"
+}
+
 verify_ios_sdk() {
     local plist=$1 sdk minimum=${KSH_MIN_IOS_SDK_MAJOR:-26}
     sdk=$(plutil -extract DTSDKName raw -o - "$plist") || fail "$plist: could not read DTSDKName"
@@ -62,7 +71,12 @@ case "$platform" in
         fi
         extension="$app/PlugIns/KSH.appex"
         [[ -x "$app/KSH" && -x "$extension/KSH" ]] || fail "Missing iOS app or embedded AUv3 executable in $app"
+        if [[ "$2" == *.xcarchive ]]; then
+            verify_dsym "$app/KSH" "$2/dSYMs/KSH.app.dSYM/Contents/Resources/DWARF/KSH"
+            verify_dsym "$extension/KSH" "$2/dSYMs/KSH.appex.dSYM/Contents/Resources/DWARF/KSH"
+        fi
         expect_plist "$app/Info.plist" CFBundleIdentifier raw com.ofsound.ksh
+        expect_plist "$app/Info.plist" ITSAppUsesNonExemptEncryption raw false
         expect_plist "$app/Info.plist" CFBundleSupportedPlatforms.0 raw iPhoneOS
         expect_plist "$app/Info.plist" UIDeviceFamily json "$families"
         expect_plist "$app/Info.plist" MinimumOSVersion raw 15.0

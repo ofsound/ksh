@@ -61,13 +61,7 @@ namespace ksh::ui
             setRange (id == TrackSound::tune ? -24 : id == TrackSound::filter || id == TrackSound::pan ? -100 : 0,
                       id == TrackSound::tune ? 24 : id == TrackSound::sample ? 9 : 100, 1);
             if (id == TrackSound::filterEnv)
-            {
                 setRange (-100, 100, 1);
-                chooseType = [this] (int index)
-                {
-                    setValue (index == 5 ? -getValue() : (index - 2) * 50, juce::sendNotificationSync);
-                };
-            }
             if (id == TrackSound::division) setRange (0, 5, 1);
             setMouseDragSensitivity (id == TrackSound::sample ? 135 : 160);
             setDoubleClickReturnValue (true, id == TrackSound::division ? 3 : id == TrackSound::decay ? 100 : id == TrackSound::volume ? 80 : 0);
@@ -92,8 +86,8 @@ namespace ksh::ui
         {
             if (control == TrackSound::filterEnv)
             {
-                static constexpr std::array depths { "-100%", "-50%", "Off", "+50%", "+100%" };
-                return depths;
+                static constexpr std::array times { "60%", "80%", "100% (default)", "120%", "140%" };
+                return times;
             }
             if (control == TrackSound::decay)
                 return TrackSound::slopeNames;
@@ -113,6 +107,7 @@ namespace ksh::ui
             if (std::exchange (effectType, type) != type) repaint();
             resonanceAmount = resonance;
             auto description = juce::String (effectNames()[static_cast<size_t> (type)]);
+            if (control == TrackSound::filterEnv) description = "Filter envelope duration " + description;
             if (control == TrackSound::decay) description += " slope. Drag up to lengthen or down to shorten the tail.";
             if (control == TrackSound::filter)
                 description += " - Resonance: " + juce::String (TrackSound::resonanceNames[static_cast<size_t> (resonance)]);
@@ -538,19 +533,11 @@ namespace ksh::ui
                 menu.addSectionHeader ("Decay slope");
             if (control == TrackSound::delay)
                 menu.addSectionHeader ("Delay feedback");
-            const bool envelope = control == TrackSound::filterEnv;
-            if (envelope) menu.addSectionHeader ("Filter envelope depth");
-            const int value = juce::roundToInt (getValue());
-            const int active = envelope ? (value % 50 == 0 ? value / 50 + 2 : -1)
-                                        : control == TrackSound::division ? value : effectType;
+            if (control == TrackSound::filterEnv) menu.addSectionHeader ("Filter envelope duration");
+            const int active = control == TrackSound::division ? juce::roundToInt (getValue()) : effectType;
             const auto names = effectNames();
             for (int i = 0; i < static_cast<int> (names.size()); ++i)
                 menu.addItem (i + 1, names[static_cast<size_t> (i)], true, i == active);
-            if (envelope)
-            {
-                menu.addSeparator();
-                menu.addItem (6, "Invert polarity", value != 0);
-            }
             if (chooseResonance)
             {
                 juce::PopupMenu resonance;
@@ -662,7 +649,7 @@ namespace ksh::ui
                 addAndMakeVisible (d);
             }
             filterEG.configure (TrackSound::filterEnv, "Env");
-            filterEG.setTooltip (melodic ? "Sweep the filter with each note's amp envelope." : "Sweep the filter over 150 ms after each hit, independently of Decay.");
+            filterEG.chooseType = [this] (int value) { change (TrackSound::filterTime, value); };
             delaySync.configure (TrackSound::division, "Sync");
             for (auto* dial : { &filterEG, &delaySync })
             {
@@ -690,7 +677,7 @@ namespace ksh::ui
             moduleSelector.setColour (juce::TextButton::buttonOnColourId, colour);
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.accent = delaySync.accent = colour;
-            filterEG.setColour (juce::PopupMenu::highlightedTextColourId, colour);
+            filterEG.syncEffect (patch.filterTimeIndex, 0, colour);
             delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (values[P::filterEnv], juce::dontSendNotification);
             delaySync.setValue (values[P::division], juce::dontSendNotification);
@@ -713,7 +700,7 @@ namespace ksh::ui
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             const auto& p = sound.current();
             filterEG.accent = delaySync.accent = colour;
-            filterEG.setColour (juce::PopupMenu::highlightedTextColourId, colour);
+            filterEG.syncEffect (sound.filterTimeIndex, 0, colour);
             delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (p.filterEnvelope, juce::dontSendNotification);
             delaySync.setValue (sound.sync, juce::dontSendNotification);

@@ -52,7 +52,7 @@ namespace
     };
     constexpr std::array controls {
         DialSpec { Patch::material, "Material" },
-        DialSpec { Patch::impact, "Impact" },
+        DialSpec { Patch::impact, "Tone" },
         DialSpec { Patch::motion, "Motion" },
         DialSpec { Patch::filter, "Filter", TrackSound::filter, Patch::filterType },
         DialSpec { Patch::filterResonance, "Filter Res" },
@@ -309,7 +309,12 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         if (spec.value == Patch::filterResonance)
             dial.setTooltip ("Emphasize the cutoff or tighten the bandpass width.");
         if (spec.value == Patch::filterEnv)
-            dial.setTooltip ("Each note's amp envelope sweeps up to five octaves. Bandpass stays active at center.");
+            dial.chooseType = [this] (int index)
+            {
+                auto settings = controller.state.playback.melodic;
+                settings.patch.filterTimeIndex = index;
+                apply (settings, "Filter envelope duration");
+            };
         const auto change = [this] (Patch::Control key, int value, const juce::String& label)
         {
             auto settings = controller.state.playback.melodic;
@@ -405,7 +410,7 @@ void MelodicView::updatePlayback (bool force)
     {
         dials[i].accent = Palette::accent;
         if (controls[i].value == Patch::filterEnv)
-            dials[i].setColour (juce::PopupMenu::highlightedTextColourId, Palette::accent);
+            dials[i].syncEffect (patch.filterTimeIndex, 0, Palette::accent);
         if (controls[i].menu != Patch::count)
             dials[i].syncEffect (patch.values[controls[i].menu], (patch.values[Patch::filterResonance] + 12) / 25, Palette::accent);
         dials[i].setValue (patch.values[controls[i].value], juce::dontSendNotification);

@@ -2390,7 +2390,7 @@ namespace ksh::ui
         const auto& row = state.sources[src][idx];
         // Group the synth macros together without moving the stored lane IDs.
         constexpr std::array<size_t, MelodicRack::lanes.size()> synthOrder {
-            1, 0, 11, 7,       // Material, Impact, Motion, Width
+            1, 0, 11, 7,       // Material, Tone, Motion, Width
             12, 13, 14, 2,     // ADSR
             15, 16, 3, 9,      // Spectrum X/Y, Filter, Env
             4, 5, 6, 10, 8     // Drive, Reverb, Delay, Sync, Level

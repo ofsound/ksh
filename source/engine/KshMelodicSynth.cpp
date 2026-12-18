@@ -31,7 +31,7 @@ namespace
 
 void MelodicSynth::Envelope::configure (const P& parameters, double sampleRate)
 {
-    const auto step = [&] (P::Control control) { return static_cast<float> (1.0 / (sampleRate * parameters.seconds (control))); };
+    const auto step = [&] (P::Control control) { return static_cast<float> (1.0 / std::max (1.0, sampleRate * parameters.seconds (control))); };
     attackStep = step (P::attack);
     decayStep = step (P::decay);
     releaseStep = step (P::release);
@@ -103,7 +103,10 @@ void MelodicSynth::configure (Voice& voice, bool start)
 {
     const auto& p = patch.values;
     if (start || !voice.envelope.isActive() || voice.held)
+    {
         voice.envelope.configure (patch, rate);
+        voice.filterEnvelope.configure (patch, rate * TrackSound::filterTimeScale[static_cast<size_t> (patch.filterTimeIndex)]);
+    }
 
     if (start) voice.burst = 1;
     const bool lowSide = p[P::filterType] < TrackSound::firstBandpass && p[P::filter] < 0;
@@ -123,7 +126,7 @@ void MelodicSynth::configure (Voice& voice, bool start)
     // resonance so moving XY doesn't require a separate FFT for every note.
     const int transpose = 12 * p[P::octaveShift] + p[P::semitones];
     const double fundamental = 440 * std::exp2 ((voice.note + transpose - 69 + static_cast<double> (bend[static_cast<size_t> (voice.channel)])) / 12);
-    // Impact moves from breath to a focused mallet. The exponential Q
+    // Tone moves from breath to a focused mallet. The exponential Q
     // needs a slower rise at the top to leave room for pitched sounds.
     const double hardness = p[P::impact] * 0.01;
     const double air = 1 - hardness;
@@ -211,6 +214,7 @@ void MelodicSynth::event (int channel, int type, int note, int value)
         chosen->pan = static_cast<float> ((note * 7 + 5) % 13 - 6) / 7;
         configure (*chosen, true);
         chosen->envelope.noteOn();
+        chosen->filterEnvelope.noteOn();
         noteHit.store (true, std::memory_order_relaxed);
         return;
     }
@@ -233,7 +237,10 @@ void MelodicSynth::event (int channel, int type, int note, int value)
         {
             voice.held = false;
             if (!pedal[ch])
+            {
                 voice.envelope.noteOff();
+                voice.filterEnvelope.noteOff();
+            }
         }
     }
 }
@@ -374,7 +381,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             {
                 auto& voice = *playing[i];
                 float signal = 0;
-                // Shorten the exciter towards the hammer end of Impact.
+                // Shorten the exciter towards the hammer end of Tone.
                 const float burst = voice.burst * (1 - impact * impact * (1 - voice.burst));
                 const float feed = 1.0f - impact * (1.0f - burst);
                 // A little sustained energy lets positive Motion speak after a hard hit.
@@ -400,8 +407,9 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                     signal += mode.imag * gain;
                 }
                 const float envelope = voice.envelope.getNextSample();
+                const float sweepShape = voice.filterEnvelope.getNextSample();
                 if (voiceFilter)
-                    signal = filterVoice (voice, signal, sweep * envelope);
+                    signal = filterVoice (voice, signal, sweep * sweepShape);
                 signal *= voice.velocity * envelope;
                 mid += signal;
                 side += signal * voice.pan;

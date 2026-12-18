@@ -246,7 +246,7 @@ namespace ksh
             if (!data.is_object() || !data.contains ("format") || data["format"] != "ksh-melodic"
                 || !data.contains ("v") || !data["v"].is_number_integer() || data["v"] != 1 || !data.contains ("patch"))
                 return invalid;
-            const auto sound = MelodicPatch::parse (data["patch"]);
+            const auto sound = MelodicPatch::fromDocument (data);
             if (!sound)
                 return invalid;
             for (const auto* field : { "name", "author", "description", "created", "modified" })
@@ -267,7 +267,7 @@ namespace ksh
         if (!file.hasFileExtension (".kshmelodic") || file.isSymbolicLink() || name.trim().isEmpty())
             return juce::Result::fail ("Choose a valid Melodic preset name.");
         const nlohmann::json document {
-            { "format", "ksh-melodic" }, { "v", 1 }, { "patch", patch.values },
+            { "format", "ksh-melodic" }, { "v", 1 }, { "patch", patch.values }, { "filterTime", patch.filterTimeIndex },
             { "name", name.toStdString() }, { "author", author.toStdString() }, { "description", description.toStdString() },
             { "created", created.toStdString() }, { "modified", modified.toStdString() }
         };

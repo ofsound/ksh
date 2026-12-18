@@ -41,11 +41,13 @@ bundle exec fastlane upload target:ios package:/path/to/KSH.ipa
 bundle exec fastlane upload target:macos package:/path/to/KSH.pkg
 ```
 
+Keep the original `KSH.xcarchive` in `Builds/apple-release/ios/` for each submitted build. Fastlane checks that the app and AUv3 each have a matching dSYM before export. For a review crash, request the complete Apple `.ips` report in the review thread and match its binary UUID to the archived symbols with `xcrun dwarfdump --uuid`.
+
 The iOS archive includes Ableton Link if it finds the SDK at `_deps/linkkit`. Set `KSH_LINKKIT_SDK_DIR` to use a different SDK path or set it to an empty string to build without Link. After Apple assigns Multicast Networking to the team, enable it under **Additional Capabilities** for the standalone App ID `com.ofsound.ksh` in [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list). Refresh the development and App Store provisioning profiles for that App ID. Fastlane uses automatic signing and checks the signed standalone for the multicast entitlement when Link is enabled. The AUv3 uses host transport and MIDI routing.
 
 Set `KSH_IOS_ICLOUD_ENABLED=ON` for the optional iOS shared iCloud library or `KSH_ABLETON_LINK_SOURCE_DIR` for macOS Link before archiving. Use the required provisioning capabilities and review the signed archive's privacy report when including an optional SDK.
 
-The standard iOS and Mac App Store builds include `ITSAppUsesNonExemptEncryption=false` in the standalone app's `Info.plist`. If you build with Ableton Link, review that build's encryption use and answer the export compliance questions in App Store Connect.
+The iOS app (including LinkKit) and the standard Mac App Store app declare `ITSAppUsesNonExemptEncryption=false`. Fastlane verifies the declaration in the iOS archive. Reassess it when changing SDKs or encryption use. Mac builds with optional Ableton Link still require a separate review.
 
 ## Test and submit
 

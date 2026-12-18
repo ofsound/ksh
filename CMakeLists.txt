@@ -356,14 +356,18 @@ endif()
 if (TARGET "${PROJECT_NAME}_Standalone")
     ksh_configure_standalone_link("${PROJECT_NAME}_Standalone")
     # Record the reviewed export compliance answer for standard App Store builds.
-    if ((CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT KSH_LINKKIT_SDK_DIR)
+    if ((CMAKE_SYSTEM_NAME STREQUAL "iOS")
         OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND KSH_MACOS_TESTFLIGHT AND NOT KSH_ABLETON_LINK_SOURCE_DIR))
         get_target_property(ksh_standalone_plist "${PROJECT_NAME}_Standalone" MACOSX_BUNDLE_INFO_PLIST)
         execute_process(COMMAND /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false"
                         "${ksh_standalone_plist}" COMMAND_ERROR_IS_FATAL ANY)
     endif()
-    if (KSH_MACOS_TESTFLIGHT)
-        set_target_properties("${PROJECT_NAME}" "${PROJECT_NAME}_Standalone" PROPERTIES
+    if (KSH_MACOS_TESTFLIGHT OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        set(ksh_symbol_targets "${PROJECT_NAME}" "${PROJECT_NAME}_Standalone")
+        if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+            list(APPEND ksh_symbol_targets "${PROJECT_NAME}_AUv3")
+        endif()
+        set_target_properties(${ksh_symbol_targets} PROPERTIES
             XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES
             XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym")
     endif()
@@ -383,7 +387,8 @@ if (TARGET "${PROJECT_NAME}_Standalone")
             # Isolate Swift from the JUCE wrapper's C++ compiler and linker flags.
             add_library(KshIPadWindow STATIC
                 "${CMAKE_CURRENT_SOURCE_DIR}/standalone/StandaloneIPadWindow.swift")
-            set_target_properties(KshIPadWindow PROPERTIES Swift_LANGUAGE_VERSION 5)
+            set_target_properties(KshIPadWindow PROPERTIES Swift_LANGUAGE_VERSION 5
+                XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES)
             # SwiftUI supplies its internal frameworks through its own linkage.
             target_compile_options(KshIPadWindow PRIVATE
                 "SHELL:-Xfrontend -disable-autolink-framework -Xfrontend SwiftUICore"

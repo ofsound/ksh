@@ -521,7 +521,10 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
             if ((s + ch) % (ch % 4 + 2) == 0)
                 REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, ch + 1, s + 1, 1, 75 + (s * 7 + ch * 11) % 52, 100, 1, 1, 1 }));
     }
-    NativeEditor editor (processor);
+    juce::TemporaryFile settingsFile (".settings");
+    auto layoutPrefs = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
+    layoutPrefs->setValue ("iphoneVisibleTracks", 8);
+    NativeEditor editor (processor, layoutPrefs);
     editor.setCompactViewport (true, 814, 409);
     editor.setSize (814, 409);
     editor.controller.selected.set (0);
@@ -741,7 +744,6 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
     editor.setCompactViewport (true, 814, 390);
     editor.setSize (814, 390);
-    auto& generate = phoneButton (editor, "Generate");
     auto& jam = phoneButton (editor, "Jam");
     auto& pads = phoneButton (editor, "Show pads");
     juce::Component* inputRoll = nullptr;
@@ -753,7 +755,7 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     const auto waitPulse = [&jam] { return static_cast<float> (jam.getProperties()["jamWaitPulse"]); };
     CHECK (jam.isVisible());
     CHECK (jam.getButtonText().isEmpty());
-    CHECK (jam.getX() > generate.getRight());
+    CHECK (jam.getX() > phoneButton (editor, "redo").getRight());
     CHECK (pads.getX() > jam.getRight());
     processor.setStandaloneTransportPlaying (true);
     jam.onClick();
@@ -811,7 +813,7 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     jam.onClick();
     CHECK_FALSE (finish->isVisible());
     CHECK (performanceBounds() == idleBounds);
-    const auto& upperPad = phoneButton (editor, "Trigger channel 16");
+    const auto& upperPad = phoneButton (editor, "Trigger channel 12");
     const auto& lowerPad = phoneButton (editor, "Trigger channel 4");
     REQUIRE (editor.keyPressed (juce::KeyPress ('a', {}, 'a')));
     editor.sync();
@@ -887,6 +889,7 @@ TEST_CASE ("Jam closes Generate and keeps it unavailable until the take ends", "
         editor.setCompactViewport (true, 814, 390);
     editor.setSize (compact ? 814 : Layout::fullWidth, compact ? 390 : Layout::fullHeight);
 
+    if (compact) phoneButton (editor, "Open pattern settings").onClick();
     auto& generate = phoneButton (editor, "Generate");
     auto& jam = phoneButton (editor, "Jam");
     generate.onClick();
@@ -1285,7 +1288,9 @@ TEST_CASE ("Compact Prob shows grid cycle strips only on tall steps", "[native-u
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 3, 1, 90, 50, 4, 5, 1 }));
     juce::TemporaryFile settingsFile (".settings");
-    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    auto layoutPrefs = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
+    layoutPrefs->setValue ("iphoneVisibleTracks", 8);
+    NativeEditor editor (processor, layoutPrefs);
     editor.layout.touchTracks = tablet;
     editor.setCompactViewport (true, 814, height, !tablet);
     editor.setSize (814, height);
@@ -1347,7 +1352,9 @@ TEST_CASE ("The iPhone Cycle widget briefly reveals Probability and Cycle across
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     juce::TemporaryFile settingsFile (".settings");
-    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    auto layoutPrefs = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
+    layoutPrefs->setValue ("iphoneVisibleTracks", 8);
+    NativeEditor editor (processor, layoutPrefs);
     editor.setCompactViewport (true, 814, 390);
     editor.setSize (814, 390);
     const Location selected { 0, 2 }, other { 1, 4 }, splitStep { 2, 6 };
@@ -2458,6 +2465,11 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     else
         CHECK (phoneButton (editor, "Pattern bank").getButtonText() == (usePhoneLayout ? "1" : "Pattern 1  v"));
     CHECK (visible ("Play") == standalone);
+    if (phone)
+    {
+        CHECK (editor.layout.channels == 12);
+        CHECK (editor.layout.visibleTracks() == 6);
+    }
     ValueControl* probability = nullptr;
     for (auto* child : editor.getChildren())
         if (auto* inspector = dynamic_cast<PreviewPanel*> (child))
@@ -2511,7 +2523,6 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         const auto& zoom = phoneButton (editor, "Zoom to Selection");
         const auto& undo = phoneButton (editor, "undo");
         const auto& redo = phoneButton (editor, "redo");
-        const auto& generate = phoneButton (editor, "Generate");
         const auto& pads = phoneButton (editor, "Show pads");
         const auto& record = phoneButton (editor, "Arm Record");
         const auto& pattern = phoneButton (editor, "Open pattern settings");
@@ -2521,11 +2532,10 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         CHECK (zoom.getX() == select.getRight());
         CHECK (undo.getX() - zoom.getRight() == gap);
         CHECK (redo.getX() == undo.getRight());
-        CHECK (pads.getX() - generate.getRight() == gap);
         CHECK (record.getX() - pads.getRight() == gap);
         CHECK (menu.getX() - pattern.getRight() == gap);
         CHECK (pattern.getX() - record.getRight() == 2 * gap);
-        CHECK (generate.getX() > redo.getRight());
+        CHECK (pads.getX() > redo.getRight());
     }
     phoneButton (editor, "Open menu").onClick();
     CHECK (phoneButton (editor, "Close menu").getRight() == gridBoundsInEditor (grid).getRight());
@@ -2649,7 +2659,6 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     CHECK (grid.isVisible());
 
     auto& padsToggle = phoneButton (editor, "Show pads");
-    auto& generateToggle = phoneButton (editor, "Generate");
     padsToggle.setToggleState (true, juce::sendNotificationSync);
     const auto& performancePad = phoneButton (editor, "Trigger channel 1");
     REQUIRE (performancePad.isVisible());
@@ -2661,6 +2670,10 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         CHECK (editor.controller.source() == 3);
         CHECK (performancePad.isVisible());
     }
+    CHECK_FALSE (visible ("Generate"));
+    phoneButton (editor, "Open pattern settings").onClick();
+    auto& generateToggle = phoneButton (editor, "Generate");
+    CHECK_FALSE (generateToggle.getBounds().intersects (phoneButton (editor, "Clear pattern").getBounds()));
     generateToggle.onClick();
     CHECK (generateToggle.getToggleState());
     CHECK_FALSE (padsToggle.getToggleState());
@@ -2668,8 +2681,10 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     padsToggle.setToggleState (true, juce::sendNotificationSync);
     CHECK_FALSE (generateToggle.getToggleState());
     CHECK (performancePad.getParentComponent()->isVisible());
+    phoneButton (editor, "Open pattern settings").onClick();
     generateToggle.onClick();
-    generateToggle.onClick();
+    phoneButton (editor, "Open pattern settings").onClick();
+    phoneButton (editor, "Close pattern settings").onClick();
     CHECK (grid.isVisible());
     CHECK_FALSE (performancePad.getParentComponent()->isVisible());
 
@@ -3299,7 +3314,7 @@ TEST_CASE ("The iPhone track menu clears one track and closes after confirmation
     editor.setSize (814, 390);
     editor.setCompactVisibleTracks (zoom);
     auto& grid = phoneGrid (editor);
-    CHECK ((grid.layout.maxFirstTrack() > 0) == (zoom < 8));
+    CHECK ((grid.layout.maxFirstTrack() > 0) == (zoom < editor.layout.channels));
     for (const auto* child : grid.getChildren())
         if (child->getTitle().startsWith ("clear channel "))
             CHECK_FALSE (child->isVisible());
@@ -3326,7 +3341,6 @@ TEST_CASE ("Transparent inspector applies to step, Generate and Scale surfaces",
     NativeEditor editor (processor, preferences);
     editor.setCompactViewport (true, 814, 390);
     editor.setSize (814, 390);
-    auto& generate = phoneButton (editor, "Generate");
     auto& track = phoneGrid (editor).trackSettingsButton (0);
     PreviewPanel* preview = nullptr;
     GeneratorInspector* generator = nullptr;
@@ -3362,9 +3376,12 @@ TEST_CASE ("Transparent inspector applies to step, Generate and Scale surfaces",
             phoneButton (editor, "Close menu").onClick();
         }
         checkSurface (*preview, transparent);
+        phoneButton (editor, "Open pattern settings").onClick();
+        auto& generate = phoneButton (editor, "Generate");
         generate.onClick();
         checkSurface (*generator, transparent);
-        generate.onClick();
+        phoneButton (editor, "Open pattern settings").onClick();
+        phoneButton (editor, "Close pattern settings").onClick();
         track.onClick();
         checkSurface (*scale, transparent);
         track.onClick();
@@ -3646,7 +3663,6 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     const auto& undo = phoneButton (editor, "undo");
     const auto& redo = phoneButton (editor, "redo");
     const auto& pads = phoneButton (editor, "Show pads");
-    auto& generate = phoneButton (editor, "Generate");
     const auto& record = phoneButton (editor, "Arm Record");
     const auto& tempo = phoneButton (editor, "Set tempo");
     const auto& children = editor.getChildren();
@@ -3668,10 +3684,9 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     const auto [smallestGap, largestGap] = std::minmax_element (gaps.begin(), gaps.end());
     CHECK (*largestGap - *smallestGap <= 1);
     CHECK (undo.getRight() == redo.getX());
-    CHECK (redo.getRight() < generate.getX());
-    CHECK (generate.getRight() < pads.getX());
-    CHECK (generate.getButtonText().isEmpty());
-    CHECK (generate.getBounds().withZeroOrigin() == pads.getBounds().withZeroOrigin());
+    CHECK (redo.getRight() < pads.getX());
+    CHECK (tempo.getWidth() == 54);
+    CHECK (phoneButton (editor, "Pattern bank").getWidth() == 50);
     const int padGap = record.getX() - pads.getRight();
     CHECK (padGap > 0);
     CHECK (record.getRight() < tempo.getX());
@@ -3711,6 +3726,8 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     midiThru.onClick();
     CHECK (openedMidi);
     phoneButton (editor, "Close menu").onClick();
+    pattern.onClick();
+    auto& generate = phoneButton (editor, "Generate");
     generate.onClick();
     GeneratorInspector* generator = nullptr;
     for (auto* child : editor.getChildren())
@@ -3726,7 +3743,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     }
     REQUIRE (density != nullptr);
     REQUIRE (chaos != nullptr);
-    generate.onClick();
+    CHECK_FALSE (generate.isVisible());
     pattern.onClick();
     auto& gridLength = phoneButton (editor, "Grid Length");
     CHECK (gridLength.getButtonText() == "32 steps");
@@ -3751,7 +3768,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     capturePhone (editor, "iphone-grid-length");
     CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK_FALSE (increase.getParentComponent()->isVisible());
-    pattern.onClick();
+    REQUIRE (generate.isVisible());
     generate.onClick();
     REQUIRE (density->isVisible());
     REQUIRE (chaos->isVisible());
@@ -3808,8 +3825,8 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK_FALSE (generate.getToggleState());
     CHECK_FALSE (generator->isVisible());
     phoneButton (editor, "Open menu").onClick();
-    CHECK (generate.isVisible());
-    CHECK (generate.getAlpha() == Catch::Approx (0.10f).margin (0.002f));
+    CHECK_FALSE (generate.isVisible());
+
     phoneButton (editor, "Settings").onClick();
     auto& metronome = phoneButton (editor, "Metronome");
     const auto& metronomeSound = phoneButton (editor, "Metronome sound...");
@@ -3858,7 +3875,10 @@ TEST_CASE ("iOS performance pads replace the inspector independently of record a
                 REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, ch + 1, step + 1, 1, 80 + step % 40 }));
     }
     juce::TemporaryFile settingsFile (".settings");
-    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    auto layoutPrefs = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
+    layoutPrefs->setValue ("iphoneVisibleTracks", 8);
+    layoutPrefs->setValue ("compactTracks", 8);
+    NativeEditor editor (processor, layoutPrefs);
     editor.layout.touchTracks = true;
     editor.layout.reverseTracks = reversed;
     editor.setCompactViewport (compact, 814, 409);
@@ -4260,7 +4280,10 @@ TEST_CASE ("iPhone visible tracks enlarge the grid and scroll without changing t
     REQUIRE (processor.dispatchUiEngineCommand ("channels", { 8 }));
     REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 32 }));
     juce::TemporaryFile settingsFile (".settings");
-    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    auto layoutPrefs = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
+    layoutPrefs->setValue ("iphoneVisibleTracks", 8);
+    layoutPrefs->setValue ("compactTracks", 8);
+    NativeEditor editor (processor, layoutPrefs);
     editor.setCompactViewport (true, 814, 409);
     editor.setSize (814, 409);
     editor.layout.reverseTracks = reversed;
@@ -4592,7 +4615,7 @@ TEST_CASE ("New audio projects start with eight sounds and follow grid order", "
         phoneButton (editor, "Open menu").onClick();
         phoneButton (editor, "Settings").onClick();
         phoneButton (editor, "Sound modules").onClick();
-        REQUIRE (editor.layout.channels == 16);
+        REQUIRE (editor.layout.channels == 12);
         REQUIRE (editor.layout.reverseTracks);
         auto& first = phoneButton (editor, "Mute module track 1");
         auto& last = phoneButton (editor, "Mute module track 8");

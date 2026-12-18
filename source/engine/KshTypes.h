@@ -304,7 +304,7 @@ inline bool Cell::unconditional() const
 
 struct TrackSound
 {
-    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion, attack, sustain, spectrumX, spectrumY };
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion, attack, sustain, spectrumX, spectrumY, filterTime };
     struct Lane
     {
         Control control;
@@ -326,6 +326,7 @@ struct TrackSound
                 set (lanes[i].control, lanes[i].decode (locks[i]));
     }
 
+    static constexpr std::array filterTimeScale { 0.6, 0.8, 1.0, 1.2, 1.4 };
     static constexpr std::array slopeNames { "Natural", "Linear", "Fast", "Extra fast" };
     static constexpr std::array resonanceNames { "Original", "Light", "Medium", "Strong", "Peak" };
     static constexpr int firstBandpass = 3;
@@ -351,7 +352,7 @@ struct TrackSound
     bool enabled = false;
     int selected = 0;
     std::array<Patch, 4> patches {};
-    int room = 0, echo = 0, sync = 3, feedbackMode = 2, level = 80, balance = 0;
+    int room = 0, echo = 0, sync = 3, feedbackMode = 2, filterTimeIndex = 2, level = 80, balance = 0;
     int driveMode = 0, reverbMode = 0, filterMode = 0, slope = 0, resonanceAmount = 0;
     bool operator== (const TrackSound&) const = default;
     const Patch& current() const { return patches[static_cast<size_t> (selected)]; }
@@ -376,6 +377,7 @@ struct TrackSound
             case drive: patch.saturation = std::clamp (value, 0, 100); break;
             case reverb: room = std::clamp (value, 0, 100); break;
             case delay: echo = std::clamp (value, 0, 100); break;
+            case filterTime: filterTimeIndex = std::clamp (value, 0, 4); break;
             case delayFeedback: feedbackMode = std::clamp (value, 0, 3); break;
             case division: sync = std::clamp (value, 0, 5); break;
             case volume: level = std::clamp (value, 0, 100); break;

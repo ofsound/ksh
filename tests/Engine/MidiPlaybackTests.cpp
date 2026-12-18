@@ -60,6 +60,33 @@ bool containsNoteOn (const juce::MidiBuffer& midi, int pitch)
 }
 } // namespace
 
+TEST_CASE ("Playback reuses event storage without reporting hits from the previous block", "[engine][transport][startup]")
+{
+    auto engine = std::make_unique<KickSnareHatEngine>();
+    engine->setCell (0, 0, 0, Cell { .enabled = true });
+    auto snapshot = std::make_unique<PlaybackSnapshot>();
+    engine->fillPlaybackSnapshot (*snapshot);
+    MidiPlaybackRunner runner;
+    runner.prepare (48000);
+    juce::MidiBuffer midi;
+    const auto& first = runner.processBlock (*snapshot, 0, 120, true, 512, midi);
+    REQUIRE (first.noteHitCount == 1);
+    REQUIRE (first.cycleVisitCount > 0);
+    REQUIRE (first.playing);
+    const auto* storage = &first;
+    for (int frames : { 0, 512 })
+    {
+        midi.clear();
+        const auto& next = runner.processBlock (*snapshot, 0, 120, false, frames, midi);
+        CHECK (&next == storage);
+        CHECK (next.noteHitCount == 0);
+        CHECK (next.cycleVisitCount == 0);
+        CHECK_FALSE (next.playing);
+        CHECK (next.currentStepOneBased == 0);
+        CHECK (next.stepFraction == 0.0f);
+    }
+}
+
 TEST_CASE ("Page loops repeat only visible MIDI steps and respect track direction", "[engine][transport][step-pager]")
 {
     const bool reverse = GENERATE (false, true);

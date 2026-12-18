@@ -255,9 +255,6 @@ namespace ksh::ui
             else
                 sync();
         };
-        preferredCompactTracks = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("compactTracks",
-            uiPreferences->getBoolValue ("show16Tracks", controller.processor.usesStarterKit()) ? Constants::maxChannels : Layout::defaultVisibleTracks));
-        preferredCompactZoom = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("iphoneVisibleTracks", 8));
         addChildComponent (patternPicker);
         patternPicker.onDismiss = [this]
         {
@@ -557,6 +554,10 @@ namespace ksh::ui
         metronome.showSettings = usePhoneLayout ? std::function<void()>() : [this] { metronomeMenu (metronome); };
         metronome.setTooltip (usePhoneLayout ? "Toggle metronome" : "Right-click or hold for metronome settings");
         chanceLayer.setButtonText (usePhoneLayout ? "Prob" : "Chance");
+        const int defaultTracks = onPhone ? 12 : uiPreferences->getBoolValue ("show16Tracks", controller.processor.usesStarterKit())
+                                                    ? Constants::maxChannels : Layout::defaultVisibleTracks;
+        preferredCompactTracks = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("compactTracks", defaultTracks));
+        preferredCompactZoom = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("iphoneVisibleTracks", onPhone ? 6 : 8));
         layout.compactVisibleTracks = preferredCompactZoom;
         layout.firstTrack = layout.reverseTracks ? layout.maxFirstTrack() : 0;
         layout.compactWidth = static_cast<float> (width);
@@ -566,7 +567,10 @@ namespace ksh::ui
         panel = Panel::none;
         midiOutput.setToggleState (false, juce::dontSendNotification);
         layout.randomVisible = false;
-        generate.setButtonText (usePhoneLayout ? juce::String() : juce::String ("Generate"));
+        if (usePhoneLayout)
+            generate.getProperties().remove ("icon");
+        else
+            generate.getProperties().set ("icon", "computer");
         generate.setToggleState (false, juce::dontSendNotification);
         setTempoOpen (false);
         setGridLengthOpen (false);
@@ -1304,7 +1308,7 @@ namespace ksh::ui
                 bool startsGroup = true;
             };
             const HeaderControl header[] {
-                { compactPattern, railWidth != 0 ? 0 : 66 },
+                { compactPattern, railWidth != 0 ? 0 : 50 },
                 { velocityLayer, 46 },
                 { chanceLayer, 54, false },
                 { selectionSlot, 54, false },
@@ -1313,11 +1317,10 @@ namespace ksh::ui
                 { undoButton, 38 },
                 { redoButton, 38, false },
                 { page, groupedHeader ? 34 : 0 },
-                { generate, buttonWidth },
                 { jamButton, standalone ? buttonWidth : 0 },
                 { showPads, buttonWidth },
                 { record, buttonWidth },
-                { tempoButton, standalone ? 64 : 0 },
+                { tempoButton, standalone ? 54 : 0 },
                 { transport, standalone ? buttonWidth : 0 },
                 { patternButton, patternWidth },
                 { controls, menuWidth },
@@ -1332,7 +1335,7 @@ namespace ksh::ui
             }
 
             const int navigationX = gridAreaWidth - patternWidth - groupGap - menuWidth;
-            const int performanceWidth = 3 * buttonWidth + 2 * groupGap;
+            const int performanceWidth = 2 * buttonWidth + groupGap;
             int x = 0, gapIndex = 0, distributed = 0;
             for (const auto& item : header)
             {
@@ -1343,7 +1346,7 @@ namespace ksh::ui
                 {
                     if (groupedHeader)
                     {
-                        if (&item.component == &generate)
+                        if (&item.component == &showPads)
                             x = navigationX - 2 * groupGap - performanceWidth;
                         else if (&item.component == &patternButton)
                             x = navigationX;
@@ -1668,6 +1671,7 @@ namespace ksh::ui
                 place (rate, gridControls.withTrimmedLeft (122));
                 place (left, editControls.withWidth (52));
                 place (right, left.getBounds().translated (60, 0));
+                place (generate, gridControls.withX (editControls.getRight() - 190).withWidth (190));
                 place (compactClear, editControls.withLeft (editControls.getRight() - 190));
                 break;
             }

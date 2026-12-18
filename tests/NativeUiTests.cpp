@@ -20,6 +20,8 @@ TEST_CASE ("All sixteen tracks are reachable in either track order", "[native-ui
     juce::PropertiesFile::Options options;
     options.millisecondsBeforeSaving = -1;
     auto preferences = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), options);
+    preferences->setValue ("compactTracks", 8);
+    preferences->setValue ("iphoneVisibleTracks", 8);
     if (viewport == 3)
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnitv3);
     PluginProcessor processor;
@@ -1880,7 +1882,10 @@ TEST_CASE ("Selection zoom fits the live grid and edits one roll hit at a time",
     REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 32 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 16, 1, 80, 60, 1, 1, 3 }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 15, 1, 80, 70 }));
-    NativeEditor editor (processor);
+    juce::TemporaryFile settingsFile (".settings");
+    auto preferences = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
+    preferences->setValue ("iphoneVisibleTracks", 8);
+    NativeEditor editor (processor, preferences);
     if (compact)
         editor.setCompactViewport (true, 814, 390);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
@@ -8936,7 +8941,7 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
         if (auto* candidate = dynamic_cast<SoundPanel*> (child)) synthPanel = candidate;
     REQUIRE (synthPanel);
     CHECK_FALSE (synthPanel->moduleSelector.getProperties().contains ("dropdown"));
-    CHECK (synthPanel->dials[0].getName() == "Impact");
+    CHECK (synthPanel->dials[0].getName() == "Tone");
     CHECK (synthPanel->dials[1].getName() == "Motion");
     for (size_t i = 0; i < 3; ++i)
         CHECK (synthPanel->dials[i].getBounds().getCentreX() == module->dials[i].getBounds().getCentreX());
@@ -8980,12 +8985,12 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     amount.chooseType (3);
     CHECK (editor.controller.state.playback.channels[15].sound.feedbackMode == 3);
     REQUIRE (module->filterEG.chooseType);
+    module->filterEG.setValue (-37, juce::sendNotificationSync);
     module->filterEG.chooseType (3);
-    CHECK (editor.controller.state.playback.channels[15].sound.current().filterEnvelope == 50);
-    module->filterEG.chooseType (5);
-    CHECK (editor.controller.state.playback.channels[15].sound.current().filterEnvelope == -50);
+    CHECK (editor.controller.state.playback.channels[15].sound.filterTimeIndex == 3);
+    CHECK (editor.controller.state.playback.channels[15].sound.current().filterEnvelope == -37);
     module->filterEG.chooseType (2);
-    CHECK (editor.controller.state.playback.channels[15].sound.current().filterEnvelope == 0);
+    CHECK (editor.controller.state.playback.channels[15].sound.filterTimeIndex == 2);
     module->delaySync.chooseType (5);
     CHECK (editor.controller.state.playback.channels[15].sound.sync == 5);
     juce::MouseWheelDetails scroll {};
@@ -9177,6 +9182,7 @@ TEST_CASE ("Melodic presets keep metadata and reject duplicate or malformed file
     juce::TemporaryFile temp (".kshmelodic");
     const auto file = temp.getFile();
     MelodicPreset sound { {}, "Night", "KSH", "A soft pad", "2026-12-01", "2026-12-14" };
+    sound.patch.filterTimeIndex = 1;
     sound.patch.values[MelodicPatch::focus] = 94;
     sound.patch.values[MelodicPatch::attackSlope] = -81;
     sound.patch.values[MelodicPatch::decaySlope] = 43;
@@ -9231,9 +9237,11 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     REQUIRE (filterEnv);
     REQUIRE (filterEnv->chooseType);
     filterEnv->chooseType (1);
-    CHECK (editor.controller.state.playback.melodic.patch.values[MelodicPatch::filterEnv] == -50);
+    CHECK (editor.controller.state.playback.melodic.patch.values[MelodicPatch::filterEnv] == 0);
+    CHECK (editor.controller.state.playback.melodic.patch.filterTimeIndex == 1);
     editor.controller.undo();
     const auto before = editor.controller.state.playback.melodic;
+    CHECK (before.patch.filterTimeIndex == 2);
     REQUIRE (before.enabled);
     CHECK (view->getY() == (phone ? editor.layout.compactHeaderBottom() : Layout::headerHeight));
     const auto xy = view->spectrumBounds();
@@ -9244,7 +9252,7 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
             timbre.push_back (dial);
     REQUIRE (timbre.size() == 3);
     CHECK (timbre[0]->getTitle() == "Material");
-    CHECK (timbre[1]->getTitle() == "Impact");
+    CHECK (timbre[1]->getTitle() == "Tone");
     CHECK (timbre[2]->getTitle() == "Motion");
     for (auto* dial : timbre)
     {

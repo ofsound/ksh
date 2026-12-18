@@ -242,6 +242,7 @@ private:
     void sendStandaloneMidiOutput (const juce::MidiBuffer&, int numSamples, juce::Optional<juce::uint64> presentationTimeNs = {});
     void renderStandaloneMetronome (juce::AudioBuffer<float>&, double ppq, double bpm, bool playing, bool reset, int firstPlaybackSample);
     friend class PluginProcessorTestPeer;
+    bool phoneStarterKit = false;
    #if JUCE_IOS
     std::shared_ptr<ksh::IOSProjectLibrary> iosProjectLibrary;
    #endif
@@ -334,9 +335,12 @@ private:
     void applyProjectMetadataFromState (const nlohmann::json& state);
 
     juce::AudioProcessorValueTreeState parameters;
+    // The engine reports changes during construction. All callback dependencies
+    // must be alive before the engine is initialized.
     KshUiBridge uiBridge;
-    ksh::KickSnareHatEngine engine;
+    std::atomic<bool> suppressEngineCallbacks { false };
     ksh::MidiPlaybackRunner midiPlayback;
+    ksh::KickSnareHatEngine engine;
     ksh::SoundEngine soundEngine;
     std::atomic<bool> melodicSolo { false };
     ksh::MelodicSynth melodicSynth;
@@ -345,7 +349,6 @@ private:
 
     // Protects message-thread/host-thread engine mutation. The audio thread never takes this lock.
     mutable std::mutex engineStateMutex;
-    std::atomic<bool> suppressEngineCallbacks { false };
 
     // Message thread builds the engine + snapshot; the audio thread only reads the published snapshot.
     struct ProcessorPlaybackSnapshot : ksh::PlaybackSnapshot

@@ -48,7 +48,7 @@ private:
     struct Voice
     {
         std::array<Mode, 4> modes;
-        Envelope envelope;
+        Envelope envelope, filterEnvelope;
         uint64_t age = 0;
         int note = 0, channel = 0;
         bool held = false;

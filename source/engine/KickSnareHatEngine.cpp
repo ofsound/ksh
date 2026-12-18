@@ -127,8 +127,10 @@ KickSnareHatEngine::KickSnareHatEngine (EngineCallbacks callbacksIn)
         callbacks.rng = defaultEngineRandom;
 
     initChannels();
-    initSources();
-    generated = makeEmptySourcePattern();
+    // The pattern arrays already contain default cells. Avoid building a
+    // second full pattern on the host's stack during startup.
+    for (auto& settings : sourceSettings)
+        settings = defaultSourceSettings();
     generateWindow (0, generatedBufferLength(), true);
 }
 
@@ -198,18 +200,6 @@ void KickSnareHatEngine::initChannels()
 {
     for (int i = 0; i < Constants::maxChannels; ++i)
         channels[static_cast<size_t> (i)] = defaultChannel (i);
-}
-
-void KickSnareHatEngine::initSources()
-{
-    for (auto& source : sources)
-        source = makeEmptySourcePattern();
-
-    for (auto& settings : sourceSettings)
-        settings = defaultSourceSettings();
-
-    for (auto& mutes : sourceChannelMutes)
-        mutes.fill (false);
 }
 
 int KickSnareHatEngine::activeSettingsSource() const
@@ -1310,7 +1300,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                 entry.push_back (patch.tone);
                 entry.push_back (patch.saturation);
             }
-            const bool envelope = sound.feedbackMode != 2 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch) { return patch.filterEnvelope != 0; });
+            const bool envelope = sound.filterTimeIndex != 2 || sound.feedbackMode != 2 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch) { return patch.filterEnvelope != 0; });
             const bool extended = envelope || sound.slope != 0 || sound.resonanceAmount != 0;
             const bool shaped = extended || sound.filterMode != 0 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch)
             {
@@ -1339,7 +1329,8 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                         for (const auto& patch : sound.patches) entry.push_back (patch.filterEnvelope);
                 }
             }
-            if (sound.feedbackMode != 2) entry.push_back (sound.feedbackMode);
+            if (sound.filterTimeIndex != 2 || sound.feedbackMode != 2) entry.push_back (sound.feedbackMode);
+            if (sound.filterTimeIndex != 2) entry.push_back (sound.filterTimeIndex);
             soundTracks.push_back (std::move (entry));
         }
         if (channelState.controller || channelState.ccNumber != 1
@@ -1508,8 +1499,9 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
         if (! entries->is_array())
             return false;
         for (const auto& entry : *entries)
-            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30 || entry.size() == 31 || entry.size() == 32 || entry.size() == 34 || entry.size() == 38 || entry.size() == 39)))
-                || (entry.size() == 39 && (entry[38] < 0 || entry[38] > 3))
+            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30 || entry.size() == 31 || entry.size() == 32 || entry.size() == 34 || entry.size() == 38 || entry.size() == 39 || entry.size() == 40)))
+                || (entry.size() == 40 && (entry[39] < 0 || entry[39] > 4))
+                || (entry.size() >= 39 && (entry[38] < 0 || entry[38] > 3))
                 || (entry.size() >= 38 && std::any_of (entry.begin() + 34, entry.begin() + 38, [] (const auto& v) { return v < -100 || v > 100; }))
                 || (entry.size() >= 34 && (entry[32] < 0 || entry[32] > 3 || entry[33] < 0 || entry[33] > 4))
                 || (entry.size() >= 32 && (entry[31] < 0 || entry[31] > TrackSound::lastFilter))
@@ -1701,7 +1693,8 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
     }
 
     for (auto& source : sources)
-        source = makeEmptySourcePattern();
+        for (auto& track : source)
+            track.fill (defaultCell());
 
     initChannels();
 
@@ -1746,7 +1739,8 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                     sound.set (TrackSound::decay, entry[23 + 2 * i].get<int>());
                 }
             }
-            if (entry.size() == 39) sound.set (TrackSound::delayFeedback, entry[38].get<int>());
+            if (entry.size() == 40) sound.set (TrackSound::filterTime, entry[39].get<int>());
+            if (entry.size() >= 39) sound.set (TrackSound::delayFeedback, entry[38].get<int>());
             sound.set (TrackSound::module, entry[2].get<int>());
             sound.set (TrackSound::filterType, entry.size() >= 32 ? entry[31].get<int>() : 0);
             if (entry.size() >= 34)

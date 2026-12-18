@@ -306,7 +306,6 @@ private:
     unsigned long generationVersion_ = 0;
 
     void initChannels();
-    void initSources();
     [[nodiscard]] int activeSettingsSource() const;
     [[nodiscard]] int generatedBufferLength() const;
     void recomposeGenerated();

@@ -225,7 +225,7 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
         hit.fadeStep = 1.0 / (synth.preparedSampleRate * TrackSound::Patch::decaySeconds (patch.decayAmount));
     // Retrigger a short filter envelope independently of sample tuning and amplitude decay.
     strip.filterEnvelope = 1;
-    strip.filterFade = 1.0 / (synth.preparedSampleRate * 0.150);
+    strip.filterFade = 1.0 / (synth.preparedSampleRate * 0.150 * TrackSound::filterTimeScale[static_cast<size_t> (sound.filterTimeIndex)]);
 }
 
 SoundEngine::Activity SoundEngine::takeActivity (size_t track)

@@ -150,13 +150,14 @@ double clampStandaloneTempoBpm (double bpm)
     return std::clamp (bpm, 20.0, 300.0);
 }
 
-void assignStarterKit (ksh::KickSnareHatEngine& engine)
+void assignStarterKit (ksh::KickSnareHatEngine& engine, bool phone)
 {
     constexpr std::array minorPentatonic { 48, 51, 53, 55, 58, 60, 63, 65 };
+    const int bankSize = phone ? 6 : 8;
     engine.setMelodic ({ true, {} });
-    for (int track = 0; track < 8; ++track)
+    for (int track = 0; track < bankSize; ++track)
     {
-        engine.setChannelNote (track + 8, minorPentatonic[static_cast<size_t> (track)]);
+        engine.setChannelNote (track + bankSize, minorPentatonic[static_cast<size_t> (track)]);
         engine.setChannelSound (track, ksh::TrackSound::module, std::min (track, 3));
         if (track >= 3)
             engine.setChannelSound (track, ksh::TrackSound::sample, track - 3);
@@ -242,9 +243,12 @@ PluginProcessor::PluginProcessor()
     hostPatternParameter = static_cast<juce::AudioParameterChoice*> (parameters.getParameter (hostPatternParameterID));
     for (size_t track = 0; track < hostTrackMuteParameters.size(); ++track)
         hostTrackMuteParameters[track] = static_cast<juce::AudioParameterBool*> (parameters.getParameter (trackMuteParameterID (static_cast<int> (track))));
+   #if JUCE_IOS
+    phoneStarterKit = juce::SystemStats::getDeviceDescription().startsWithIgnoreCase ("iPhone");
+   #endif
     initializeDefaultPattern();
     if (usesStarterKit())
-        assignStarterKit (engine);
+        assignStarterKit (engine, phoneStarterKit);
     syncMacroParametersFromEngineLocked();
     addMacroParameterListeners();
     publishPlaybackSnapshot();
@@ -1088,18 +1092,18 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         soundEngine.reset();
         melodicSynth.reset();
     }
-    const auto playback = midiPlayback.processBlock (*snapshot,
-                                                     ppqPosition,
-                                                     bpm,
-                                                     isPlaying,
-                                                     numSamples,
-                                                     midiOut,
-                                                     midiPatternSelections,
-                                                     hostLoop,
-                                                     recordingClockHistory[(recordingClockHistoryIndex - 1) % recordingClockHistory.size()].updatedMs,
-                                                     std::nullopt, sync.firstPlaybackSample, &macros,
-                                                     playbackPageLoop.load (std::memory_order_relaxed),
-                                                     soundBlock ? &*soundBlock : nullptr);
+    const auto& playback = midiPlayback.processBlock (*snapshot,
+                                                      ppqPosition,
+                                                      bpm,
+                                                      isPlaying,
+                                                      numSamples,
+                                                      midiOut,
+                                                      midiPatternSelections,
+                                                      hostLoop,
+                                                      recordingClockHistory[(recordingClockHistoryIndex - 1) % recordingClockHistory.size()].updatedMs,
+                                                      std::nullopt, sync.firstPlaybackSample, &macros,
+                                                      playbackPageLoop.load (std::memory_order_relaxed),
+                                                      soundBlock ? &*soundBlock : nullptr);
     if (soundBlock)
     {
         const bool renderSynth = hasSoundOutput() && macros.deviceActive;
@@ -2454,7 +2458,7 @@ void PluginProcessor::resetProject()
             if (resetOk && lockedScale)
                 engine.setScaleMapping (*lockedScale);
             else if (resetOk && usesStarterKit())
-                assignStarterKit (engine);
+                assignStarterKit (engine, phoneStarterKit);
         }
         catch (...)
         {

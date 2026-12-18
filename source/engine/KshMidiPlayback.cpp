@@ -1023,20 +1023,20 @@ void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot
     blockAttackCount = 0;
 }
 
-MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& snapshot,
-                                                     double ppqPosition,
-                                                     double bpm,
-                                                     bool isPlaying,
-                                                     int numSamples,
-                                                     juce::MidiBuffer& midiOut,
-                                                     const MidiPatternSelectionBlock& liveSelections,
-                                                     const HostLoopRange& hostLoop,
-                                                     double callbackTimeMs,
-                                                     std::optional<int> endGlobalStepExclusive,
-                                                     int firstPlaybackSample,
-                                                     const PlaybackMacros* blockMacros,
-                                                     PlaybackPageLoop requestedPageLoop,
-                                                     SoundEngine::Block* soundEngine)
+const MidiPlaybackResult& MidiPlaybackRunner::processBlock (const PlaybackSnapshot& snapshot,
+                                                            double ppqPosition,
+                                                            double bpm,
+                                                            bool isPlaying,
+                                                            int numSamples,
+                                                            juce::MidiBuffer& midiOut,
+                                                            const MidiPatternSelectionBlock& liveSelections,
+                                                            const HostLoopRange& hostLoop,
+                                                            double callbackTimeMs,
+                                                            std::optional<int> endGlobalStepExclusive,
+                                                            int firstPlaybackSample,
+                                                            const PlaybackMacros* blockMacros,
+                                                            PlaybackPageLoop requestedPageLoop,
+                                                            SoundEngine::Block* soundEngine)
 {
     const auto& macros = blockMacros != nullptr ? *blockMacros : static_cast<const PlaybackMacros&> (snapshot);
     const bool songActive = snapshot.song.enabled && !macros.patternSource;
@@ -1044,7 +1044,8 @@ MidiPlaybackResult MidiPlaybackRunner::processBlock (const PlaybackSnapshot& sna
     const bool useStaticSource = songActive || macros.patternSource || snapshot.generationMode == GenerationMode::staticSource;
     const MidiPatternSelectionBlock noSelections;
     const auto& patternSelections = songActive || macros.patternSource ? noSelections : liveSelections;
-    MidiPlaybackResult result;
+    auto& result = *blockResult;
+    result.clear();
 
     if (numSamples <= 0)
         return result;

@@ -72,6 +72,16 @@ lane :archive do |options|
   end
 end
 
+# JUCE sets per-target build directories outside Xcode's archive staging area.
+def ksh_collect_ios_symbols(project_dir, archive)
+  destination = File.join(archive, "dSYMs")
+  FileUtils.mkdir_p(destination)
+  { "Standalone" => "KSH.app.dSYM", "AUv3" => "KSH.appex.dSYM" }.each do |target, name|
+    next if File.directory?(File.join(destination, name))
+    FileUtils.cp_r(File.join(project_dir, "KSH_artefacts", "Release", target, name), destination)
+  end
+end
+
 def ksh_archive(target, team, version, number, revision)
   release = ksh_release(target)
   output_root = File.join(KSH_RELEASE_OUTPUT, target)
@@ -98,6 +108,7 @@ def ksh_archive(target, team, version, number, revision)
      "-configuration", "Release", "-destination", "generic/platform=#{release[:destination]}",
      "-derivedDataPath", File.join(output, "DerivedData"), "-archivePath", archive,
      "-allowProvisioningUpdates", "archive", "CODE_SIGN_STYLE=Automatic")
+  ksh_collect_ios_symbols(project_dir, archive) if target == "ios"
   sh("env", "KSH_EXPECT_MULTICAST=#{linkkit.empty? ? 0 : 1}",
      "bash", "scripts/verify-apple-bundle.sh", target, archive, number.to_s)
   if target == "macos"

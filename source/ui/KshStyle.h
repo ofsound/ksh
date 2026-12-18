@@ -1161,7 +1161,7 @@ namespace ksh::ui
                 const auto insetReduction = static_cast<float> (b.getProperties()["dropdownInsetReduction"]);
                 const bool compactModule = b.getProperties().contains ("moduleSelector") && bounds.getWidth() < 90;
                 const auto label = compactModule ? bounds.withTrimmedLeft (7).withTrimmedRight (22)
-                                 : patternNumber ? bounds.withTrimmedLeft (6).withTrimmedRight (22)
+                                 : patternNumber ? bounds.withTrimmedLeft (4).withTrimmedRight (18)
                                                  : bounds.withTrimmedLeft (14 - insetReduction).withTrimmedRight (26 - insetReduction);
                 const float defaultSize = b.getHeight() >= 60 ? 18.0f : 13.0f;
                 const float fontSize = compactModule ? 14.0f : patternNumber ? 20.5f : static_cast<float> (b.getProperties().getWithDefault ("dropdownFontSize", defaultSize));
