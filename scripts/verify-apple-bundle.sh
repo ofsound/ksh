@@ -49,11 +49,25 @@ verify_ios_sdk() {
     printf 'Verified %s in %s\n' "$sdk" "$plist"
 }
 
+verify_component() {
+    local plist=$1 key=$2 type=$3 subtype=$4 name=$5
+    verify_version "$plist"
+    expect_plist "$plist" CFBundleDisplayName raw "$name"
+    expect_plist "$plist" CFBundleExecutable raw "$name"
+    expect_plist "$plist" "$key.name" raw "ofsound: $name"
+    expect_plist "$plist" "$key.type" raw "$type"
+    expect_plist "$plist" "$key.subtype" raw "$subtype"
+    expect_plist "$plist" "$key.manufacturer" raw Osnd
+    expect_plist "$plist" "$key.version" raw "$au_version"
+}
+
 if [[ "$platform" == desktop ]]; then
-    for bundle in Standalone/KSH.app AU/KSH.component VST3/KSH.vst3 CLAP/KSH.clap; do
+    for bundle in Standalone/KSH.app VST3/KSH.vst3 CLAP/KSH.clap; do
         verify_version "$app/$bundle/Contents/Info.plist"
     done
-    expect_plist "$app/AU/KSH.component/Contents/Info.plist" AudioComponents.0.version raw "$au_version"
+    verify_component "$app/AU/KSH MIDI.component/Contents/Info.plist" AudioComponents.0 aumi Ksh1 "KSH MIDI"
+    instrument="$(dirname "$(dirname "$app")")/KSHInstrument_artefacts/$(basename "$app")/AU/KSH.component"
+    verify_component "$instrument/Contents/Info.plist" AudioComponents.0 aumu Ksh2 KSH
     expect_plist "$app/VST3/KSH.vst3/Contents/Resources/moduleinfo.json" Version raw "$version"
     exit 0
 fi
@@ -69,24 +83,17 @@ case "$platform" in
         if [[ "$platform" == iphone ]]; then
             families='[1]'
         fi
-        extension="$app/PlugIns/KSH.appex"
-        [[ -x "$app/KSH" && -x "$extension/KSH" ]] || fail "Missing iOS app or embedded AUv3 executable in $app"
+        [[ -x "$app/KSH" ]] || fail "Missing iOS app executable in $app"
         if [[ "$2" == *.xcarchive ]]; then
             verify_dsym "$app/KSH" "$2/dSYMs/KSH.app.dSYM/Contents/Resources/DWARF/KSH"
-            verify_dsym "$extension/KSH" "$2/dSYMs/KSH.appex.dSYM/Contents/Resources/DWARF/KSH"
         fi
         expect_plist "$app/Info.plist" CFBundleIdentifier raw com.ofsound.ksh
         expect_plist "$app/Info.plist" ITSAppUsesNonExemptEncryption raw false
         expect_plist "$app/Info.plist" CFBundleSupportedPlatforms.0 raw iPhoneOS
         expect_plist "$app/Info.plist" UIDeviceFamily json "$families"
         expect_plist "$app/Info.plist" MinimumOSVersion raw 15.0
-        expect_plist "$extension/Info.plist" CFBundleIdentifier raw com.ofsound.ksh.kshAUv3
-        expect_plist "$extension/Info.plist" NSExtension.NSExtensionPointIdentifier raw com.apple.AudioUnit-UI
-        expect_plist "$extension/Info.plist" MinimumOSVersion raw 15.0
         verify_version "$app/Info.plist"
-        verify_version "$extension/Info.plist"
         verify_ios_sdk "$app/Info.plist"
-        verify_ios_sdk "$extension/Info.plist"
         if [[ "${KSH_EXPECT_MULTICAST:-0}" == 1 ]]; then
             multicast=$(codesign -d --xml --entitlements - "$app" 2>/dev/null |
                 plutil -extract 'com\.apple\.developer\.networking\.multicast' raw -o - -) ||
@@ -94,9 +101,9 @@ case "$platform" in
             [[ "$multicast" == true ]] || fail "$app: expected Multicast Networking to be enabled"
             printf 'Verified signed Multicast Networking entitlement in %s\n' "$app"
         fi
-        expect_plist "$extension/Info.plist" NSExtension.NSExtensionAttributes.AudioComponents.0.version raw "$au_version"
         expected_manifest=ios
-        manifests=("$app/PrivacyInfo.xcprivacy" "$extension/PrivacyInfo.xcprivacy")
+        manifests=("$app/PrivacyInfo.xcprivacy")
+        plugins="$app/PlugIns"
         ;;
     macos)
         [[ -x "$app/Contents/MacOS/KSH" ]] || fail "Missing macOS app executable in $app"
@@ -106,9 +113,39 @@ case "$platform" in
         verify_version "$app/Contents/Info.plist"
         expected_manifest=macos
         manifests=("$app/Contents/Resources/PrivacyInfo.xcprivacy")
+        plugins="$app/Contents/PlugIns"
         ;;
     *) fail "Unknown platform: $platform" ;;
 esac
+
+for name in "KSH MIDI" KSH; do
+    extension="$plugins/$name.appex"
+    if [[ "$platform" == macos ]]; then
+        plist="$extension/Contents/Info.plist"
+        binary="$extension/Contents/MacOS/$name"
+        manifests+=("$extension/Contents/Resources/PrivacyInfo.xcprivacy")
+    else
+        plist="$extension/Info.plist"
+        binary="$extension/$name"
+        manifests+=("$extension/PrivacyInfo.xcprivacy")
+        verify_ios_sdk "$plist"
+        expect_plist "$plist" MinimumOSVersion raw 15.0
+        expect_plist "$plist" UIDeviceFamily json "$families"
+    fi
+    [[ -x "$binary" ]] || fail "Missing AUv3 executable in $extension"
+    if [[ "$2" == *.xcarchive ]]; then
+        verify_dsym "$binary" "$2/dSYMs/$name.appex.dSYM/Contents/Resources/DWARF/$name"
+    fi
+    expect_plist "$plist" NSExtension.NSExtensionPointIdentifier raw com.apple.AudioUnit-UI
+    key=NSExtension.NSExtensionAttributes.AudioComponents.0
+    if [[ "$name" == "KSH MIDI" ]]; then
+        expect_plist "$plist" CFBundleIdentifier raw com.ofsound.ksh.kshAUv3
+        verify_component "$plist" "$key" aumi Ksh1 "KSH MIDI"
+    else
+        expect_plist "$plist" CFBundleIdentifier raw com.ofsound.ksh.instrument.instrumentAUv3
+        verify_component "$plist" "$key" aumu Ksh2 KSH
+    fi
+done
 
 python3 - "$repo_root/packaging/$expected_manifest/PrivacyInfo.xcprivacy" "${manifests[@]}" <<'PY'
 import plistlib

@@ -173,7 +173,7 @@ nlohmann::json makeDefaultPersistenceState()
 
 PluginProcessor::BusesProperties PluginProcessor::createBusesProperties()
 {
-  #if JucePlugin_IsMidiEffect
+  #if JucePlugin_IsMidiEffect || JucePlugin_IsSynth
     return BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo(), true);
   #else
     return BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
@@ -571,6 +571,8 @@ void PluginProcessor::timerCallback()
 //==============================================================================
 const juce::String PluginProcessor::getName() const
 {
+    if (isMidiEffect() && (wrapperType == wrapperType_AudioUnit || wrapperType == wrapperType_AudioUnitv3))
+        return "KSH MIDI";
     return JucePlugin_Name;
 }
 
@@ -766,8 +768,9 @@ bool PluginProcessor::hasStandaloneTransport() const
 bool PluginProcessor::hasSoundOutput() const
 {
     // The Apple MIDI FX wrappers run in a MIDI slot without a usable audio output.
-    return wrapperType != wrapperType_AudioUnit && wrapperType != wrapperType_AudioUnitv3
-        && getTotalNumOutputChannels() > 0;
+    if (isMidiEffect() && (wrapperType == wrapperType_AudioUnit || wrapperType == wrapperType_AudioUnitv3))
+        return false;
+    return getTotalNumOutputChannels() > 0;
 }
 
 void PluginProcessor::setStandaloneTransportPlaying (bool shouldPlay, bool shareWithPeers)
@@ -1085,7 +1088,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
     applyRecordingMonitors (ppqPosition, bpm, hostLoop);
     std::optional<ksh::SoundEngine::Block> soundBlock;
-    if (buffer.getNumChannels() > 0)
+    if (hasSoundOutput() && buffer.getNumChannels() > 0)
         soundBlock.emplace (soundEngine, buffer, *snapshot, bpm);
     else
     {

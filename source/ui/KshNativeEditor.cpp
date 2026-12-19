@@ -439,15 +439,6 @@ namespace ksh::ui
             uiPreferences->saveIfNeeded();
             sync();
         };
-        addChildComponent (transparentInspector);
-        transparentInspector.setTitle (transparentInspector.getButtonText());
-        transparentInspector.setToggleable (true);
-        transparentInspector.onClick = [this]
-        {
-            uiPreferences->setValue (transparentInspectorProperty, !transparentInspector.getToggleState());
-            uiPreferences->saveIfNeeded();
-            sync();
-        };
         addChildComponent (show16Tracks);
         show16Tracks.setTitle (show16Tracks.getButtonText());
         show16Tracks.setToggleable (true);
@@ -1672,11 +1663,8 @@ namespace ksh::ui
         layout.settingsInHeader = fullTabletPlugin;
         look.flipScrollwheelDirection = uiPreferences->getBoolValue (flipScrollwheelPreference, true);
         flipScrollwheel.setToggleState (look.flipScrollwheelDirection, juce::dontSendNotification);
-        const bool inspectorTransparent = uiPreferences->getBoolValue (transparentInspectorProperty, false);
-        layout.transparentInspector = inspectorTransparent;
-        transparentInspector.setToggleState (inspectorTransparent, juce::dontSendNotification);
         for (auto* inspector : std::array<juce::Component*, 3> { &preview, &randomPanel, &scaleInspector })
-            if (inspector->getProperties().set (transparentInspectorProperty, inspectorTransparent))
+            if (inspector->getProperties().set (transparentInspectorProperty, layout.usesTransparentInspector()))
                 inspector->repaint();
         footerHelp.setHelpEnabled (!layout.touchTracks && uiPreferences->getBoolValue ("footerTooltips", true));
         if (layout.firstStep >= layout.steps)
@@ -2849,7 +2837,6 @@ namespace ksh::ui
             menu.addSeparator();
         addToggle (&NativeEditor::trackOrder, trackOrder.getTitle(), layout.reverseTracks);
         addToggle (&NativeEditor::cellDisplay, cellDisplay.getTitle(), !controller.graphicalCellValues);
-        addToggle (&NativeEditor::transparentInspector, transparentInspector.getTitle(), transparentInspector.getToggleState());
         addItem (tracks, show16Tracks.getTitle(), show16Tracks.getToggleState());
        #if JUCE_MAC
         if (tallModeAvailable())
@@ -3137,8 +3124,7 @@ namespace ksh::ui
         if (broadcaster == uiPreferences.get())
         {
             if (uiPreferences->getBoolValue (show16TracksPreference, controller.processor.usesStarterKit()) != show16Tracks.getToggleState()
-                || uiPreferences->getBoolValue (flipScrollwheelPreference, true) != look.flipScrollwheelDirection
-                || uiPreferences->getBoolValue (transparentInspectorProperty, false) != transparentInspector.getToggleState())
+                || uiPreferences->getBoolValue (flipScrollwheelPreference, true) != look.flipScrollwheelDirection)
                 sync();
             return;
         }

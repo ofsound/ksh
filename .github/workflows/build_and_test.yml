@@ -77,39 +77,59 @@ jobs:
           "$RUNNER_TEMP/pluginval.app/Contents/MacOS/pluginval" \
             --strictness-level 10 --verbose --validate "$PRODUCTS/VST3/KSH.vst3"
 
-      - name: Validate the AU MIDI effect in auval
+      - name: Validate both AUv2 components in auval
         id: au_validation
         if: ${{ !cancelled() && steps.desktop_build.outcome == 'success' }}
         timeout-minutes: 5
         run: |
-          component="$PRODUCTS/AU/KSH.component"
-          codesign --force --sign - --timestamp=none "$component"
-          codesign --verify --strict "$component"
-
-          # Install into the disposable runner's system scan path and refresh AU discovery.
+          ditto "Builds/KSHInstrument_artefacts/Release/AU/KSH.component" "$PRODUCTS/AU/KSH.component"
           components=/Library/Audio/Plug-Ins/Components
           sudo -n mkdir -p "$components"
-          sudo -n ditto "$component" "$components/KSH.component"
+          for component in "$PRODUCTS/AU/KSH.component" "$PRODUCTS/AU/KSH MIDI.component"; do
+            codesign --force --sign - --timestamp=none "$component"
+            codesign --verify --strict "$component"
+            sudo -n ditto "$component" "$components/$(basename "$component")"
+          done
           sudo -n killall -TERM AudioComponentRegistrar || true
-
           for attempt in {1..10}; do
-            if auval -s aumi | awk '$1 == "aumi" && $2 == "Ksh1" && $3 == "Osnd" { found = 1 } END { exit !found }'; then
+            if auval -s aumi | grep -E 'aumi +Ksh1 +Osnd' && auval -s aumu | grep -E 'aumu +Ksh2 +Osnd'; then
               auval -v aumi Ksh1 Osnd
+              auval -v aumu Ksh2 Osnd
               exit 0
             fi
             sleep 2
           done
-
-          echo "KSH AU did not register on the runner after 10 scans." >&2
-          auval -s aumi
+          echo "Both KSH Audio Units must register on the runner." >&2
           exit 1
 
-      - name: Package the macOS bundles
+      # JUCE generates the AUv3 wrappers only under Xcode. Use this app in
+      # the desktop archive alongside the two separately installed AUv2s.
+      - name: Build the universal Mac app with both AUv3 extensions
         if: ${{ !cancelled() && steps.au_validation.outcome == 'success' }}
+        id: mac_extensions
         run: |
-          bundles=(Standalone/KSH.app AU/KSH.component VST3/KSH.vst3 CLAP/KSH.clap)
+          cmake --preset macos-testflight -DKSH_BUILD_BENCHMARKS=OFF \
+            '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
+          cmake --build Builds-native-macos-testflight --config Release --target KSH_Standalone \
+            --parallel 4 -- CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO
+          app=Builds-native-macos-testflight/KSH_artefacts/Release/Standalone/KSH.app
+          bash scripts/verify-apple-bundle.sh macos "$app"
+          for extension in "$app"/Contents/PlugIns/*.appex; do
+            lipo "$extension/Contents/MacOS/$(basename "$extension" .appex)" -verify_arch arm64 x86_64
+            codesign --force --sign - --timestamp=none "$extension"
+          done
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --deep --strict "$app"
+          mv "$PRODUCTS/Standalone/KSH.app" "$RUNNER_TEMP/KSH-Ninja.app"
+          ditto "$app" "$PRODUCTS/Standalone/KSH.app"
+
+      - name: Package the macOS bundles
+        if: ${{ !cancelled() && steps.mac_extensions.outcome == 'success' }}
+        run: |
+          bundles=(Standalone/KSH.app AU/KSH.component "AU/KSH MIDI.component" VST3/KSH.vst3 CLAP/KSH.clap)
           for bundle in "${bundles[@]}"; do
-            binary="$PRODUCTS/$bundle/Contents/MacOS/KSH"
+            executable=$(plutil -extract CFBundleExecutable raw -o - "$PRODUCTS/$bundle/Contents/Info.plist")
+            binary="$PRODUCTS/$bundle/Contents/MacOS/$executable"
             if [[ ! -x "$binary" ]]; then
               echo "Missing executable: $binary" >&2
               exit 1
@@ -148,5 +168,5 @@ jobs:
           cmake --build Builds-iOS --config Release --target KSH_Standalone \
             --parallel 4 -- CODE_SIGNING_ALLOWED=NO
 
-      - name: Check the iOS app and embedded AUv3
+      - name: Check the iOS app and both AUv3 extensions
         run: bash scripts/verify-apple-bundle.sh ios Builds-iOS/KSH_artefacts/Release/Standalone/KSH.app

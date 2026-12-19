@@ -524,7 +524,6 @@ namespace ksh::ui
         styleMenuButton (dc, phoneMenu::palette);
         styleMenuButton (colorPresets, phoneMenu::palette);
         styleMenuButton (cellDisplay, phoneMenu::values, "Show values");
-        styleMenuButton (transparentInspector, phoneMenu::eye);
         styleMenuButton (trackOrder, phoneMenu::tracks);
         styleMenuButton (show16Tracks, phoneMenu::grid);
         styleMenuButton (lockScale, phoneMenu::lock);
@@ -598,7 +597,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &show16Tracks, &lockScale, &compactMutes, &moduleButton, &melodicButton, &songMenu, &transparentInspector, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &show16Tracks, &lockScale, &compactMutes, &moduleButton, &melodicButton, &songMenu, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -1581,7 +1580,6 @@ namespace ksh::ui
                 place (trackZoom, 418, 224, 150, 44);
                 place (lockScale, 580, 224, 180, 44);
                 place (compactMutes, 28, 180, 208, 42);
-                place (transparentInspector, 28, 292, 208, 44);
                 place (recordOptions, 580, 292, 206, 44);
                 place (colorPresets, 28, 342, 208, 44);
                 place (songMenu, 255, 342, 98, 44);
@@ -1701,7 +1699,6 @@ namespace ksh::ui
                 auto appearance = rightControls.removeFromTop (lineStride).withHeight (buttonHeight);
                 place (colorPresets, appearance.removeFromRight (112));
                 place (trackOrder, appearance.withTrimmedRight (8));
-                place (transparentInspector, rightControls.withHeight (buttonHeight));
                 break;
             }
             case Panel::midi:

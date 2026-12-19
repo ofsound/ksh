@@ -90,7 +90,6 @@ namespace ksh::ui
         FooterHelp footerHelp { *this };
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
         juce::TextButton flipScrollwheel { "Flip scrollwheel direction" };
-        juce::TextButton transparentInspector { "Transparent inspector" };
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
         juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, songMenu { "Song" }, compactMutes { "Mute Mode" };

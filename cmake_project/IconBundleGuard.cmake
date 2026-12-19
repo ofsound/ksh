@@ -27,7 +27,7 @@ add_custom_command(
 
 add_custom_target(ksh_icon_rebuild_stamp DEPENDS "${_ksh_icon_stamp}")
 
-foreach (_ksh_bundle_target IN ITEMS KSH_VST3 KSH_AU KSH_Standalone KSH_CLAP)
+foreach (_ksh_bundle_target IN ITEMS KSH_VST3 KSH_AU KSHInstrument_AU KSH_Standalone KSH_CLAP)
     if (TARGET "${_ksh_bundle_target}")
         add_dependencies("${_ksh_bundle_target}" ksh_icon_rebuild_stamp)
         set_property(TARGET "${_ksh_bundle_target}" APPEND PROPERTY LINK_DEPENDS "${_ksh_icon_stamp}")

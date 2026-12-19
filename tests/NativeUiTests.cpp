@@ -9316,10 +9316,14 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     const auto box = view->envelopeBounds();
     CHECK (box.getHeight() >= xy.getHeight() * 0.5f);
     const auto plot = box.reduced (21, 14);
-    const auto transientWidth = [] (int value) { return 0.05f + 0.56f * static_cast<float> (value) / static_cast<float> (100 + value); };
+    const auto transientWidth = [] (MelodicPatch::Control stage, int value)
+    {
+        const float t = static_cast<float> (value) / static_cast<float> (100 + value);
+        return stage == MelodicPatch::attack ? 0.66f * t : 0.05f + 0.56f * t;
+    };
     const auto& initial = before.patch.values;
-    const float attackX = transientWidth (initial[MelodicPatch::attack]);
-    const float decayX = attackX + transientWidth (initial[MelodicPatch::decay]);
+    const float attackX = transientWidth (MelodicPatch::attack, initial[MelodicPatch::attack]);
+    const float decayX = attackX + transientWidth (MelodicPatch::decay, initial[MelodicPatch::decay]);
     const float sustainY = 1 - std::sqrt (0.01f * static_cast<float> (initial[MelodicPatch::sustain]));
     const float releaseStart = decayX + 0.24f;
     const float releaseX = releaseStart + 0.02f + 0.0023f * static_cast<float> (initial[MelodicPatch::release]);
@@ -9333,13 +9337,22 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     for (const auto stage : { MelodicPatch::attack, MelodicPatch::decay })
     {
         const auto dragOrigin = stage == MelodicPatch::attack ? plot.getRelativePoint (attackX, 0.0f) : plot.getRelativePoint (decayX, sustainY);
-        const float step = transientWidth (initial[stage] + 1) - transientWidth (initial[stage]);
+        const float step = transientWidth (stage, initial[stage] + 1) - transientWidth (stage, initial[stage]);
         CHECK (step > 0.0023f);
         drag (dragOrigin, { step * plot.getWidth(), 0 });
         CHECK (patch.values[stage] == initial[stage] + 1);
         CHECK (patch.values[MelodicPatch::sustain] == initial[MelodicPatch::sustain]);
         editor.controller.undo();
     }
+    drag (plot.getRelativePoint (attackX, 0.0f), { -plot.getWidth(), 0 });
+    REQUIRE (patch.values[MelodicPatch::attack] == 0);
+    drag (plot.getRelativePoint (0.0f, 0.5f), { 0, -15 });
+    CHECK (patch.values[MelodicPatch::attackSlope] == initial[MelodicPatch::attackSlope]);
+    drag (plot.getTopLeft(), { plot.getWidth() * transientWidth (MelodicPatch::attack, 1), 0 });
+    CHECK (patch.values[MelodicPatch::attack] == 1);
+    editor.controller.undo();
+    editor.controller.undo();
+    CHECK (patch == before.patch);
     drag (plot.getRelativePoint (attackX, 0.0f), { 19, 0 });
     CHECK (patch.values[MelodicPatch::attack] > before.patch.values[MelodicPatch::attack]);
     CHECK (patch.values[MelodicPatch::decay] == before.patch.values[MelodicPatch::decay]);
@@ -9796,8 +9809,8 @@ TEST_CASE ("Record Mod works in individual editors and shared Mod appears on eve
         CHECK (locks[lane] == 0);
     }
     const auto plot = synth->envelopeBounds().reduced (21, 14);
-    const auto width = [] (int v) { return 0.05f + 0.56f * static_cast<float> (v) / static_cast<float> (100 + v); };
-    const auto node = plot.getRelativePoint (width (before.values[MelodicPatch::attack]) + width (before.values[MelodicPatch::decay]), 0.6f);
+    const auto width = [] (int v) { return static_cast<float> (v) / static_cast<float> (100 + v); };
+    const auto node = plot.getRelativePoint (0.66f * width (before.values[MelodicPatch::attack]) + 0.05f + 0.56f * width (before.values[MelodicPatch::decay]), 0.6f);
     const auto moved = node.translated (12, -10);
     synth->mouseDown (gridEvent (*synth, node, node, left));
     synth->mouseDrag (gridEvent (*synth, moved, node, left, true));

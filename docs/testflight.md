@@ -2,15 +2,22 @@
 
 | Target | CMake preset | Delivered product |
 | --- | --- | --- |
-| `ios` | `ios-xcode` | iPhone and iPad app with the embedded KSH AUv3, as an `.ipa` |
-| `macos` | `macos-testflight` | Sandboxed macOS 12+ standalone app for Apple silicon and Intel, as a `.pkg` |
+| `ios` | `ios-xcode` | iPhone and iPad app with both AUv3 extensions, as an `.ipa` |
+| `macos` | `macos-testflight` | Sandboxed macOS 12+ app with both AUv3 extensions for Apple silicon and Intel, as a `.pkg` |
 
 Both apps use the KSH record for `com.ofsound.ksh` in App Store Connect.
-The iOS extension uses `com.ofsound.ksh.kshAUv3`. Desktop plug-in distribution follows the desktop build.
+Both apps embed the following Audio Units. Xcode needs signing profiles for the app and both extensions.
+
+| Name | Host slot | Type and subtype | Extension ID |
+| --- | --- | --- | --- |
+| KSH MIDI | MIDI FX | `aumi Ksh1` | `com.ofsound.ksh.kshAUv3` |
+| KSH | Instrument with audio output | `aumu Ksh2` | `com.ofsound.ksh.instrument.instrumentAUv3` |
+
+The regular Mac build also produces both AUv2 components. Ninja builds AUv2 only among the Apple plug-in formats. Use Xcode to embed AUv3 in KSH.app. Install the app on iPad for both AUv3 versions.
 
 ## One-time setup
 
-1. Use a Mac with Xcode signed in to your paid Apple Developer team. Set `KSH_APPLE_TEAM_ID` to that team's 10-character ID. Xcode handles signing and provisioning for the app and the iOS extension.
+1. Use a Mac with Xcode signed in to your paid Apple Developer team. Set `KSH_APPLE_TEAM_ID` to that team's 10-character ID. Xcode handles signing and provisioning for the app and both extensions.
 2. Use Ruby 3.2 or newer and Bundler. Run `bundle install` in the release checkout to install the pinned Fastlane version.
 3. For archiving and uploading, use an [App Store Connect team API key](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api) with Developer access or higher. Keep the `.p8` file outside the checkout and set these shell variables.
 

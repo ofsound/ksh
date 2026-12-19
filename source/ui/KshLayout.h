@@ -65,7 +65,6 @@ namespace ksh::ui
         bool compact = false;
         bool touchTracks = false;
         bool showSwing = true;
-        bool transparentInspector = false;
         bool reverseTracks = false;
         float compactWidth = 814.0f, compactHeight = 409.0f;
         float compactViewportScale = 1.0f;
@@ -113,7 +112,8 @@ namespace ksh::ui
         bool stepVisible (int step) const { return step >= firstStep && step < firstStep + visibleSteps(); }
         float toolbarY() const { return compact ? 0.0f : static_cast<float> (headerHeight); }
         int compactHeaderBottom() const { return compactHeaderHeight + compactHeaderTopInset; }
-        int inspectorHeight() const { return previewHeight - (transparentInspector ? transparentInspectorPadding : 0); }
+        bool usesTransparentInspector() const { return !compact; }
+        int inspectorHeight() const { return previewHeight - (usesTransparentInspector() ? transparentInspectorPadding : 0); }
         float gridY() const { return compact ? static_cast<float> (compactGridZen ? 0 : compactHeaderBottom())
                                             : toolbarY() + 2 * toolbarPadding + toolbarCaptionSpace + touchTarget + (previewHeight - inspectorHeight()); }
         float cellWidth() const

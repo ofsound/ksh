@@ -2702,7 +2702,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         CHECK (mute.getBounds() == phoneButton (editor, "Select pattern 16").getBounds().translated (columnStride, 0));
         CHECK (settings.getRight() == editor.getWidth() - Layout::outerGutter);
         CHECK (editor.getHeight() == Layout::fullHeight - Layout::footerHeight);
-        CHECK (editor.getHeight() == juce::roundToInt (editor.layout.previewY()) + Layout::previewHeight);
+        CHECK (editor.getHeight() == juce::roundToInt (editor.layout.previewY()) + editor.layout.inspectorHeight());
         CHECK_FALSE (visible ("Control help"));
         capturePhone (editor, "ipad-auv3-full");
 
@@ -3333,11 +3333,12 @@ TEST_CASE ("The iPhone track menu clears one track and closes after confirmation
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);
 }
 
-TEST_CASE ("Transparent inspector applies to step, Generate and Scale surfaces", "[native-ui][iphone][inspector]")
+TEST_CASE ("Inspector transparency follows the viewport across step, Generate and Scale surfaces", "[native-ui][iphone][inspector]")
 {
     juce::TemporaryFile settings (".settings");
     const auto preferences = std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {});
     PluginProcessor processor;
+    preferences->setValue ("transparentInspector", true);
     NativeEditor editor (processor, preferences);
     editor.setCompactViewport (true, 814, 390);
     editor.setSize (814, 390);
@@ -3362,30 +3363,28 @@ TEST_CASE ("Transparent inspector applies to step, Generate and Scale surfaces",
         panel.paint (g);
         CHECK (image.getPixelAt (panel.getWidth() / 2, 6).isTransparent() == transparent);
     };
-    for (const bool transparent : { false, true })
-    {
-        if (transparent)
-        {
-            phoneButton (editor, "Open menu").onClick();
-            phoneButton (editor, "Settings").onClick();
-            auto& toggle = phoneButton (editor, "Transparent inspector");
-            CHECK_FALSE (toggle.getToggleState());
-            toggle.onClick();
-            CHECK (toggle.getToggleState());
-            CHECK (preferences->getBoolValue (transparentInspectorProperty));
-            phoneButton (editor, "Close menu").onClick();
-        }
-        checkSurface (*preview, transparent);
-        phoneButton (editor, "Open pattern settings").onClick();
-        auto& generate = phoneButton (editor, "Generate");
-        generate.onClick();
-        checkSurface (*generator, transparent);
-        phoneButton (editor, "Open pattern settings").onClick();
-        phoneButton (editor, "Close pattern settings").onClick();
-        track.onClick();
-        checkSurface (*scale, transparent);
-        track.onClick();
-    }
+    for (auto* child : editor.getChildren())
+        CHECK (child->getTitle() != "Transparent inspector");
+    checkSurface (*preview, false);
+    phoneButton (editor, "Open pattern settings").onClick();
+    phoneButton (editor, "Generate").onClick();
+    checkSurface (*generator, false);
+    phoneButton (editor, "Open pattern settings").onClick();
+    phoneButton (editor, "Close pattern settings").onClick();
+    track.onClick();
+    checkSurface (*scale, false);
+    track.onClick();
+
+    preferences->setValue ("transparentInspector", false);
+    editor.setCompactViewport (false, Layout::fullWidth, Layout::fullHeight);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    checkSurface (*preview, true);
+    for (auto* panel : std::array<juce::Component*, 3> { preview, generator, scale })
+        CHECK (static_cast<bool> (panel->getProperties()[transparentInspectorProperty]));
+
+    editor.setCompactViewport (true, 814, 390, true);
+    editor.setSize (814, 390);
+    checkSurface (*preview, false);
 }
 
 TEST_CASE ("Compact Copy keeps the Select control and layer indicators independent", "[native-ui][iphone][selection-heading]")

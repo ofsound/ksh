@@ -57,7 +57,7 @@ else()
     option(KSH_COPY_PLUGIN_AFTER_BUILD "Install desktop plugins after building" ON)
     option(KSH_MACOS_TESTFLIGHT "Build a sandboxed Mac standalone for TestFlight" OFF)
     if (KSH_MACOS_TESTFLIGHT)
-        set(FORMATS Standalone)
+        set(FORMATS Standalone AUv3)
         set(KSH_COPY_PLUGIN_AFTER_BUILD FALSE)
         set(KSH_MACOS_APP_OPTIONS
             COMPANY_COPYRIGHT "Copyright ofsound"
@@ -163,7 +163,7 @@ if (NOT KSH_APPLE_BUILD_NUMBER STREQUAL "")
     set(KSH_BUNDLE_BUILD_VERSION "${KSH_APPLE_BUILD_NUMBER}")
 endif()
 
-juce_add_plugin("${PROJECT_NAME}"
+set(ksh_plugin_options
     VERSION "${PROJECT_VERSION}"
     BUILD_VERSION "${KSH_BUNDLE_BUILD_VERSION}"
     ${KSH_IOS_PROJECT_OPTIONS}
@@ -172,7 +172,6 @@ juce_add_plugin("${PROJECT_NAME}"
     ICON_BIG "${KSH_APP_ICON}"
 
     COMPANY_NAME "${COMPANY_NAME}"
-    BUNDLE_ID "${BUNDLE_ID}"
 
     # On macOS, plugins are copied to /Users/yourname/Library/Audio/Plug-Ins/.
     COPY_PLUGIN_AFTER_BUILD ${KSH_COPY_PLUGIN_AFTER_BUILD}
@@ -192,31 +191,83 @@ juce_add_plugin("${PROJECT_NAME}"
 
 
     PLUGIN_MANUFACTURER_CODE Osnd
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT TRUE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE)
+
+juce_add_plugin("${PROJECT_NAME}"
+    ${ksh_plugin_options}
+    BUNDLE_ID "${BUNDLE_ID}"
     PLUGIN_CODE Ksh1
     FORMATS "${FORMATS}"
 
     IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT TRUE
-    NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT TRUE
-    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     # Live treats VST3 "Fx" + audio inputs as post-instrument audio FX; Fx|Instrument loads like Cthulhu/Scaler.
     VST3_CATEGORIES Fx Instrument
 
     PRODUCT_NAME "${PRODUCT_NAME}")
 
-if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set(ksh_privacy_manifest "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ios/PrivacyInfo.xcprivacy")
-    set_source_files_properties("${ksh_privacy_manifest}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    foreach(format Standalone AUv3)
-        if (TARGET "${PROJECT_NAME}_${format}")
-            target_sources("${PROJECT_NAME}_${format}" PRIVATE "${ksh_privacy_manifest}")
+# Keep Ksh1 and its bundle IDs stable for existing MIDI FX sessions.
+# Both extensions ship inside the one KSH app on Xcode builds.
+set(ksh_extensions KSH_AUv3 KSHInstrument_AUv3)
+if (APPLE)
+    set(ksh_instrument_formats AUv3)
+    if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT KSH_MACOS_TESTFLIGHT)
+        list(APPEND ksh_instrument_formats AU)
+    endif()
+    juce_add_plugin(KSHInstrument
+        ${ksh_plugin_options}
+        BUNDLE_ID "${BUNDLE_ID}.instrument"
+        PLUGIN_CODE Ksh2
+        FORMATS ${ksh_instrument_formats}
+        IS_SYNTH TRUE
+        IS_MIDI_EFFECT FALSE
+        AU_EXPORT_PREFIX KSH_InstrumentAU
+        PRODUCT_NAME "KSH")
+
+    # The MIDI wrappers share a JUCE target with the standalone, VST3 and
+    # CLAP. Rename only the Audio Units before CMake copies/signs the plists.
+    set(ksh_midi_name "KSH MIDI")
+
+    # Existing per-format build commands should always produce the pair.
+    foreach (format AU AUv3)
+        if (TARGET KSHInstrument_${format})
+            set_target_properties(KSH_${format} PROPERTIES
+                OUTPUT_NAME "${ksh_midi_name}" XCODE_ATTRIBUTE_PRODUCT_NAME "${ksh_midi_name}")
+            get_target_property(plist KSH_${format} MACOSX_BUNDLE_INFO_PLIST)
+            set(component AudioComponents.0)
+            if (format STREQUAL "AUv3")
+                set(component NSExtension.NSExtensionAttributes.AudioComponents.0)
+            endif()
+            foreach (key CFBundleName CFBundleDisplayName CFBundleExecutable ${component}.description)
+                execute_process(COMMAND /usr/bin/plutil -replace "${key}" -string "${ksh_midi_name}" "${plist}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+            endforeach()
+            execute_process(COMMAND /usr/bin/plutil -replace "${component}.name" -string "${COMPANY_NAME}: ${ksh_midi_name}" "${plist}"
+                COMMAND_ERROR_IS_FATAL ANY)
+            add_dependencies(KSH_${format} KSHInstrument_${format})
+            set_target_properties(KSHInstrument_${format} PROPERTIES FOLDER "Targets" XCODE_GENERATE_SCHEME ON)
         endif()
     endforeach()
+    if (TARGET KSHInstrument_AUv3)
+        add_dependencies(KSH_Standalone KSHInstrument_AUv3)
+        set_property(TARGET KSH_Standalone PROPERTY XCODE_EMBED_APP_EXTENSIONS "${ksh_extensions}")
+    endif()
+endif()
+
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(ksh_privacy_manifest "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ios/PrivacyInfo.xcprivacy")
 elseif (KSH_MACOS_TESTFLIGHT)
     set(ksh_privacy_manifest "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/PrivacyInfo.xcprivacy")
+endif()
+if (ksh_privacy_manifest)
     set_source_files_properties("${ksh_privacy_manifest}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    target_sources("${PROJECT_NAME}_Standalone" PRIVATE "${ksh_privacy_manifest}")
+    foreach (target KSH_Standalone ${ksh_extensions})
+        if (TARGET ${target})
+            target_sources(${target} PRIVATE "${ksh_privacy_manifest}")
+        endif()
+    endforeach()
 endif()
 
 # This lets us use our code in both the JUCE targets and our Test target
@@ -265,8 +316,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # Both device families and the AUv3 use the same container, independent of
     # the extension's bundle ID. JUCE's generated iCloud entitlements use that ID.
     if (KSH_IOS_ICLOUD_ENABLED)
-        foreach (format Standalone AUv3)
-            set_target_properties("${PROJECT_NAME}_${format}" PROPERTIES
+        foreach (format KSH_Standalone ${ksh_extensions})
+            set_target_properties("${format}" PROPERTIES
                 XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ios-projects.entitlements")
         endforeach()
     endif()
@@ -283,11 +334,11 @@ include(KshAssets)
 
 
 # The desktop helper assigns plugin schemes to the macOS AudioPluginHost. On
-# iOS, generate only the two useful device schemes without that executable.
+# iOS, generate the app and extension schemes without that executable.
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    foreach (target Standalone AUv3)
-        if (TARGET "${PROJECT_NAME}_${target}")
-            set_target_properties("${PROJECT_NAME}_${target}" PROPERTIES
+    foreach (target KSH_Standalone ${ksh_extensions})
+        if (TARGET "${target}")
+            set_target_properties("${target}" PROPERTIES
                 FOLDER "Targets"
                 XCODE_GENERATE_SCHEME ON)
         endif()
@@ -347,6 +398,9 @@ target_link_libraries(SharedCode
 
 # Link the JUCE plugin targets our SharedCode target
 target_link_libraries("${PROJECT_NAME}" PRIVATE SharedCode)
+if (TARGET KSHInstrument)
+    target_link_libraries(KSHInstrument PRIVATE SharedCode)
+endif()
 
 include(KshStandaloneLink)
 if (APPLE AND KSH_ABLETON_LINK_SOURCE_DIR AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -364,8 +418,8 @@ if (TARGET "${PROJECT_NAME}_Standalone")
     endif()
     if (KSH_MACOS_TESTFLIGHT OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
         set(ksh_symbol_targets "${PROJECT_NAME}" "${PROJECT_NAME}_Standalone")
-        if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
-            list(APPEND ksh_symbol_targets "${PROJECT_NAME}_AUv3")
+        if (TARGET KSHInstrument_AUv3)
+            list(APPEND ksh_symbol_targets KSHInstrument ${ksh_extensions})
         endif()
         set_target_properties(${ksh_symbol_targets} PROPERTIES
             XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES

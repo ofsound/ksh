@@ -562,6 +562,11 @@ void MelodicView::resized()
     const int gap = std::clamp (area.getHeight() - 52, 0, compact ? 6 : 12);
     auto fields = area.withTrimmedTop (gap);
     fields.setHeight (std::min (fields.getHeight(), dialHeight));
+    // The full-size dial leaves 6 px more padding below the ring than above
+    // the label. Centre the visible pair while preserving tight layouts.
+    const int opticalOffset = fields.getHeight() == 148 ? 3 : 0;
+    const auto centredTop = (envelope.getBottom() + spectrum.getBottom() - fields.getHeight()) * 0.5f;
+    fields.setY (std::max (fields.getY(), juce::roundToInt (centredTop) + opticalOffset));
     envelopeValues = fields.toFloat();
     for (size_t i = bottomDials; i < dials.size(); ++i)
         dials[i].setBounds (fields.removeFromLeft (fields.getWidth() / static_cast<int> (dials.size() - i)));
@@ -582,15 +587,18 @@ namespace
         static constexpr std::array ends { 1u, 2u, 3u, 4u };
         // Give short attacks and decays twice the drag travel near zero.
         // Invert the same curve for dragging so the handle follows the pointer.
-        static float transientWidth (float x)
+        static float transientWidth (float x, float minimum)
         {
-            return 0.05f + 0.28f * (2 * x / (1 + x));
+            return minimum + (0.33f - minimum) * (2 * x / (1 + x));
         }
-        static float transientValue (float width)
+        static float transientValue (float width, float minimum)
         {
-            const float t = std::clamp ((width - 0.05f) / 0.28f, 0.0f, 1.0f);
+            const float t = std::clamp ((width - minimum) / (0.33f - minimum), 0.0f, 1.0f);
             return t / (2 - t);
         }
+        // Only attack can be instantaneous. Decay retains its minimum width.
+        static constexpr std::array minimumWidths { 0.0f, 0.05f };
+        bool hasSlope (size_t i) const { return nodes[i].x < nodes[i + 1].x; }
 
         // At maximum A + D + R (33% + 33% + 25%), keep 9% for sustain.
         static constexpr float hold = 0.24f, compressionStart = 0.66f, compression = 0.6f;
@@ -608,8 +616,8 @@ namespace
         {
             plot = box.reduced (21, 14);
             const auto norm = [&] (Patch::Control c) { return static_cast<float> (patch.values[c]) * 0.01f; };
-            const float a = transientWidth (norm (Patch::attack));
-            const float d = transientWidth (norm (Patch::decay));
+            const float a = transientWidth (norm (Patch::attack), minimumWidths[0]);
+            const float d = transientWidth (norm (Patch::decay), minimumWidths[1]);
             const float r = 0.02f + releaseTravel * norm (Patch::release);
             const float end = endPosition (a + d + r);
             // A square root puts the first 1% step ten percent above silence.
@@ -641,14 +649,16 @@ namespace
             for (auto i : ramps)
             {
                 consider (nodes[ends[i]], static_cast<int> (i));
-                consider (at (i, 0.5f), static_cast<int> (i) + 4);
+                if (hasSlope (i))
+                    consider (at (i, 0.5f), static_cast<int> (i) + 4);
             }
             if (result >= 0) return result;
             if (pos.x >= nodes[2].x && pos.x <= nodes[3].x && std::abs (pos.y - nodes[2].y) <= 22)
                 return 2;
             for (auto i : ramps)
-                for (int j = 0; j <= 32; ++j)
-                    consider (at (i, static_cast<float> (j) / 32), static_cast<int> (i) + 4);
+                if (hasSlope (i))
+                    for (int j = 0; j <= 32; ++j)
+                        consider (at (i, static_cast<float> (j) / 32), static_cast<int> (i) + 4);
             return result;
         }
     };
@@ -712,6 +722,7 @@ void MelodicView::paintEnvelope (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (lit ? 0.95f : 0.55f));
         g.drawEllipse (node.reduced (0.5f), 1.0f);
 
+        if (!graph.hasSlope (i)) continue;
         const auto square = juce::Rectangle<float> (9.2f, 9.2f).withCentre (graph.at (i, 0.5f));
         const bool slopeLit = (envelopeDrag ? active : hoveredNode) == static_cast<int> (i) + 4;
         if (slopeLit)
@@ -772,7 +783,7 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
         if (i < 2)
         {
             const float width = (graph.nodes[i + 1].x - graph.nodes[i].x) / graph.plot.getWidth();
-            settings.patch.values[graph.stages[i]] = juce::roundToInt (100 * graph.transientValue (width + dx));
+            settings.patch.values[graph.stages[i]] = juce::roundToInt (100 * graph.transientValue (width + dx, graph.minimumWidths[i]));
         }
         else if (i == 3)
         {
