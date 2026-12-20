@@ -11,7 +11,7 @@ Both apps embed the following Audio Units. Xcode needs signing profiles for the 
 | Name | Host slot | Type and subtype | Extension ID |
 | --- | --- | --- | --- |
 | KSH MIDI | MIDI FX | `aumi Ksh1` | `com.ofsound.ksh.kshAUv3` |
-| KSH | Instrument with audio output | `aumu Ksh2` | `com.ofsound.ksh.instrument.instrumentAUv3` |
+| KSH | Instrument with audio output | `aumu Ksh2` | `com.ofsound.ksh.instrumentAUv3` |
 
 The regular Mac build also produces both AUv2 components. Ninja builds AUv2 only among the Apple plug-in formats. Use Xcode to embed AUv3 in KSH.app. Install the app on iPad for both AUv3 versions.
 

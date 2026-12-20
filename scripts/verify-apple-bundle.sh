@@ -142,7 +142,7 @@ for name in "KSH MIDI" KSH; do
         expect_plist "$plist" CFBundleIdentifier raw com.ofsound.ksh.kshAUv3
         verify_component "$plist" "$key" aumi Ksh1 "KSH MIDI"
     else
-        expect_plist "$plist" CFBundleIdentifier raw com.ofsound.ksh.instrument.instrumentAUv3
+        expect_plist "$plist" CFBundleIdentifier raw com.ofsound.ksh.instrumentAUv3
         verify_component "$plist" "$key" aumu Ksh2 KSH
     fi
 done

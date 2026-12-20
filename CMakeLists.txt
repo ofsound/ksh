@@ -257,6 +257,14 @@ if (APPLE)
         endif()
     endforeach()
     if (TARGET KSHInstrument_AUv3)
+        # JUCE appends a suffix to the AUv2 bundle ID. App extensions may
+        # have only one segment after the standalone ID, including for signing.
+        set(instrument_extension_id "${BUNDLE_ID}.instrumentAUv3")
+        set_property(TARGET KSHInstrument_AUv3 PROPERTY XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${instrument_extension_id}")
+        get_target_property(instrument_plist KSHInstrument_AUv3 MACOSX_BUNDLE_INFO_PLIST)
+        execute_process(COMMAND /usr/bin/plutil -replace CFBundleIdentifier -string "${instrument_extension_id}" "${instrument_plist}"
+            COMMAND_ERROR_IS_FATAL ANY)
+
         add_dependencies(KSH_Standalone KSHInstrument_AUv3)
         set_property(TARGET KSH_Standalone PROPERTY XCODE_EMBED_APP_EXTENSIONS "${ksh_extensions}")
     endif()

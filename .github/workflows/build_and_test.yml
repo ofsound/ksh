@@ -108,7 +108,11 @@ jobs:
         if: ${{ !cancelled() && steps.au_validation.outcome == 'success' }}
         id: mac_extensions
         run: |
+          # Reuse the desktop checkout of each dependency with separate Xcode build directories.
           cmake --preset macos-testflight -DKSH_BUILD_BENCHMARKS=OFF \
+            -DFETCHCONTENT_SOURCE_DIR_READERWRITERQUEUE="$PWD/Builds/_deps/readerwriterqueue-src" \
+            -DFETCHCONTENT_SOURCE_DIR_JSON="$PWD/Builds/_deps/json-src" \
+            -DFETCHCONTENT_SOURCE_DIR_CATCH2="$PWD/Builds/_deps/catch2-src" \
             '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
           cmake --build Builds-native-macos-testflight --config Release --target KSH_Standalone \
             --parallel 4 -- CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO
