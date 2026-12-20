@@ -136,7 +136,8 @@ TEST_CASE ("The step pager selects contiguous views without editing the pattern"
     }
     else
     {
-        CHECK (settings.getX() - pager->getRight() == 6);
+        CHECK (settings.getX() > pager->getRight());
+        CHECK (settings.getX() > phoneButton (editor, "Grid").getRight());
         CHECK (pager->getY() == settings.getY());
     }
     CHECK (grid.layout.visibleSteps() == 60);
@@ -558,9 +559,18 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
         }
     }
     capturePhone (editor, "iphone-16-inspector");
-    auto& tempoButton = phoneButton (editor, "Set tempo");
+    auto& tempoButton = dynamic_cast<GestureButton&> (phoneButton (editor, "Set tempo"));
     CHECK (tempoButton.getButtonText() == "120 BPM");
     CHECK (tempoButton.getProperties().contains ("transport"));
+    const auto startTempo = tempoButton.getLocalBounds().toFloat().getCentre();
+    const auto endTempo = startTempo.translated (0, -40);
+    const int fine = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier;
+    tempoButton.mouseDown (phoneEvent (tempoButton, startTempo, startTempo, fine));
+    tempoButton.mouseDrag (phoneEvent (tempoButton, endTempo, startTempo, fine));
+    tempoButton.mouseUp (phoneEvent (tempoButton, endTempo, startTempo, 0));
+    CHECK (processor.getStandaloneTempoBpm() == 124.0);
+    editor.controller.undo();
+    CHECK (processor.getStandaloneTempoBpm() == 120.0);
     CHECK (tempoButton.getY() == 0);
     tempoButton.onClick();
     CHECK (grid.isVisible());
@@ -1099,11 +1109,17 @@ TEST_CASE ("Jam shortcuts take precedence over focused controls", "[native-ui][j
     jam.onClick();
     REQUIRE (editor.keyPressed (juce::KeyPress ('a', {}, 'a')));
     field.grabKeyboardFocus();
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (850);
+    auto* messages = juce::MessageManager::getInstance();
+    messages->runDispatchLoopUntil (850); // Allow a full bar at the maximum tempo.
+    // JUCE reports focus to Desktop listeners asynchronously, sometimes after window activation.
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+    while ((!field.hasKeyboardFocus (false) || !field.isReadOnly()) && juce::Time::getMillisecondCounterHiRes() < deadline)
+        messages->runDispatchLoopUntil (10);
+
     REQUIRE (field.hasKeyboardFocus (false));
-    CHECK (field.isReadOnly());
+    REQUIRE (field.isReadOnly());
     REQUIRE (editor.getPeer()->handleKeyPress (juce::KeyPress (juce::KeyPress::returnKey)));
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (25);
+    messages->runDispatchLoopUntil (25);
     CHECK (jam.getTitle() == "Jam");
     CHECK_FALSE (submitted);
     CHECK_FALSE (field.isReadOnly());
@@ -1399,6 +1415,9 @@ TEST_CASE ("The iPhone Cycle widget briefly reveals Probability and Cycle across
                     }
     REQUIRE (beat != nullptr);
     REQUIRE (handle != nullptr);
+    for (auto* child : beat->getParentComponent()->getChildren())
+        if (dynamic_cast<juce::TextButton*> (child))
+            CHECK_FALSE (child->getBounds().intersects (handle->getBounds()));
     const auto beatCentre = beat->getLocalBounds().getCentre().toFloat();
     const auto handleCentre = handle->getLocalBounds().getCentre().toFloat();
 
@@ -2032,10 +2051,10 @@ TEST_CASE ("iPad velocity anchor hold pulses outside the touch point and stays a
     REQUIRE (editor.controller.editing());
     juce::Thread::sleep (280);
     const auto ripple = grid.createComponentSnapshot (area);
-    bool rippleOutsideTouch = false;
-    for (int x = 60 + 30; x < 60 + 55; ++x)
-        rippleOutsideTouch |= ripple.getPixelAt (x, 60) != before.getPixelAt (x, 60);
-    CHECK (rippleOutsideTouch);
+    bool rippleVisible = false;
+    for (int x = 60 + 16; x < 60 + 34; ++x)
+        rippleVisible |= ripple.getPixelAt (x, 60) != before.getPixelAt (x, 60);
+    CHECK (rippleVisible);
 
     // The rhythm-menu timeout should no longer compete with the armed drag.
     while (juce::Time::getMillisecondCounterHiRes() < beganAt + 1450.0)
@@ -3716,7 +3735,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     auto& midiOutput = phoneButton (editor, "MIDI settings");
     CHECK (midiOutput.getY() == phoneButton (editor, "About").getY());
     CHECK (phoneButton (editor, "Settings").getRight() < midiOutput.getX());
-    CHECK (phoneButton (editor, "About").getRight() == menu.getRight());
+    CHECK (phoneButton (editor, "About").getRight() < phoneButton (editor, "Grid").getX());
     midiOutput.onClick();
     auto& midiThru = phoneButton (editor, "MIDI Thru");
     CHECK (midiThru.getScreenY() > midiOutput.getScreenY());
@@ -3833,12 +3852,20 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (metronome.getY() == metronomeSound.getY());
     metronome.setToggleState (true, juce::sendNotificationSync);
     CHECK (processor.isStandaloneMetronomeEnabled());
+    editor.setVisible (true);
     const auto& moduleView = phoneButton (editor, "Sound modules");
-    CHECK (moduleView.getY() > metronome.getBottom());
     const auto& melodic = phoneButton (editor, "Melodic");
-    CHECK (moduleView.getRight() <= melodic.getX());
-    CHECK (melodic.getRight() == phoneButton (editor, "Recording timing options").getRight());
-    CHECK (moduleView.getBottom() <= phoneButton (editor, "Recording timing options").getY());
+    const auto& song = phoneButton (editor, "Song");
+    const auto& mainGrid = phoneButton (editor, "Grid");
+    CHECK (mainGrid.getBottom() < song.getY());
+    CHECK (song.getBottom() < moduleView.getY());
+    CHECK (moduleView.getBottom() < melodic.getY());
+    for (const auto* mode : { &mainGrid, &song, &moduleView, &melodic })
+    {
+        CHECK (mode->getRight() == editor.getWidth());
+        CHECK (mode->getHeight() >= 42);
+        CHECK (editor.getComponentAt (mode->getBounds().getCentre()) == mode);
+    }
     for (auto* child : editor.getChildren())
         if (child->getTitle() == "Switch accent")
             CHECK_FALSE (child->isVisible());
@@ -4499,6 +4526,13 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     editor.sync();
     CHECK (mutes.getToggleState());
     CHECK (phoneGrid (editor).isMuteMode());
+    auto& liveSolo = phoneButton (editor, "Solo track 1");
+    auto& liveMute = phoneButton (editor, "Mute track 1");
+    CHECK (liveSolo.getX() > liveMute.getRight());
+    CHECK (phoneGrid (editor).getComponentAt (liveSolo.getBounds().getCentre()) == &liveSolo);
+    liveSolo.onClick();
+    CHECK (liveSolo.getToggleState());
+    liveSolo.onClick();
     phoneButton (editor, "Exit Mute Mode").onClick();
     CHECK_FALSE (phoneGrid (editor).isMuteMode());
     CHECK_FALSE (mutes.getToggleState());

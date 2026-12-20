@@ -43,6 +43,7 @@ public:
     };
     void setMasterLevel (int level) { masterLevel.store (std::clamp (level, 0, 100), std::memory_order_relaxed); }
     int getMasterLevel() const { return masterLevel.load (std::memory_order_relaxed); }
+    float filterLevel (size_t track) const { return meters[track].filter.load (std::memory_order_relaxed); }
     Activity takeActivity (size_t track);
 
     class Block
@@ -81,6 +82,7 @@ private:
     struct Meter
     {
         std::array<std::atomic<float>, 2> peaks {};
+        std::atomic<float> filter { 0 };
         std::atomic<bool> noteOn { false };
     };
     std::array<Meter, Constants::maxChannels + 1> meters {};

@@ -75,7 +75,7 @@ namespace ksh::ui
             }
         };
 
-        struct MasterFader final : juce::Slider
+        struct MasterFader final : ValueSlider
         {
             std::array<float, 2> peaks {};
             WheelSteps wheelSteps;
@@ -219,6 +219,12 @@ namespace ksh::ui
                 }
             }
             writeLocks();
+            if (previewCapture && !edits.empty())
+            {
+                const auto& first = edits.front();
+                const auto track = first[0].get<size_t>() - 1;
+                previewCapture (arm, track, heldLocks[track]);
+            }
             if (single) finishCapture();
             else if (&arm == &recordLocks)
                 for (size_t i = 0; i < strips.size(); ++i)
@@ -584,6 +590,7 @@ namespace ksh::ui
 
         void connectDial (SoundDial& dial, size_t track)
         {
+            bindPreview (dial, track, track == synthRow && dial.control == TrackSound::pan ? TrackSound::width : dial.control);
             dial.rackDial = true;
             selection.targets.push_back ({ &dial, track });
             dial.wheelController = &controller;
@@ -620,6 +627,57 @@ namespace ksh::ui
         }
 
     public:
+        std::function<void (juce::Component&, size_t, const SoundLocks&)> previewCapture;
+        std::function<void (SoundDial&, size_t, int)> previewDial;
+        std::function<void (int, int)> jumpToLane;
+        auto previewPosition() const { return lockPosition(); }
+        bool capturing() const { return heldSource >= 0 && captureButton && captureButton->getToggleState(); }
+
+        int modTrack (size_t track, size_t lane) const
+        {
+            const auto& state = controller.state.playback;
+            if (controller.source() < 0 || grid.isMuteMode()) return -1;
+            const auto src = static_cast<size_t> (controller.source());
+            if (track != synthRow)
+            {
+                if (track >= static_cast<size_t> (grid.layout.channels) || !state.channels[track].sound.enabled) return -1;
+                for (const auto& cell : state.sources[src][track])
+                    if (cell.soundLocks[lane]) return static_cast<int> (track);
+                return -1;
+            }
+            if (!state.melodic.enabled || !std::ranges::any_of (state.sourceSettings[src].melodicLocks,
+                    [lane] (const auto& locks) { return locks[lane] != 0; })) return -1;
+            int fallback = -1;
+            for (int ch = 0; ch < grid.layout.channels; ++ch)
+            {
+                const auto& channel = state.channels[static_cast<size_t> (ch)];
+                if (channel.controller || channel.sound.enabled) continue;
+                if (grid.layout.channelVisible (ch)) return ch;
+                if (fallback < 0) fallback = ch;
+            }
+            return fallback;
+        }
+
+        void bindPreview (SoundDial& dial, size_t track, int control)
+        {
+            dial.preview = [this, &dial, track, control]
+            {
+                if (previewDial) previewDial (dial, track, control);
+            };
+            const auto lanes = MelodicRack::lanesFor (track == synthRow);
+            for (size_t lane = 0; lane < lanes.size(); ++lane)
+                if (lanes[lane].control == control)
+                {
+                    dial.hasMod = [this, track, lane] { return modTrack (track, lane) >= 0; };
+                    dial.jumpToMod = [this, track, lane]
+                    {
+                        const int ch = modTrack (track, lane);
+                        if (ch >= 0 && jumpToLane) jumpToLane (ch, static_cast<int> (lane + 1));
+                    };
+                    break;
+                }
+        }
+
         bool captureControl (juce::TextButton& arm, size_t track, int control, int value)
         {
             const auto lanes = MelodicRack::lanesFor (track == synthRow);

@@ -517,6 +517,47 @@ namespace ksh::ui
             if (layout.hasFooter() && !syncing) sync();
         };
         addChildComponent (moduleView);
+        addChildComponent (controlPreview);
+        melodicView.bindDials ([this] (SoundDial& dial, int control)
+        {
+            moduleView.bindPreview (dial, Constants::maxChannels, control);
+        });
+        melodicView.showModMenu = [this] (bool spectrum)
+        {
+            using P = MelodicPatch;
+            juce::PopupMenu menu;
+            for (size_t i = 0; i < MelodicRack::controls.size(); ++i)
+            {
+                const auto key = MelodicRack::controls[i];
+                if (!(spectrum ? key == P::tilt || key == P::focus : key >= P::attack && key <= P::release)) continue;
+                if (moduleView.modTrack (Constants::maxChannels, i) >= 0)
+                    menu.addItem (static_cast<int> (i + 1), "Go to " + juce::String (MelodicRack::lanes[i].label) + " Mod lane");
+            }
+            if (menu.getNumItems() == 0) return;
+            menu.setLookAndFeel (&getLookAndFeel());
+            menu.showMenuAsync (juce::PopupMenu::Options().withParentComponent (this).withMousePosition()
+                                    .withDeletionCheck (melodicView).withStandardItemHeight (42),
+                [safe = juce::Component::SafePointer<NativeEditor> (this)] (int id)
+                {
+                    if (!safe || !safe->melodicView.isVisible() || id <= 0) return;
+                    const int ch = safe->moduleView.modTrack (Constants::maxChannels, static_cast<size_t> (id - 1));
+                    if (ch >= 0) safe->moduleView.jumpToLane (ch, id);
+                });
+        };
+        moduleView.jumpToLane = [this] (int channel, int lane)
+        {
+            controller.finishWheelEdit();
+            if (controller.editing()) return;
+            controller.cancelSelect();
+            controller.selected.reset();
+            grid.copySelection = false;
+            gridToggle.onClick();
+            if (layout.compact) showPanel (Panel::none);
+            if (gridViewport.hasZoomCanvas()) gridViewport.resetZoom();
+            layout.firstTrack = layout.firstTrackToReveal (channel);
+            sync();
+            grid.showSoundLane (channel, lane);
+        };
         melodicView.playbackPatch = [this] { return moduleView.displayedMelodicPatch(); };
         melodicView.captureControls = [this] (const MelodicPatch& patch, std::initializer_list<MelodicPatch::Control> keys)
         {
@@ -1441,6 +1482,11 @@ namespace ksh::ui
         moduleView.setVisible (false);
         controller.processor.takeSoundActivity (static_cast<size_t> (ch));
         noteChooserChannel = ch;
+        auto& sound = noteChooser.soundPanel;
+        for (auto& dial : sound.dials)
+            moduleView.bindPreview (dial, static_cast<size_t> (ch), dial.control);
+        for (auto* dial : { &sound.filterEG, &sound.delaySync })
+            moduleView.bindPreview (*dial, static_cast<size_t> (ch), dial->control);
         noteChooserOriginal = channel;
         noteChooserEpoch = controller.processor.getUiBridge().getDocumentEpoch();
         channelClearFlash.cancel();
@@ -1581,8 +1627,8 @@ namespace ksh::ui
 
         if (gridViewport.isZoomed())
         {
-            // The selection frames the camera. Enter the visible edit layer.
-            controller.selectLatched = false;
+            // Keep the visible Select mode until the user chooses an edit layer.
+            controller.selectLatched = controller.selectLatched || controller.selected.any();
             controller.useHeldSelect();
             grid.copySelection = false;
         }
@@ -2128,6 +2174,8 @@ namespace ksh::ui
             control.setBounds (footerRight - width, footerControlY, width, target);
             footerRight -= width + Layout::footerGap + (layout.wideMode ? 10 : 0);
         };
+        if (!layout.settingsInHeader)
+            placeFooter (settings);
         if (scale.isVisible())
             placeFooter (scale, 88);
         int remaining = static_cast<int> (std::count_if (viewButtons.begin(), viewButtons.end(), [] (auto* b) { return b->isVisible(); }));
@@ -2141,14 +2189,14 @@ namespace ksh::ui
             if (button->getProperties().set ("shortcutHint", layout.usesTouchInspector() ? juce::String() : shortcut))
                 button->repaint();
             button->setTooltip (button->getTitle() + (shortcut.isEmpty() ? juce::String() : " (" + shortcut + ")"));
-            button->setBounds (footerRight - target, footerControlY, target, target);
-            footerRight -= target;
+            const int width = target + 6;
+            button->setBounds (footerRight - width, footerControlY, width, target);
+            footerRight -= width;
             rightmost = false;
             --remaining;
         }
         footerRight -= Layout::footerGap + (layout.wideMode ? 10 : 0);
-        if (!layout.settingsInHeader)
-            placeFooter (settings);
+
         if (stepPager.isVisible() && !pagerInHeader())
         {
             if (!layout.settingsInHeader && !layout.wideMode)
@@ -3635,6 +3683,7 @@ namespace ksh::ui
             repaint (0, getHeight() - 100, getWidth(), 100);
         if (noteChooser.isVisible()) noteChooser.repaintAnchor();
         moduleView.updateActivity();
+        controlPreview.refresh();
         if (melodicView.isVisible()) melodicView.updatePlayback();
         if (noteChooser.isVisible() && !moduleView.isVisible() && juce::isPositiveAndBelow (noteChooserChannel, Constants::maxChannels))
         {

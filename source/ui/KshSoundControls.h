@@ -35,6 +35,9 @@ namespace ksh::ui
     public:
         TrackSound::Control control = TrackSound::volume;
         juce::Colour accent;
+        std::function<bool()> hasMod;
+        std::function<void()> jumpToMod;
+        std::function<void()> preview;
         EditorController* wheelController = nullptr;
 
         static juce::String decayLabel (int value)
@@ -173,11 +176,12 @@ namespace ksh::ui
             setMouseDragSensitivity (event.source.isMouse() && event.mods.isShiftDown() ? distance * 5 : event.source.isPen() ? distance * 3 : event.source.isTouch() ? distance * 2 : distance);
             pressed = event.mods.isLeftButtonDown() && !event.mods.isPopupMenu();
             repaint();
-            if (chooseType && (event.mods.isPopupMenu() || control == TrackSound::division))
+            const bool modMenu = hasMod && hasMod();
+            if (((chooseType || modMenu) && event.mods.isPopupMenu()) || (chooseType && control == TrackSound::division))
             {
                 menuPress = true;
                 pressed = false;
-                if (syncList)
+                if (syncList && !(modMenu && event.mods.isPopupMenu()))
                 {
                     juce::StringArray items;
                     for (const auto* division : TrackSound::divisions) items.add (division);
@@ -188,10 +192,11 @@ namespace ksh::ui
                     showTypes();
                 return;
             }
-            if ((event.source.isTouch() || (chooseType && !event.source.isMouse())) && pressed && event.getNumberOfClicks() == 1)
+            if (pressed && preview) preview();
+            if ((event.source.isTouch() || ((chooseType || modMenu) && !event.source.isMouse())) && pressed && event.getNumberOfClicks() == 1)
             {
                 pendingPress.emplace (event);
-                if (chooseType) startTimer (450);
+                if (chooseType || modMenu) startTimer (450);
                 return;
             }
             juce::Slider::mouseDown (event);
@@ -230,12 +235,14 @@ namespace ksh::ui
             if (delta != 0)
                 wheelController->wheelEdit (*this, 0, "Adjust " + getName(), [this, delta]
                 {
+                    if (preview) preview();
                     wheelReadout.startTimer (550);
                     repaint();
                     setValue (getValue() + delta, juce::sendNotificationSync);
                 });
         }
 
+        bool previewActive() const { return pressed || wheelReadout.isTimerRunning(); }
         int releaseSlope = 0;
 
         void setDecaySample (const TrackSound& sound)
@@ -346,7 +353,8 @@ namespace ksh::ui
                 const auto type = font (std::min (24.0f, number.getWidth() * 0.50f), true);
                 g.setFont (label.length() > 1 ? type.withExtraKerningFactor (0.05f) : type);
                 g.setColour (pressed ? Palette::text : accent);
-                drawValue (g, label, number);
+                drawValue (g, label, number.withTrimmedRight (6));
+                drawDragArrow (g, number.getRight() - 4, number.getCentreY(), pressed);
                 return;
             }
             const float sweep = moduleDial ? juce::MathConstants<float>::twoPi : juce::MathConstants<float>::pi * 1.5f;
@@ -483,20 +491,7 @@ namespace ksh::ui
                 if (peak.getLength() > 0)
                     g.fillRect (plot.getX() + static_cast<float> (i) * width, mid - peak.getEnd() * amplitude, width, peak.getLength() * amplitude);
             }
-            constexpr float halfHeight = 5.0f, head = 2.5f;
-            const float x = plot.getRight() - 4, y = plot.getBottom() - 7;
-            juce::Path arrow;
-            arrow.startNewSubPath (x, y - halfHeight);
-            arrow.lineTo (x, y + halfHeight);
-            for (const float direction : { -1.0f, 1.0f })
-            {
-                const float tip = y + halfHeight * direction;
-                arrow.startNewSubPath (x - head, tip - head * direction);
-                arrow.lineTo (x, tip);
-                arrow.lineTo (x + head, tip - head * direction);
-            }
-            g.setColour ((pressed ? Palette::text : Palette::muted).withMultipliedAlpha (0.5f));
-            g.strokePath (arrow, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            drawDragArrow (g, plot.getRight() - 4, plot.getBottom() - 7, pressed);
         }
 
         bool pressed = false;
@@ -529,13 +524,18 @@ namespace ksh::ui
         {
             juce::PopupMenu menu;
             menu.setLookAndFeel (&getLookAndFeel());
-            if (control == TrackSound::decay)
+            if (hasMod && hasMod())
+            {
+                menu.addItem (200, "Go to Mod lane");
+                if (chooseType) menu.addSeparator();
+            }
+            if (control == TrackSound::decay && chooseType)
                 menu.addSectionHeader ("Decay slope");
             if (control == TrackSound::delay)
                 menu.addSectionHeader ("Delay feedback");
             if (control == TrackSound::filterEnv) menu.addSectionHeader ("Filter envelope duration");
             const int active = control == TrackSound::division ? juce::roundToInt (getValue()) : effectType;
-            const auto names = effectNames();
+            const auto names = chooseType ? effectNames() : std::span<const char* const> {};
             for (int i = 0; i < static_cast<int> (names.size()); ++i)
                 menu.addItem (i + 1, names[static_cast<size_t> (i)], true, i == active);
             if (chooseResonance)
@@ -550,7 +550,9 @@ namespace ksh::ui
                                 [safe = juce::Component::SafePointer<SoundDial> (this)] (int choice)
             {
                 if (!safe || !safe->isShowing()) return;
-                if (choice >= 100 && safe->chooseResonance)
+                if (choice == 200 && safe->jumpToMod)
+                    safe->jumpToMod();
+                else if (choice >= 100 && safe->chooseResonance)
                     safe->chooseResonance (choice - 100);
                 else if (choice > 0 && safe->chooseType)
                     safe->chooseType (choice - 1);

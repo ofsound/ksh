@@ -1923,8 +1923,18 @@ TEST_CASE ("Selection zoom fits the live grid and edits one roll hit at a time",
     REQUIRE (zoom->isEnabled());
     zoom->onClick();
     REQUIRE (zoom->getToggleState());
-    CHECK_FALSE (editor.controller.selectLatched);
+    CHECK (editor.controller.selectLatched);
     waitForAnimation();
+    juce::TextButton* velocity = nullptr;
+    for (auto* child : editor.getChildren())
+        if (child->getTitle() == "Velocity editing layer")
+            velocity = dynamic_cast<juce::TextButton*> (child);
+    REQUIRE (velocity != nullptr);
+    CHECK_FALSE (velocity->getToggleState());
+    velocity->onClick();
+    CHECK (velocity->getToggleState());
+    CHECK_FALSE (editor.controller.selectLatched);
+    CHECK (editor.controller.selected == selection);
     const auto largerCell = viewport.getLocalArea (grid, grid->cellBounds (roll));
     const auto available = viewport.getLocalBounds().toFloat().reduced (12.0f);
     const auto context = viewport.getLocalArea (grid, grid->cellBounds (roll).expanded (grid->layout.cellWidth(), grid->layout.trackHeight()));
@@ -9236,6 +9246,16 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         if (child->getTitle() == "Filter Env") filterEnv = dynamic_cast<SoundDial*> (child);
     REQUIRE (filterEnv);
     REQUIRE (filterEnv->chooseType);
+    const auto centre = filterEnv->getLocalBounds().toFloat().getCentre();
+    filterEnv->mouseDown (gridEvent (*filterEnv, centre, centre, juce::ModifierKeys::leftButtonModifier));
+    ControlPreview* filterPreview = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* candidate = dynamic_cast<ControlPreview*> (child)) filterPreview = candidate;
+    REQUIRE (filterPreview);
+    CHECK (filterPreview->isVisible());
+    CHECK (filterPreview->getBottom() <= editor.getLocalArea (filterEnv, filterEnv->getLocalBounds()).getY());
+    CHECK (filterPreview->createComponentSnapshot (filterPreview->getLocalBounds()).isValid());
+    filterEnv->mouseUp (gridEvent (*filterEnv, centre, centre, 0));
     filterEnv->chooseType (1);
     CHECK (editor.controller.state.playback.melodic.patch.values[MelodicPatch::filterEnv] == 0);
     CHECK (editor.controller.state.playback.melodic.patch.filterTimeIndex == 1);
@@ -9424,6 +9444,21 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     auto* octave = chooserButton (*view, "Octave down");
     auto* semitone = chooserButton (*view, "Semitone up");
     REQUIRE ((solo && octave && semitone));
+    CHECK (octave->getButtonText() == juce::String::fromUTF8 ("−12"));
+    CHECK (semitone->getButtonText() == "+1");
+    auto* previousPreset = chooserButton (*view, "Previous factory preset");
+    auto* nextPreset = chooserButton (*view, "Next factory preset");
+    auto* presets = chooserButton (*view, "Factory presets");
+    REQUIRE ((previousPreset && nextPreset && presets));
+    CHECK (previousPreset->getRight() <= presets->getX());
+    CHECK (nextPreset->getX() >= presets->getRight());
+    CHECK (presets->getWidth() > 75);
+    nextPreset->onClick();
+    const auto nextName = presets->getButtonText();
+    previousPreset->onClick();
+    CHECK (presets->getButtonText() != nextName);
+    nextPreset->onClick();
+    CHECK (presets->getButtonText() == nextName);
     for (auto* control : { solo, octave, semitone })
     {
         CHECK (control->getY() == button->getY());
@@ -9634,7 +9669,20 @@ TEST_CASE ("Rack Mod overwrites one dial independently of the base patch", "[nat
     dial->onDragStart();
     dial->setValue (23, juce::sendNotificationSync);
     dial->setValue (54, juce::sendNotificationSync);
+    ControlPreview* popup = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* preview = dynamic_cast<ControlPreview*> (child)) popup = preview;
+    REQUIRE (popup);
+    REQUIRE (popup->isVisible());
+    CHECK (editor.getLocalBounds().contains (popup->getBounds()));
+    CHECK_FALSE (popup->hitTest (10, 10));
+    CHECK (popup->createComponentSnapshot (popup->getLocalBounds()).isValid());
     dial->onDragEnd();
+    REQUIRE (dial->hasMod());
+    dial->jumpToMod();
+    CHECK_FALSE (mixer->getToggleState());
+    mixer->onClick();
+    arm->setToggleState (true, juce::sendNotificationSync);
     CHECK (editor.controller.cell ({ 0, 0 }).soundLocks[8] == 55);
     captureMainView (editor, "capture.png");
     CHECK (editor.controller.state.playback.channels[0].sound.level == 80);
@@ -9849,4 +9897,42 @@ TEST_CASE ("Record Mod works in individual editors and shared Mod appears on eve
     CHECK (hasMod (10));
     editor.controller.command ("melodic", MelodicSettings {}.json(), "Disable synth");
     CHECK_FALSE (hasMod (10));
+}
+
+TEST_CASE ("Mod boundary drags redraw straight lines without changing notes", "[native-ui][mod]")
+{
+    const bool melodic = GENERATE (false, true);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    if (melodic)
+    {
+        editor.controller.command ("channel_cc", { 1, 0, 1, 1 }, "Note track");
+        editor.controller.command ("melodic", MelodicSettings { true, {} }.json(), "Enable Melodic");
+    }
+    grid->showSoundLane (0, 4);
+    const auto code = [&] (int step)
+    {
+        return melodic ? editor.controller.state.playback.sourceSettings[0].melodicLocks[static_cast<size_t> (step)][3]
+                       : editor.controller.cell ({ 0, step }).soundLocks[3];
+    };
+    const auto start = grid->layout.cell ({ 0, 1 }).getBottomLeft().translated (0, -2);
+    const auto end = grid->layout.cell ({ 0, 4 }).getTopLeft().translated (0, 2);
+    constexpr int left = juce::ModifierKeys::leftButtonModifier;
+    grid->mouseDown (gridEvent (*grid, start, start, left));
+    grid->mouseDrag (gridEvent (*grid, end.translated (grid->layout.cellWidth(), 0), start, left, true));
+    CHECK (code (4) == 201);
+    grid->mouseDrag (gridEvent (*grid, end, start, left, true));
+    grid->mouseUp (gridEvent (*grid, end, start, 0, true));
+    CHECK (code (1) == 1);
+    CHECK (code (2) == 101);
+    CHECK (code (3) == 201);
+    CHECK (code (4) == 0);
+    CHECK_FALSE (editor.controller.cell ({ 0, 2 }).enabled);
+    editor.controller.undo();
+    CHECK (code (2) == 0);
 }

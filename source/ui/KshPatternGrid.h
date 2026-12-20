@@ -320,11 +320,11 @@ namespace ksh::ui
         void showCellPresets (PresetPress, bool touch);
         juce::Point<float> hoverPosition;
         double hoverMarkerStarted = 0.0;
-        static constexpr float hoverRippleMaxRadius = 13.5f;
-        static constexpr float hoverRippleStroke = 4.0f;
+        static constexpr float hoverRippleMaxRadius = 11.0f;
+        static constexpr float hoverRippleStroke = 2.0f;
         float hoverMarkerScale() const
         {
-            const float size = !layout.compact && !layout.usesTouchInspector() ? 2.0f : 1.0f;
+            const float size = !layout.compact && !layout.usesTouchInspector() ? 1.35f : 1.0f;
             return size / juce::jmax (1.0f, getTransform().mat00);
         }
         juce::TimedCallback hoverMarkerTimer { [this]
@@ -385,6 +385,10 @@ namespace ksh::ui
         std::array<ProbabilityLabel, 201> nudgeLabels;
         float probabilityFontSize = 0.0f, probabilityBaseline = 0.0f;
         std::optional<std::pair<Layout, juce::Rectangle<int>>> laidOut;
+        bool modLine = false;
+        std::array<uint8_t, Constants::maxSteps> initialMod {};
+        void drawModLine();
+        void paintLineGuide (juce::Graphics&);
         VelocityEdge lineStart { 0, 0 };
         int lineVelocity = 100;
         int valueStep = 0, valueVelocity = 100;

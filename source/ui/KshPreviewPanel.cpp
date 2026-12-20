@@ -924,7 +924,7 @@ namespace ksh::ui
         {
             constexpr int side = 42;
             constexpr int inputY = (Layout::compactInspectorHeight - side) / 2;
-            const int controlGap = touchRhythm ? 8 : 10;
+            const int controlGap = compactOnPhone ? 4 : touchRhythm ? 8 : 10;
             int inputX = 6;
             for (auto* control : { &velocity, &probability, &nudge, &span, &roll })
             {

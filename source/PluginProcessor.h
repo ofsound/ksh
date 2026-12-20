@@ -133,6 +133,11 @@ public:
     auto takeMasterPeaks() { return soundEngine.takeActivity (ksh::Constants::maxChannels).peaks; }
     void setMelodicSolo (bool solo) { melodicSolo.store (solo); }
     bool isMelodicSolo() const { return melodicSolo.load(); }
+    float filterLevelForUi (size_t track) const
+    {
+        return track == ksh::Constants::maxChannels ? melodicSynth.filterLevel.load (std::memory_order_relaxed)
+                                                   : soundEngine.filterLevel (track);
+    }
     bool takeMelodicHit() { return melodicSynth.noteHit.exchange (false, std::memory_order_relaxed); }
     void setMelodicKeys (uint32_t mask) { melodicSynth.keyboard.store (mask); }
     int getMasterLevel() const { return soundEngine.getMasterLevel(); }

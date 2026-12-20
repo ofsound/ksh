@@ -69,8 +69,8 @@ namespace
         DialSpec { Patch::release, "Release" }
     };
     constexpr size_t bottomDials = controls.size() - 4;
-    constexpr std::array pitchControls { Patch::octaveShift, Patch::semitones };
-    constexpr std::array pitchNames { "Octave", "Semitone" };
+    constexpr std::array pitchControls { Patch::octaveShift, Patch::semitones, Patch::semitones, Patch::octaveShift };
+    constexpr std::array pitchNames { "Octave down", "Semitone down", "Semitone up", "Octave up" };
 }
 
 // Render a separate voice off the message and audio threads. The timer coalesces
@@ -210,12 +210,12 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         lastFolder = folder;
         if (isShowing()) grabKeyboardFocus();
     };
-    for (auto* button : { &power, &solo, &recordMod, &undo, &redo, &presets, &load, &save, &back })
+    for (auto* button : { &power, &solo, &recordMod, &undo, &redo, &previousPreset, &nextPreset, &presets, &load, &save, &back })
     {
         addAndMakeVisible (button);
         button->setTitle (button->getButtonText());
     }
-    for (auto* button : { &power, &solo, &recordMod, &presets, &load, &save, &back })
+    for (auto* button : { &power, &solo, &recordMod, &previousPreset, &nextPreset, &presets, &load, &save, &back })
         button->getProperties().set ("gridToolbarAction", true);
     undo.getProperties().set ("historySegment", 0);
     redo.getProperties().set ("historySegment", 1);
@@ -248,12 +248,13 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         auto& button = pitchButtons[i];
         addAndMakeVisible (button);
         button.setMouseClickGrabsKeyboardFocus (false);
-        button.setButtonText (juce::String::fromUTF8 (i % 2 ? "+" : "−"));
-        button.setTitle (juce::String (pitchNames[i / 2]) + (i % 2 ? " up" : " down"));
+        constexpr std::array labels { "−12", "−1", "+1", "+12" };
+        button.setButtonText (juce::String::fromUTF8 (labels[i]));
+        button.setTitle (pitchNames[i]);
         button.onClick = [this, i]
         {
             auto settings = controller.state.playback.melodic;
-            settings.patch.values[pitchControls[i / 2]] += i % 2 ? 1 : -1;
+            settings.patch.values[pitchControls[i]] += i < 2 ? -1 : 1;
             apply (settings, pitchButtons[i].getTitle());
         };
     }
@@ -264,6 +265,10 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     undo.onClick = [this] { controller.undo(); sync(); };
     redo.onClick = [this] { controller.redo(); sync(); };
     back.onClick = [this] { setVisible (false); };
+    previousPreset.setTitle ("Previous factory preset");
+    nextPreset.setTitle ("Next factory preset");
+    previousPreset.onClick = [this] { stepFactory (-1); };
+    nextPreset.onClick = [this] { stepFactory (1); };
     presets.setTitle ("Factory presets");
     presets.getProperties().set ("dropdown", true);
     presets.onClick = [this] { factoryMenu(); };
@@ -338,6 +343,19 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     }
 }
 
+void MelodicView::bindDials (const std::function<void (SoundDial&, int)>& bind)
+{
+    for (size_t i = 0; i < controls.size(); ++i)
+    {
+        const auto key = controls[i].value;
+        const auto found = std::ranges::find (MelodicRack::controls, key);
+        if (found != MelodicRack::controls.end())
+            bind (dials[i], MelodicRack::lanes[static_cast<size_t> (found - MelodicRack::controls.begin())].control);
+        else if (key == Patch::filterResonance)
+            bind (dials[i], TrackSound::resonance);
+    }
+}
+
 MelodicView::~MelodicView()
 {
     controller.processor.setMelodicSolo (false);
@@ -376,10 +394,9 @@ void MelodicView::sync()
     solo.setToggleState (controller.processor.isMelodicSolo(), juce::dontSendNotification);
     for (size_t i = 0; i < pitchControls.size(); ++i)
     {
-        const int limit = i == 0 ? 3 : 12;
+        const int limit = pitchControls[i] == Patch::octaveShift ? 3 : 12;
         const int value = settings.patch.values[pitchControls[i]];
-        pitchButtons[i * 2].setEnabled (value > -limit);
-        pitchButtons[i * 2 + 1].setEnabled (value < limit);
+        pitchButtons[i].setEnabled (i < 2 ? value > -limit : value < limit);
     }
     power.setToggleState (settings.enabled, juce::dontSendNotification);
     power.setButtonText (settings.enabled ? "Melodic On" : "Melodic Off");
@@ -427,12 +444,23 @@ void MelodicView::factoryMenu()
         if (entry.patch == controller.state.playback.melodic.patch) selectedIndex = names.size();
         names.add (entry.name);
     }
-    factoryList.open (std::move (names), selectedIndex, [this] (int index)
-    {
-        current = juce::File();
-        selected = {};
-        apply ({ true, factory[static_cast<size_t> (index)].patch }, "Load Melodic preset");
-    });
+    factoryList.open (std::move (names), selectedIndex, [this] (int index) { loadFactory (index); });
+}
+
+void MelodicView::loadFactory (int index)
+{
+    current = juce::File();
+    selected = {};
+    apply ({ true, factory[static_cast<size_t> (index)].patch }, "Load Melodic preset");
+}
+
+void MelodicView::stepFactory (int delta)
+{
+    constexpr int count = static_cast<int> (factory.size());
+    for (int i = 0; i < count; ++i)
+        if (factory[static_cast<size_t> (i)].patch == controller.state.playback.melodic.patch)
+            return loadFactory ((i + count + delta) % count);
+    loadFactory (delta > 0 ? 0 : count - 1);
 }
 
 void MelodicView::browse (bool saving)
@@ -517,17 +545,22 @@ void MelodicView::resized()
     auto history = header.removeFromLeft (2 * side + 8).reduced (2, 0);
     undo.setBounds (history.removeFromLeft (side + 2));
     redo.setBounds (history.withTrimmedLeft (-1));
-    for (size_t i = 0; i < pitchControls.size(); ++i)
-    {
-        const int labelWidth = narrow ? 36 : compact ? 54 : 116;
-        auto group = header.removeFromLeft (2 * side + labelWidth + 8).reduced (4, 0);
-        pitchButtons[2 * i].setBounds (group.removeFromLeft (side));
-        pitchButtons[2 * i + 1].setBounds (group.removeFromRight (side));
-        pitchLabels[i] = group;
-    }
     const int fileWidth = narrow ? 46 : compact ? 54 : 76;
+    const int pitchWidth = 4 * side + 8;
+    const bool wrap = header.getWidth() < pitchWidth + 2 * (side + 4) + 90 + fileWidth * (back.isVisible() ? 3 : 2);
+    auto presetRow = wrap ? area.removeFromTop (side + 4).withTrimmedTop (4) : juce::Rectangle<int>();
+    header.removeFromLeft (2);
+    for (size_t i = 0; i < pitchButtons.size(); ++i)
+    {
+        if (i == 2) header.removeFromLeft (4);
+        pitchButtons[i].setBounds (header.removeFromLeft (side));
+    }
+    header.removeFromLeft (2);
+    if (wrap) header = presetRow;
     for (auto* button : { &back, &save, &load })
         if (button->isVisible()) button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
+    place (previousPreset, side + 4);
+    nextPreset.setBounds (header.removeFromRight (side + 4).reduced (2, 0));
     presets.setBounds (header.reduced (narrow ? 2 : 4, 0));
     area.removeFromTop (10);
     const int dialHeight = std::clamp (area.getHeight() / 3, 64, 148);
@@ -766,7 +799,9 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
     const EnvelopeGraph graph (envelope, original);
     const auto handle = envelopeDrag->handle;
     const auto i = static_cast<size_t> (handle % 4);
-    const auto drag = e.position - e.mouseDownPosition;
+    const auto deltaPixels = e.position - e.mouseDownPosition;
+    const juce::Point<float> drag { envelopeDrag->horizontal.update (deltaPixels.x, e),
+                                    envelopeDrag->vertical.update (deltaPixels.y, e) };
     const auto change = [&] (Patch::Control control, float delta, int minimum = 0)
     {
         settings.patch.values[control] = std::clamp (original.values[control] + juce::roundToInt (delta), minimum, 100);
@@ -823,21 +858,6 @@ void MelodicView::paint (juce::Graphics& g)
     paintEnvelope (g);
     const auto& p = displayedPatch.values;
     const auto accent = Palette::accent;
-    for (size_t i = 0; i < pitchControls.size(); ++i)
-    {
-        const int value = p[pitchControls[i]];
-        auto bounds = pitchLabels[i].toFloat();
-        const auto number = (value > 0 ? "+" : "") + juce::String (value);
-        const bool stacked = bounds.getWidth() < 90;
-        if (stacked)
-        {
-            const auto name = bounds.getWidth() < 64 ? (i == 0 ? "Oct" : "Semi") : pitchNames[i];
-            text (g, name, bounds.removeFromTop (18), 12, Palette::muted, true);
-        }
-        g.setFont (font (stacked ? 18 : 16, true));
-        g.setColour (value ? accent : Palette::text);
-        SoundDial::drawValue (g, stacked ? number : juce::String (pitchNames[i]) + " " + number, bounds);
-    }
     const auto point = spectrum.getRelativePoint (static_cast<float> (p[Patch::tilt]) / 100, 1 - static_cast<float> (p[Patch::focus]) / 100);
     constexpr float glowScale = 0.30f;
     g.setGradientFill (juce::ColourGradient (Palette::app.interpolatedWith (accent, 0.32f * glowScale), point, Palette::app,
@@ -901,6 +921,12 @@ void MelodicView::mouseExit (const juce::MouseEvent&)
 
 void MelodicView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        if (showModMenu && (spectrum.contains (e.position) || envelope.contains (e.position) || envelopeValues.contains (e.position)))
+            showModMenu (spectrum.contains (e.position));
+        return;
+    }
     if (envelope.contains (e.position) || envelopeValues.contains (e.position))
     {
         editEnvelope (e);

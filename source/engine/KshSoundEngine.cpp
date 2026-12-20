@@ -256,6 +256,11 @@ void SoundEngine::Block::finish()
     for (size_t track = 0; track < activity.size(); ++track)
     {
         auto& meter = synth.meters[track];
+        if (synth.strips && track < Constants::maxChannels)
+        {
+            const auto level = static_cast<float> (synth.strips[track].filterEnvelope);
+            meter.filter.store (level * level, std::memory_order_relaxed);
+        }
         const auto& current = activity[track];
         if (current.noteOn)
             meter.noteOn.store (true, std::memory_order_relaxed);

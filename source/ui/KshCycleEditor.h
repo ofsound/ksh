@@ -124,21 +124,26 @@ namespace ksh::ui
         {
             const int top = captionHeight + (inlineLayout ? 4 : 10);
             const int availableHeight = juce::jmax (0, getHeight() - captionHeight - (inlineLayout ? 8 : 56));
-            const int availableWidth = juce::jmax (0, getWidth() - 2 * beatPadding - 7 * beatGap);
-            const int side = juce::jmin (juce::jmax (0, availableWidth - Layout::trackEndHandleSpace) / 8, availableHeight);
+            const int padding = compact ? 4 : beatPadding;
+            const int gap = compact ? 2 : beatGap;
+            const int handleSpace = compact ? Layout::trackHandleWidth + gap : Layout::trackEndHandleSpace;
+            const int availableWidth = juce::jmax (0, getWidth() - 2 * padding - 7 * gap - handleSpace);
+            const int side = juce::jmin (availableWidth / 8, availableHeight);
             const int length = juce::jlimit (1, 8, cycleLength);
             const int beatHeight = inlineLayout ? availableHeight : side;
-            cellStride = side + beatGap;
+            cellStride = side + gap;
             for (int i = 0; i < 8; ++i)
             {
                 auto& beat = bits[static_cast<size_t> (i)];
                 beat.fontHeight = inlineLayout ? (compact ? 17.0f : 21.0f) : 12.0f;
-                beat.setBounds (beatPadding + i * cellStride, top, side, beatHeight);
+                // Keep the full touch area of the final active beat clear of the grip.
+                const int shift = compact && i >= length ? handleSpace : 0;
+                beat.setBounds (padding + i * cellStride + shift, top, side, beatHeight);
             }
             const int lastBeatRight = bits[static_cast<size_t> (length - 1)].getRight();
-            // Overlap the seam while leaving the centres of the neighbouring beats clickable.
-            const int gripWidth = juce::jmin (Layout::trackHandleWidth, cellStride - 2);
-            handle.setBounds (lastBeatRight + beatGap / 2 - gripWidth / 2, top, gripWidth, beatHeight);
+            const int gripWidth = compact ? Layout::trackHandleWidth : juce::jmin (Layout::trackHandleWidth, cellStride - 2);
+            const int gripX = lastBeatRight + (compact ? gap : gap / 2 - gripWidth / 2);
+            handle.setBounds (gripX, top, gripWidth, beatHeight);
             handle.toFront (false);
         }
         void paint (juce::Graphics& g) override

@@ -6,7 +6,7 @@ namespace ksh::ui
     {
         constexpr float velocityEdgeHitRadius = 9.0f;
         constexpr float touchVelocityEdgeHitRadius = 13.0f;
-        constexpr float velocityAnchorPulseRadius = 54.0f;
+        constexpr float velocityAnchorPulseRadius = 30.0f;
         constexpr double hoverDelayMs = 250.0;
         constexpr double velocityAnchorPulseMs = 660.0;
         constexpr int selectHoldMs = 800;
@@ -1309,18 +1309,21 @@ namespace ksh::ui
     std::optional<PatternGrid::VelocityEdge> PatternGrid::velocityEdgeAt (juce::Point<float> point, bool touch) const
     {
         const int channel = layout.channelAtY (point.y);
-        if ((!layout.hasVelocityLines() && !zoomEditing) || channel < 0)
-            return {};
-        const auto loop = controller.loop (channel);
-        int hits = 0;
-        for (int step = loop.loopStart; step < loop.loopStart + loop.loopLength && hits < 2; ++step)
+        if (channel < 0) return {};
+        const bool mod = !muteMode && lockLanes[static_cast<size_t> (channel)] != 0;
+        if (!mod)
         {
-            const auto& cell = controller.cell ({ channel, step });
-            if (cell.enabled)
-                hits += controller.splitCount ({ channel, step });
+            if (!layout.hasVelocityLines() && !zoomEditing) return {};
+            const auto loop = controller.loop (channel);
+            int hits = 0;
+            for (int step = loop.loopStart; step < loop.loopStart + loop.loopLength && hits < 2; ++step)
+            {
+                const auto& cell = controller.cell ({ channel, step });
+                if (cell.enabled)
+                    hits += controller.splitCount ({ channel, step });
+            }
+            if (hits < 2) return {};
         }
-        if (hits < 2)
-            return {};
         const auto track = layout.cell ({ channel, layout.firstStep });
         if (point.y < track.getY() || point.y >= track.getBottom())
             return {};
@@ -1331,6 +1334,8 @@ namespace ksh::ui
     }
     float PatternGrid::velocityEdgeX (VelocityEdge edge) const
     {
+        if (!muteMode && lockLanes[static_cast<size_t> (edge.channel)])
+            return layout.cell ({ edge.channel, edge.step }).getX();
         const auto loop = controller.loop (edge.channel);
         const int loopEnd = loop.loopStart + loop.loopLength;
         const Location right { edge.channel, edge.step };
@@ -1382,6 +1387,13 @@ namespace ksh::ui
                 distance = delta;
             }
         };
+        if (!muteMode && lockLanes[static_cast<size_t> (channel)])
+        {
+            const auto range = hasMelodicMod (channel) ? LoopRange { 0, layout.steps } : loop;
+            for (int step = std::max (first, range.loopStart); step <= std::min (last, range.loopStart + range.loopLength); ++step)
+                consider ({ channel, step }, distance);
+            return nearest;
+        }
         // Later steps paint over earlier steps when two shifted edges coincide.
         for (int step = last; step >= juce::jmin (first, loop.loopStart); --step)
         {
@@ -1606,7 +1618,7 @@ namespace ksh::ui
                                                         : "Tap to trigger this track. Right-click or hold to choose its color.");
             updateTrackControlColours (ch);
             r.note.setVisible (visible && !layout.compact && !muteMode);
-            r.more.setVisible (visible && layout.compact);
+            r.more.setVisible (visible && layout.compact && !muteMode);
             r.note.setTitle ((channel.sound.enabled ? juce::String (channel.sound.name()) + " sound track "
                                                    : channel.controller ? "MIDI CC track " : "MIDI note channel ") + juce::String (ch + 1));
             r.note.setSoundName (channel.sound.enabled ? channel.sound.shortName() : "");
@@ -1653,7 +1665,7 @@ namespace ksh::ui
             const bool muted = off || mix.suppressed (index);
             for (auto* button : { &r.liveMute, &r.liveSolo })
             {
-                button->setVisible (visible && muteMode && !layout.compact);
+                button->setVisible (visible && muteMode);
                 button->setEnabled (hasSource);
             }
             r.liveMute.setToggleState (mix.muted[index], juce::dontSendNotification);
@@ -1761,6 +1773,9 @@ namespace ksh::ui
                     r.direction.setBounds (50, y, 16, height);
                     r.mute.setBounds (68, y, 16, height);
                 }
+                auto live = r.more.getBounds().getUnion (r.mute.getBounds());
+                r.liveMute.setBounds (live.removeFromLeft ((live.getWidth() - 2) / 2));
+                r.liveSolo.setBounds (live.withTrimmedLeft (2));
                 r.clear.setBounds (gridRight + Layout::compactTrackClearLeadingGap + clearOffset, y, Layout::compactTrackClearWidth, height);
                 r.draw.setBounds (r.clear.getBounds());
                 r.laneMenu.setBounds (r.clear.getBounds());
@@ -2241,68 +2256,6 @@ namespace ksh::ui
                 }
             }
         }
-        const auto paintBrightRing = [&g] (juce::Rectangle<float> bounds, float width, float opacity)
-        {
-            const auto white = juce::Colours::white;
-            const auto tint = Palette::accent.interpolatedWith (white, 0.45f);
-            g.setGradientFill ({ white.withAlpha (opacity), bounds.getTopLeft(), tint.withAlpha (opacity), bounds.getBottomRight(), false });
-            g.drawEllipse (bounds, width);
-        };
-        const auto paintMarker = [&g, &paintBrightRing] (juce::Point<float> point, float scale = 1.0f)
-        {
-            const float diameter = 10.0f * scale;
-            const auto bounds = juce::Rectangle<float> (diameter, diameter).withCentre (point);
-            g.setColour (Palette::app);
-            g.fillEllipse (bounds.expanded (1.5f * scale));
-            paintBrightRing (bounds, 2.25f * scale, 1.0f);
-        };
-        if (drag == Drag::none && hoverEdge && velocityHintAt (hoverPosition) == hoverEdge)
-        {
-            constexpr double ripplePeriodMs = 550.0;
-            const double elapsed = juce::Time::getMillisecondCounterHiRes() - hoverMarkerStarted - hoverDelayMs;
-            if (elapsed >= 0.0)
-            {
-                const auto point = hoverMarkerPoint();
-                const float scale = hoverMarkerScale();
-                const float phase = static_cast<float> (std::fmod (elapsed, ripplePeriodMs) / ripplePeriodMs);
-                const float radius = juce::jmap (phase, 8.5f, hoverRippleMaxRadius) * scale;
-                const auto ripple = juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (point);
-                g.setColour (Palette::accent.withAlpha (0.36f * (1.0f - phase)));
-                g.drawEllipse (ripple, hoverRippleStroke * scale);
-                paintBrightRing (ripple, 1.75f * scale, 0.94f * (1.0f - phase));
-                paintMarker (point, scale);
-            }
-        }
-        if (drag == Drag::velocityLine && anchor.valid())
-        {
-            if (velocityAnchorPulseTimer.isTimerRunning())
-            {
-                const auto elapsed = juce::Time::getMillisecondCounterHiRes() - velocityAnchorPulseStarted;
-                const float phase = juce::jmin (1.0f, static_cast<float> (elapsed / velocityAnchorPulseMs));
-                const float remaining = 1.0f - phase;
-                const float radius = juce::jmap (1.0f - remaining * remaining, 19.0f, velocityAnchorPulseRadius);
-                const auto ring = juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (origin.withX (velocityEdgeX (lineStart)));
-                for (const auto& [width, alpha] : { std::pair { 13.0f, 0.15f }, { 6.0f, 0.30f } })
-                {
-                    g.setColour (Palette::accent.withAlpha (alpha * remaining));
-                    g.drawEllipse (ring, width);
-                }
-                paintBrightRing (ring, 2.5f, remaining);
-            }
-            const auto track = layout.cell (anchor);
-            const int minimum = controller.isControllerTrack (anchor.channel) ? 0 : 1;
-            const auto start = juce::Point<float> (velocityEdgeX (lineStart),
-                track.getBottom() - static_cast<float> (lineVelocity - minimum) / static_cast<float> (127 - minimum) * track.getHeight());
-            const auto end = juce::Point<float> (velocityEdgeX (velocityLineEnd()),
-                juce::jlimit (track.getY(), track.getBottom(), current.y));
-            paintMarker (start, scaledOutline);
-            if (std::abs (end.x - start.x) >= scaledOutline)
-            {
-                g.setColour (Palette::accent.withAlpha (0.75f));
-                g.drawLine ({ start, end }, 1.5f * scaledOutline);
-                paintMarker (end, scaledOutline);
-            }
-        }
         if (drag == Drag::marquee)
         {
             auto r = juce::Rectangle<float> (origin, current);
@@ -2524,6 +2477,51 @@ namespace ksh::ui
         }
     }
 
+    void PatternGrid::drawModLine()
+    {
+        auto& selection = controller.lockSelection;
+        if (!controller.editing() || selection.channel != anchor.channel || selection.lane < 0) return;
+        const auto index = static_cast<size_t> (selection.lane);
+        const auto& lane = MelodicRack::lanesFor (selection.melodic)[index];
+        const auto area = layout.cell (anchor);
+        const auto value = [&] (float y)
+        {
+            const float fraction = std::clamp ((area.getBottom() - y - 3) / std::max (1.0f, area.getHeight() - 6), 0.0f, 1.0f);
+            return static_cast<float> (lane.low) + fraction * static_cast<float> (lane.high - lane.low);
+        };
+        const int end = velocityLineEnd().step;
+        const int direction = end >= lineStart.step ? 1 : -1;
+        const int count = std::abs (end - lineStart.step);
+        auto next = initialMod; // Retracting the line restores the original lane, including empty steps.
+        selection.steps.reset();
+        for (int i = 0; i < count; ++i)
+        {
+            const auto step = static_cast<size_t> (lineStart.step + (direction < 0 ? -1 : 0) + i * direction);
+            const float t = count == 1 ? 1.0f : static_cast<float> (i) / static_cast<float> (count - 1);
+            next[step] = lane.encode (juce::roundToInt (std::lerp (value (origin.y), value (current.y), t)));
+            selection.steps.set (step);
+        }
+        auto edits = nlohmann::json::array();
+        for (int i = 0; i < layout.steps; ++i)
+        {
+            const auto code = next[static_cast<size_t> (i)];
+            if (code == controller.selectedLocks (i)[index]) continue;
+            if (selection.melodic)
+                edits.push_back ({ controller.source(), i, index, code });
+            else
+            {
+                const Location pos { anchor.channel, i };
+                auto cell = controller.cell (pos);
+                cell.soundLocks.write (index, code);
+                controller.editCell (pos, cell);
+            }
+        }
+        if (!edits.empty()) controller.command ("melodic_locks", edits);
+        controller.flush();
+        controller.notify();
+        repaint();
+    }
+
     void PatternGrid::drawLocks (juce::Point<float> point, juce::Rectangle<float> area)
     {
         const auto previous = velocityDrawPoint.value_or (point);
@@ -2561,6 +2559,74 @@ namespace ksh::ui
         repaint();
     }
 
+    void PatternGrid::paintLineGuide (juce::Graphics& g)
+    {
+        const float scaledOutline = 1.0f / juce::jmax (1.0f, getTransform().mat00);
+        const auto paintBrightRing = [&g] (juce::Rectangle<float> bounds, float width, float opacity)
+        {
+            const auto white = juce::Colours::white;
+            const auto tint = Palette::accent.interpolatedWith (white, 0.45f);
+            g.setGradientFill ({ white.withAlpha (opacity), bounds.getTopLeft(), tint.withAlpha (opacity), bounds.getBottomRight(), false });
+            g.drawEllipse (bounds, width);
+        };
+        const auto paintMarker = [&g, &paintBrightRing] (juce::Point<float> point, float scale = 1.0f)
+        {
+            const float diameter = 7.0f * scale;
+            const auto bounds = juce::Rectangle<float> (diameter, diameter).withCentre (point);
+            g.setColour (Palette::app);
+            g.fillEllipse (bounds.expanded (1.0f * scale));
+            paintBrightRing (bounds, 1.25f * scale, 1.0f);
+        };
+        if (drag == Drag::none && hoverEdge && velocityHintAt (hoverPosition) == hoverEdge)
+        {
+            constexpr double ripplePeriodMs = 550.0;
+            const double elapsed = juce::Time::getMillisecondCounterHiRes() - hoverMarkerStarted - hoverDelayMs;
+            if (elapsed >= 0.0)
+            {
+                const auto point = hoverMarkerPoint();
+                const float scale = hoverMarkerScale();
+                const float phase = static_cast<float> (std::fmod (elapsed, ripplePeriodMs) / ripplePeriodMs);
+                const float radius = juce::jmap (phase, 5.5f, hoverRippleMaxRadius) * scale;
+                const auto ripple = juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (point);
+                g.setColour (Palette::accent.withAlpha (0.36f * (1.0f - phase)));
+                g.drawEllipse (ripple, hoverRippleStroke * scale);
+                paintBrightRing (ripple, 1.0f * scale, 0.94f * (1.0f - phase));
+                paintMarker (point, scale);
+            }
+        }
+        const bool drawingMod = drag == Drag::soundDraw && modLine;
+        if ((drag == Drag::velocityLine || drawingMod) && anchor.valid())
+        {
+            if (velocityAnchorPulseTimer.isTimerRunning())
+            {
+                const auto elapsed = juce::Time::getMillisecondCounterHiRes() - velocityAnchorPulseStarted;
+                const float phase = juce::jmin (1.0f, static_cast<float> (elapsed / velocityAnchorPulseMs));
+                const float remaining = 1.0f - phase;
+                const float radius = juce::jmap (1.0f - remaining * remaining, 10.0f, velocityAnchorPulseRadius);
+                const auto ring = juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (origin.withX (velocityEdgeX (lineStart)));
+                for (const auto& [width, alpha] : { std::pair { 6.0f, 0.15f }, { 3.0f, 0.30f } })
+                {
+                    g.setColour (Palette::accent.withAlpha (alpha * remaining));
+                    g.drawEllipse (ring, width);
+                }
+                paintBrightRing (ring, 1.25f, remaining);
+            }
+            const auto track = layout.cell (anchor);
+            const int minimum = controller.isControllerTrack (anchor.channel) ? 0 : 1;
+            const auto start = juce::Point<float> (velocityEdgeX (lineStart),
+                drawingMod ? origin.y : track.getBottom() - static_cast<float> (lineVelocity - minimum) / static_cast<float> (127 - minimum) * track.getHeight());
+            const auto end = juce::Point<float> (velocityEdgeX (velocityLineEnd()),
+                juce::jlimit (track.getY(), track.getBottom(), current.y));
+            paintMarker (start, scaledOutline);
+            if (std::abs (end.x - start.x) >= scaledOutline)
+            {
+                g.setColour (Palette::accent.withAlpha (0.75f));
+                g.drawLine ({ start, end }, 1.5f * scaledOutline);
+                paintMarker (end, scaledOutline);
+            }
+        }
+    }
+
     void PatternGrid::paintOverChildren (juce::Graphics& g)
     {
         if (drag != Drag::velocityDraw)
@@ -2569,6 +2635,7 @@ namespace ksh::ui
                 for (int ch = 0; ch < layout.channels; ++ch)
                     if (layout.channelVisible (ch) && lockLanes[static_cast<size_t> (ch)])
                         paintLocks (g, ch, layout.cell ({ ch, layout.firstStep }).withWidth (layout.gridWidth()));
+            paintLineGuide (g);
             return;
         }
 
@@ -3082,7 +3149,17 @@ namespace ksh::ui
             controller.begin ("Draw Mod");
             drag = Drag::soundDraw;
             eraseLocks = !selectLocks && e.getNumberOfClicks() >= 2;
-            pendingLockDrag = existing && !eraseLocks;
+            const auto edge = !selectLocks && !eraseLocks && e.mods.isLeftButtonDown() && velocityEdgeGestureAllowed (e.mods)
+                ? velocityEdgeAt (e.position, touch) : std::nullopt;
+            modLine = edge.has_value();
+            if (edge)
+            {
+                lineStart = *edge;
+                origin = current = e.position;
+                for (int i = 0; i < layout.steps; ++i)
+                    initialMod[static_cast<size_t> (i)] = controller.selectedLocks (i)[static_cast<size_t> (lane)];
+            }
+            pendingLockDrag = (existing || modLine) && !eraseLocks;
             velocityDrawPoint = e.position;
             if (!selectLocks && !pendingLockDrag)
                 drawLocks (e.position, layout.cell (anchor));
@@ -3828,6 +3905,11 @@ namespace ksh::ui
         {
             if (pendingLockDrag && e.getDistanceFromDragStart() < 4) return;
             pendingLockDrag = false;
+            if (modLine)
+            {
+                current = e.position;
+                return drawModLine();
+            }
             const auto hit = layout.at (e.position.withY (layout.cell (anchor).getCentreY()));
             if (hit.valid())
             {

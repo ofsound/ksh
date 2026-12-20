@@ -618,6 +618,23 @@ namespace ksh::ui
 
     inline constexpr float popupMenuGlowInset = 10.5f;
 
+    inline void drawDragArrow (juce::Graphics& g, float x, float y, bool pressed)
+    {
+        constexpr float halfHeight = 5.0f, head = 2.5f;
+        juce::Path arrow;
+        arrow.startNewSubPath (x, y - halfHeight);
+        arrow.lineTo (x, y + halfHeight);
+        for (const float direction : { -1.0f, 1.0f })
+        {
+            const float tip = y + halfHeight * direction;
+            arrow.startNewSubPath (x - head, tip - head * direction);
+            arrow.lineTo (x, tip);
+            arrow.lineTo (x + head, tip - head * direction);
+        }
+        g.setColour ((pressed ? Palette::text : Palette::muted).withMultipliedAlpha (0.5f));
+        g.strokePath (arrow, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
     class LookAndFeel final : public juce::LookAndFeel_V4
     {
         static constexpr int popupBorderSize = 14;
@@ -1468,6 +1485,7 @@ namespace ksh::ui
                 }
                 else if (icon == "gear")
                 {
+                    if (footerControl && !down && !b.isMouseOver()) g.setOpacity (0.68f);
                     path = gearGlyph();
                 }
                 else
@@ -1542,6 +1560,7 @@ namespace ksh::ui
                         g.drawText (juce::String::charToString (digit), digitSlot, juce::Justification::centred, true);
                         digitSlot.translate (stride, 0.0f);
                     }
+                    drawDragArrow (g, bounds.getRight() + 1, readout.getCentreY(), down);
                     text (g, "BPM", readout.withTrimmedTop (labelGap), unitSize, Palette::muted, true);
                 }
                 else
@@ -1872,10 +1891,45 @@ namespace ksh::ui
         int lastTarget = 0;
     };
 
-    class ValueSlider final : public juce::Slider
+    struct DragDistance
+    {
+        float previous = 0, total = 0;
+        float update (float position, const juce::MouseEvent& e)
+        {
+            total += (position - previous) * (e.source.isMouse() && e.mods.isShiftDown() ? 0.2f : 1.0f);
+            previous = position;
+            return total;
+        }
+    };
+
+    class ValueSlider : public juce::Slider
     {
     public:
         using juce::Slider::Slider;
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            fineDrag = isHorizontal() && e.source.isMouse() && e.mods.isShiftDown() && !e.mods.isPopupMenu();
+            if (!fineDrag) return juce::Slider::mouseDown (e);
+            fineStart = valueToProportionOfLength (getValue());
+            fineGesture.emplace (*this);
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (!fineDrag) return juce::Slider::mouseDrag (e);
+            const double delta = (e.position.x - e.mouseDownPosition.x) / (5.0 * std::max (1, getWidth()));
+            setValue (proportionOfLengthToValue (std::clamp (fineStart + delta, 0.0, 1.0)), juce::sendNotificationSync);
+        }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (!std::exchange (fineDrag, false)) return juce::Slider::mouseUp (e);
+            fineGesture.reset();
+        }
+    private:
+        bool fineDrag = false;
+        double fineStart = 0;
+        std::optional<ScopedDragNotification> fineGesture;
+    public:
 
         void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
         {
@@ -2553,6 +2607,7 @@ namespace ksh::ui
             if (isShowing())
                 grabKeyboardFocus();
             const bool touchOrPen = e.source.isTouch() || e.source.isPen();
+            distanceDragged = {};
             start = value;
             draggingHorizontally = horizontalAdjustment || (horizontalDragOnTouch && touchOrPen);
             const int dragRange = dragRangeOverride > 0 ? dragRangeOverride : maximum - minimum;
@@ -2575,18 +2630,18 @@ namespace ksh::ui
             {
                 if (e.getDistanceFromDragStart() > 4)
                     stopTimer();
+                const auto movement = e.position - e.mouseDownPosition;
+                const float distance = distanceDragged.update (draggingHorizontally ? movement.x : -movement.y, e);
                 if (dragAcrossFullRange)
                 {
-                    const auto delta = e.position - e.mouseDownPosition;
-                    const float distance = draggingHorizontally ? delta.x : -delta.y;
                     update (start + juce::roundToInt (distance * unitsPerDragPoint));
                     return;
                 }
-                const auto delta = draggingHorizontally ? e.getDistanceFromDragStartX() : -e.getDistanceFromDragStartY();
+                const auto delta = juce::roundToInt (distance);
                 if (std::abs (delta) > 4)
                 {
-                    const float distance = static_cast<float> (std::abs (delta)) - 4.0f;
-                    const int offset = static_cast<int> (std::floor (distance / sensitivity + 0.5f));
+                    const float beyondThreshold = static_cast<float> (std::abs (delta)) - 4.0f;
+                    const int offset = static_cast<int> (std::floor (beyondThreshold / sensitivity + 0.5f));
                     update (start + (delta < 0 ? -offset : offset));
                 }
                 else if (draggingHorizontally || horizontalDragOnTouch)
@@ -2732,6 +2787,7 @@ namespace ksh::ui
         bool inlineTextDisplay = false;
         std::optional<juce::Colour> highlightAccent;
         bool dragging = false, wheeling = false;
+        DragDistance distanceDragged;
        #if JUCE_IOS
         bool draggingHorizontally = true;
        #else

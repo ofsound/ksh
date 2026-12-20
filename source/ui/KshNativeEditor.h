@@ -7,7 +7,7 @@
 #include "KshProjectBrowser.h"
 #include "KshCompactPatternPicker.h"
 #include "KshScaleInspector.h"
-#include "KshModuleView.h"
+#include "KshControlPreview.h"
 #include "KshSongView.h"
 #include "KshMelodicView.h"
 namespace ksh::ui
@@ -92,7 +92,7 @@ namespace ksh::ui
         juce::TextButton flipScrollwheel { "Flip scrollwheel direction" };
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
-        juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, songMenu { "Song" }, compactMutes { "Mute Mode" };
+        juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, gridMenu { "Grid" }, songMenu { "Song" }, compactMutes { "Mute Mode" };
         const std::array<juce::TextButton*, 4> viewButtons { &gridToggle, &moduleToggle, &melodicToggle, &songToggle };
         void syncViewButtons();
         juce::TextButton moduleButton { "Sound modules" };
@@ -119,6 +119,7 @@ namespace ksh::ui
         GridViewport gridViewport { grid };
         SongView songView { controller, layout, grid.choicePanel };
         ModuleView moduleView { controller, grid };
+        ControlPreview controlPreview { controller, moduleView };
         MelodicView melodicView { controller, *uiPreferences };
         juce::TextButton melodicButton { "Melodic" };
         bool toggleGridZoom();
@@ -263,6 +264,7 @@ namespace ksh::ui
             juce::MouseInputSource pointer;
             int start, requested;
             bool dragging = false;
+            DragDistance distance {};
         };
         std::optional<TempoScrub> tempoScrub;
         ValueSlider tempoFader { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };

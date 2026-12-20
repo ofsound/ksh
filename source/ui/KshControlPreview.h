@@ -1,0 +1,175 @@
+#pragma once
+#include "KshModuleView.h"
+
+namespace ksh::ui
+{
+    class ControlPreview final : public juce::Component
+    {
+    public:
+        ControlPreview (EditorController& c, ModuleView& rack) : controller (c), modules (rack)
+        {
+            setInterceptsMouseClicks (false, false);
+            setAccessible (false);
+            modules.previewDial = [this] (SoundDial& target, size_t row, int control)
+            {
+                anchor = &target;
+                track = row;
+                filter = control == TrackSound::filter || control == TrackSound::filterEnv || control == TrackSound::resonance;
+                values = {};
+                if (filter) show();
+                else setVisible (false);
+            };
+            modules.previewCapture = [this] (juce::Component& arm, size_t row, const SoundLocks& held)
+            {
+                if (!activeDial() || track != row)
+                {
+                    anchor = &arm;
+                    filter = false;
+                }
+                track = row;
+                values = held;
+                show();
+            };
+        }
+
+        void refresh()
+        {
+            if (!isVisible()) return;
+            const bool held = activeDial() || (values != SoundLocks {} && modules.capturing());
+            if (!anchor || !anchor->isShowing() || controller.state.documentEpoch != epoch
+                || (!held && juce::Time::getMillisecondCounterHiRes() > expires))
+                return setVisible (false);
+            if (held) expires = juce::Time::getMillisecondCounterHiRes() + 280;
+            repaint();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            if (!anchor) return;
+            const auto accent = melodic() ? Palette::accent : Palette::channel (static_cast<int> (track), controller.drumColors);
+            auto body = getLocalBounds().toFloat().reduced (12);
+            paintPopupPanel (g, popupPanelOutline (body, 8, getLocalArea (anchor, anchor->getLocalBounds()).toFloat()), accent, glow);
+            body.reduce (10, 6);
+            if (filter) paintFilter (g, body.removeFromTop (88), accent);
+            const auto position = modules.previewPosition();
+            if (values == SoundLocks {} || position.source < 0) return;
+            const auto& state = controller.state.playback;
+            const auto src = static_cast<size_t> (position.source);
+            const auto& pattern = state.sourceSettings[src];
+            const int playing = controller.processor.getCurrentStepForUi() <= 0 ? -1 : melodic() ? melodicLockStep (state, position.globalStep, position.source, position.loop)
+                                          : soundLockStep (state, static_cast<int> (track), position.globalStep, position.source, position.loop);
+            const auto lanes = MelodicRack::lanesFor (melodic());
+            for (size_t i = 0; i < lanes.size() && body.getHeight() >= 72; ++i)
+            {
+                if (!values[i]) continue;
+                auto plot = body.removeFromTop (72);
+                const auto& lane = lanes[i];
+                const int value = lane.decode (values[i]) + (lane.control == TrackSound::sample ? 1 : 0);
+                const auto title = plot.removeFromTop (22);
+                text (g, juce::String (lane.label) + "   " + juce::String (value), title, 15, Palette::text, true, juce::Justification::centredLeft);
+                text (g, "REC MOD", title, 11, Palette::recording, true, juce::Justification::centredRight);
+                plot.removeFromBottom (3);
+                const float width = plot.getWidth() / static_cast<float> (pattern.stepCount);
+                for (int step = 0; step < pattern.stepCount; ++step)
+                {
+                    const auto index = static_cast<size_t> (step);
+                    const auto code = melodic() ? pattern.melodicLocks[index][i] : state.sources[src][track][index].soundLocks[i];
+                    auto bar = plot.withX (plot.getX() + width * static_cast<float> (step)).withWidth (width - 1);
+                    g.setColour (accent.withAlpha (step == playing ? 0.45f : step % 4 == 0 ? 0.20f : 0.10f));
+                    g.fillRect (bar);
+                    if (!code) continue;
+                    const float amount = static_cast<float> (lane.decode (code) - lane.low) / static_cast<float> (lane.high - lane.low);
+                    bar.removeFromTop ((bar.getHeight() - 2) * (1 - amount));
+                    g.setColour (step == playing ? Palette::text : accent);
+                    g.fillRect (bar);
+                }
+            }
+        }
+
+    private:
+        EditorController& controller;
+        ModuleView& modules;
+        juce::Component::SafePointer<juce::Component> anchor;
+        melatonin::DropShadow glow { juce::Colours::transparentBlack, 10, {}, 1 };
+        SoundLocks values {};
+        size_t track = 0;
+        bool filter = false;
+        uint64_t epoch = 0;
+        double expires = 0;
+        bool melodic() const { return track == Constants::maxChannels; }
+        bool activeDial() const
+        {
+            auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent());
+            return dial && dial->previewActive();
+        }
+        void show()
+        {
+            auto* parent = getParentComponent();
+            if (!parent || !anchor) return;
+            epoch = controller.state.documentEpoch;
+            expires = juce::Time::getMillisecondCounterHiRes() + 450;
+            const auto target = parent->getLocalArea (anchor, anchor->getLocalBounds());
+            const int rows = std::min (2, static_cast<int> (std::ranges::count_if (values, [] (auto v) { return v != 0; })));
+            const int height = 36 + (filter ? 88 : 0) + 72 * rows;
+            const int width = std::min (parent->getWidth(), rows ? 400 : 300);
+            const int y = target.getY() >= height ? target.getY() - height : target.getBottom();
+            setBounds (juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height).constrainedWithin (parent->getLocalBounds()));
+            setVisible (true);
+            toFront (false);
+            repaint();
+        }
+
+        void paintFilter (juce::Graphics& g, juce::Rectangle<float> plot, juce::Colour accent)
+        {
+            int tone, mode, env, resonance;
+            if (melodic())
+            {
+                const auto v = modules.displayedMelodicPatch().values;
+                tone = v[MelodicPatch::filter];
+                mode = v[MelodicPatch::filterType];
+                env = v[MelodicPatch::filterEnv];
+                resonance = v[MelodicPatch::filterResonance];
+            }
+            else
+            {
+                const auto sound = modules.displayedSound (track);
+                tone = sound.current().tone;
+                mode = sound.filterMode;
+                env = sound.current().filterEnvelope;
+                resonance = sound.resonanceAmount * 25;
+            }
+            const bool band = mode >= TrackSound::firstBandpass;
+            const bool bypass = !band && tone == 0;
+            const double base = Ladder::frequency (mode, tone);
+            const double hz = std::clamp (base * std::exp2 (0.05 * env * controller.processor.filterLevelForUi (track)), 20.0, 20000.0);
+            const auto title = plot.removeFromTop (22);
+            text (g, TrackSound::filterNames[static_cast<size_t> (mode)], title, 14, Palette::text, true, juce::Justification::centredLeft);
+            text (g, bypass ? juce::String ("Bypass") : juce::String (juce::roundToInt (hz)) + " Hz", title, 14, accent, true, juce::Justification::centredRight);
+            plot.removeFromBottom (4);
+            g.setColour (Palette::app.withAlpha (0.6f));
+            g.fillRoundedRectangle (plot, 4);
+            const auto xFor = [&] (double f) { return plot.getX() + plot.getWidth() * static_cast<float> (std::log10 (f / 20) / 3); };
+            g.setColour (Palette::text.withAlpha (0.14f));
+            for (double f : { 100., 1000., 10000. }) g.drawVerticalLine (juce::roundToInt (xFor (f)), plot.getY(), plot.getBottom());
+            // Schematic response on a logarithmic frequency axis.
+            juce::Path curve;
+            for (int i = 0; i <= 128; ++i)
+            {
+                const double f = 20 * std::pow (1000., i / 128.);
+                const double oct = std::log2 (f / hz);
+                const double attenuation = band ? std::abs (oct) * (mode - 2) : std::max (0., tone < 0 ? oct : -oct) * (mode == 2 ? 4 : mode == 1 ? 2 : 1);
+                const double level = bypass ? 0.68 : 0.68 * std::exp (-attenuation) + 0.0028 * resonance * std::exp (-oct * oct * 12);
+                const auto point = plot.getRelativePoint (static_cast<float> (i) / 128, 0.98f - 0.96f * static_cast<float> (level));
+                if (i == 0) curve.startNewSubPath (point);
+                else curve.lineTo (point);
+            }
+            g.setColour (accent);
+            g.strokePath (curve, juce::PathStrokeType (2));
+            if (!bypass)
+            {
+                g.setColour (Palette::text.withAlpha (0.6f));
+                g.drawVerticalLine (juce::roundToInt (xFor (hz)), plot.getY(), plot.getBottom());
+            }
+        }
+    };
+}

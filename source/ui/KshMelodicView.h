@@ -11,6 +11,7 @@ public:
     MelodicView (EditorController&, juce::PropertiesFile&);
     ~MelodicView() override;
     void open();
+    void bindDials (const std::function<void (SoundDial&, int)>&);
     void setBackVisible (bool visible) { back.setVisible (visible); }
     void sync();
     void updatePlayback (bool force = false);
@@ -33,6 +34,7 @@ public:
     std::function<MelodicPatch()> playbackPatch;
     std::function<bool (const MelodicPatch&, std::initializer_list<MelodicPatch::Control>)> captureControls;
     std::function<void()> endControlGesture;
+    std::function<void (bool spectrum)> showModMenu;
 
 private:
     EditorController& controller;
@@ -41,11 +43,10 @@ private:
     ProjectBrowser browser;
     class PluckPreview;
     std::unique_ptr<PluckPreview> previewWave;
-    juce::TextButton power { "Melodic" }, undo, redo, presets, load { "Load" }, save { "Save" }, back { "Back" };
+    juce::TextButton power { "Melodic" }, undo, redo, previousPreset { "<" }, nextPreset { ">" }, presets, load { "Load" }, save { "Save" }, back { "Back" };
     ChoiceList factoryList { presets };
     juce::TextButton solo { "Solo" };
     std::array<juce::TextButton, 4> pitchButtons;
-    std::array<juce::Rectangle<int>, 2> pitchLabels;
     std::array<SoundDial, 16> dials;
     juce::Rectangle<float> envelope, envelopeValues;
     struct EnvelopeDrag
@@ -54,6 +55,7 @@ private:
         MelodicPatch original;
         bool readout;
         bool decayMoved = false, sustainMoved = false;
+        DragDistance horizontal {}, vertical {};
     };
     std::optional<EnvelopeDrag> envelopeDrag;
     int hoveredNode = -1;
@@ -66,6 +68,8 @@ private:
     uint64_t epoch = 0;
     void apply (MelodicSettings, const juce::String&);
     void factoryMenu();
+    void loadFactory (int index);
+    void stepFactory (int delta);
     void browse (bool);
 };
 }

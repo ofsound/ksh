@@ -84,6 +84,7 @@ void MelodicSynth::prepare (double sampleRate)
 
 void MelodicSynth::reset()
 {
+    filterLevel.store (0, std::memory_order_relaxed);
     for (auto& voice : voices)
         voice.envelope.reset();
     verb.reset();
@@ -360,6 +361,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
     keys = nextKeys;
     auto* left = output.getWritePointer (0);
     auto* right = output.getNumChannels() > 1 ? output.getWritePointer (1) : nullptr;
+    float envelopePeak = 0;
     int position = 0;
     const auto mixSegment = [&] (int end)
     {
@@ -408,6 +410,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                 }
                 const float envelope = voice.envelope.getNextSample();
                 const float sweepShape = voice.filterEnvelope.getNextSample();
+                envelopePeak = std::max (envelopePeak, sweepShape);
                 if (voiceFilter)
                     signal = filterVoice (voice, signal, sweep * sweepShape);
                 signal *= voice.velocity * envelope;
@@ -458,5 +461,6 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         event ((bytes[0] & 15) + (incoming ? 16 : 0), type, bytes[1], bytes[2]);
     }
     mix (output.getNumSamples());
+    filterLevel.store (envelopePeak, std::memory_order_relaxed);
 }
 }
