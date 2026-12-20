@@ -226,6 +226,12 @@ if (APPLE)
         AU_EXPORT_PREFIX KSH_InstrumentAU
         PRODUCT_NAME "KSH")
 
+    # Xcode archives both static libraries in the same UninstalledProducts
+    # directory. JUCE derives their default filenames from the public product name.
+    set_target_properties(KSHInstrument PROPERTIES
+        OUTPUT_NAME KSHInstrument_SharedCode
+        XCODE_ATTRIBUTE_PRODUCT_NAME KSHInstrument_SharedCode)
+
     # The MIDI wrappers share a JUCE target with the standalone, VST3 and
     # CLAP. Rename only the Audio Units before CMake copies/signs the plists.
     set(ksh_midi_name "KSH MIDI")
