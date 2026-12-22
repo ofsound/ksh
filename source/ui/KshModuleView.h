@@ -984,6 +984,8 @@ namespace ksh::ui
                 return;
             }
             const auto sound = displayedSound (i);
+            strip.panel->sampleTrack = static_cast<int> (i);
+            strip.panel->userSample = controller.state.playback.channels[i].userSample;
             strip.panel->sync (sound, strip.pan.accent);
             strip.level.setValue (sound.level, juce::dontSendNotification);
             strip.pan.setValue (sound.balance, juce::dontSendNotification);

@@ -92,6 +92,64 @@ const SoundEngine::Waveform& SoundEngine::waveform (size_t index)
     return preview;
 }
 
+std::shared_ptr<const UserSample::Audio> UserSample::decode (int rate, const std::string& pcm)
+{
+    if (rate < 8000 || rate > 192000 || pcm.empty() || pcm.size() > maxFrames * 8 / 3) return {};
+    juce::MemoryOutputStream bytes;
+    if (!juce::Base64::convertFromBase64 (bytes, juce::String (pcm)) || bytes.getDataSize() == 0
+        || bytes.getDataSize() % 2 != 0 || bytes.getDataSize() > maxFrames * 2
+        || bytes.getDataSize() / 2 > static_cast<size_t> (rate) * 4
+        || juce::Base64::toBase64 (bytes.getData(), bytes.getDataSize()).toStdString() != pcm) return {};
+    static std::atomic<uint64_t> next { 1 };
+    auto result = std::make_shared<Audio>();
+    result->identity = next.fetch_add (1, std::memory_order_relaxed);
+    result->sampleRate = rate;
+    result->pcm = pcm;
+    result->samples.resize (bytes.getDataSize() / 2);
+    const auto* data = static_cast<const juce::uint8*> (bytes.getData());
+    for (size_t i = 0; i < result->samples.size(); ++i)
+        result->samples[i] = static_cast<float> (static_cast<int> (juce::ByteOrder::littleEndianShort (data + 2 * i)) - 32768) / 32768.0f;
+    return result;
+}
+
+juce::Result SoundEngine::readOneShot (const juce::File& file, UserSample& sample)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (!reader || reader->lengthInSamples <= 0 || !(reader->sampleRate >= 8000 && reader->sampleRate <= 192000)
+        || reader->numChannels < 1 || reader->numChannels > 2)
+        return juce::Result::fail ("Choose a mono or stereo audio file.");
+    if (static_cast<double> (reader->lengthInSamples) > reader->sampleRate * 4)
+        return juce::Result::fail ("Choose a one-shot up to 4 seconds long.");
+    const int n = static_cast<int> (reader->lengthInSamples);
+    juce::AudioBuffer<float> input (static_cast<int> (reader->numChannels), n);
+    if (!reader->read (&input, 0, n, 0, true, true))
+        return juce::Result::fail ("Could not read this sample.");
+    if (input.getNumChannels() == 2)
+    {
+        input.addFrom (0, 0, input, 1, 0, n);
+        input.applyGain (0, 0, n, 0.5f);
+    }
+    const int factor = static_cast<int> (std::ceil (reader->sampleRate / 48000.0));
+    const int rate = juce::roundToInt (reader->sampleRate / factor);
+    const auto gain = 0.9f / std::max (0.05f, input.getMagnitude (0, 0, n));
+    juce::MemoryOutputStream pcm;
+    for (int i = 0; i < n; i += factor)
+    {
+        const int count = std::min (factor, n - i);
+        float sum = 0;
+        for (int j = 0; j < count; ++j) sum += input.getSample (0, i + j);
+        if (!std::isfinite (sum)) return juce::Result::fail ("Invalid sample data.");
+        const int value = juce::roundToInt (std::clamp (gain * sum / static_cast<float> (count), -1.0f, 1.0f) * 32767.0f) + 32768;
+        pcm.writeByte (static_cast<char> (value & 255));
+        pcm.writeByte (static_cast<char> (value >> 8));
+    }
+    sample.audio = UserSample::decode (rate, juce::Base64::toBase64 (pcm.getData(), pcm.getDataSize()).toStdString());
+    sample.name = file.getFileNameWithoutExtension().substring (0, 120).toStdString();
+    return sample.audio ? juce::Result::ok() : juce::Result::fail ("Could not convert this sample.");
+}
+
 void SoundEngine::prepare (double sampleRate, int blockSize)
 {
     motion.resize (static_cast<size_t> (std::max (512, blockSize)));
@@ -184,6 +242,15 @@ SoundEngine::Block::Block (SoundEngine& owner, juce::AudioBuffer<float>& buffer,
         {
             auto& strip = synth.strips[i];
             const auto& sound = state.channels[i].sound;
+            // A retired mailbox slot can release its audio between blocks. Invalidate
+            // all borrowed hit pointers before rendering against a new sample.
+            const auto* audio = state.channels[i].userSample.audio.get();
+            const auto identity = audio ? audio->identity : 0;
+            if (strip.sampleIdentity != identity)
+            {
+                strip.hits = {};
+                strip.sampleIdentity = identity;
+            }
             if (strip.module >= 0 && (!sound.enabled || strip.module != sound.selected || static_cast<int> (i) >= state.channelCount))
                 strip.reset();
         }
@@ -221,6 +288,13 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
     hit.sample = &sample;
     hit.gain = static_cast<float> (velocity) / 127.0f;
     hit.speed = playbackSpeed (patch.semitones);
+    const auto& replacement = state.channels[index].userSample;
+    if (replacement.matches (sound))
+    {
+        hit.sample = &replacement.audio->samples;
+        hit.gain *= 0.35f;
+        hit.speed *= replacement.audio->sampleRate / synth.preparedSampleRate;
+    }
     if (patch.decayAmount < 100)
         hit.fadeStep = 1.0 / (synth.preparedSampleRate * TrackSound::Patch::decaySeconds (patch.decayAmount));
     // Retrigger a short filter envelope independently of sample tuning and amplitude decay.

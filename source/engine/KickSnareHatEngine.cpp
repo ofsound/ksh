@@ -1414,6 +1414,13 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     if (!motion.empty()) state["melodicLocks"] = std::move (motion);
     if (settingsIn.melodic != MelodicSettings {})
         state["melodic"] = settingsIn.melodic.json();
+    for (size_t i = 0; i < settingsIn.channels.size(); ++i)
+    {
+        const auto& sample = settingsIn.channels[i].userSample;
+        if (sample.audio)
+            state["userSamples"].push_back ({ i, sample.module, sample.slot, sample.name,
+                                             static_cast<int> (sample.audio->sampleRate), sample.audio->pcm });
+    }
     if (!soundTracks.empty())
         state["soundRows"] = std::move (soundTracks);
     if (! ccTracks.empty())
@@ -1434,6 +1441,23 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
     if (! persistenceJsonLooksValid (state) || (state.contains ("song") && !Song::parse (state["song"]))
         || (state.contains ("melodic") && !MelodicSettings::parse (state["melodic"])))
         return false;
+
+    if (const auto it = state.find ("userSamples"); it != state.end())
+    {
+        if (!it->is_array() || it->size() > Constants::maxChannels) return false;
+        std::array<bool, Constants::maxChannels> seen {};
+        for (const auto& item : *it)
+        {
+            if (!item.is_array() || item.size() != 6
+                || !item[0].is_number_integer() || item[0] < 0 || item[0] >= Constants::maxChannels
+                || !item[1].is_number_integer() || item[1] < 0 || item[1] >= 4
+                || !item[2].is_number_integer() || item[2] < 0 || item[2] >= 10
+                || !item[3].is_string() || item[3].get_ref<const std::string&>().size() > 512
+                || !item[4].is_number_integer() || item[4] < 8000 || item[4] > 192000
+                || !item[5].is_string() || item[5].get_ref<const std::string&>().size() > UserSample::maxFrames * 8 / 3
+                || std::exchange (seen[item[0].get<size_t>()], true)) return false;
+        }
+    }
 
     const auto keyIs = [&state] (const char* key, bool (nlohmann::json::*predicate)() const noexcept)
     {
@@ -1584,6 +1608,20 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
     if (! isValidPersistenceState (state))
         return false;
 
+    std::array<UserSample, Constants::maxChannels> restoredSamples;
+    if (const auto entries = state.find ("userSamples"); entries != state.end())
+        for (const auto& entry : *entries)
+        {
+            const auto i = entry[0].get<size_t>();
+            const auto& previous = channels[i].userSample.audio;
+            const auto& pcm = entry[5].get_ref<const std::string&>();
+            const int rateIn = entry[4].get<int>();
+            auto audio = previous && static_cast<int> (previous->sampleRate) == rateIn && previous->pcm == pcm
+                ? previous : UserSample::decode (rateIn, pcm);
+            if (!audio) return false;
+            restoredSamples[i] = { entry[1].get<int>(), entry[2].get<int>(), entry[3].get<std::string>(), std::move (audio) };
+        }
+
     stepCount = clampInt (state["stepCount"].get<int>(), 1, Constants::maxSteps);
     const auto& channelsIn = state["channels"];
     constexpr int originalTrackCapacity = 8;
@@ -1717,6 +1755,9 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
 
         clampChannelLoopRange (channels[static_cast<size_t> (channel)], stepCount);
     }
+
+    for (size_t i = 0; i < channels.size(); ++i)
+        channels[i].userSample = std::move (restoredSamples[i]);
 
     if (const auto tracks = state.find ("soundRows"); tracks != state.end())
         for (const auto& entry : *tracks)

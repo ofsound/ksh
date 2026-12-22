@@ -599,21 +599,28 @@ namespace ksh::ui
         const auto centre = bounds.getCentre();
         g.addTransform (juce::AffineTransform::scale (size / 24.0f).translated (centre.x - size * 0.5f, centre.y - size * 0.5f));
         g.setColour (ink);
-        g.drawEllipse (3.0f, 8.0f, 18.0f, 5.8f, 1.55f);
-        juce::Path snare;
-        snare.startNewSubPath (3, 11);
-        snare.lineTo (3, 17.8f);
-        snare.cubicTo (3, 21.9f, 21, 21.9f, 21, 17.8f);
-        snare.lineTo (21, 11);
-        for (float x : { 7.0f, 12.0f, 17.0f })
+        // Cut the spindle holes out of the reels so the button surface shows through.
+        juce::Path reels;
+        reels.setUsingNonZeroWinding (false);
+        for (float x : { 6.25f, 17.75f })
         {
-            snare.startNewSubPath (x, 14);
-            snare.lineTo (x, 18);
+            reels.addEllipse (x - 5, 3, 10, 10);
+            for (float angle : { 0.0f, 2.0943951f, -2.0943951f })
+            {
+                const auto hole = juce::Point<float> (x, 8).getPointOnCircumference (2.55f, angle);
+                reels.addEllipse (hole.x - 1.23f, hole.y - 1.23f, 2.46f, 2.46f);
+            }
         }
-        snare.startNewSubPath (21, 2);
-        snare.lineTo (11, 9.1f);
-        g.strokePath (snare, juce::PathStrokeType (1.55f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.fillEllipse (9.1f, 8.4f, 2.6f, 2.2f);
+        g.fillPath (reels);
+        juce::Path tape;
+        tape.startNewSubPath (2.2f, 11);
+        tape.lineTo (5.5f, 17.7f);
+        tape.quadraticTo (6, 19, 7.5f, 19);
+        tape.lineTo (16.5f, 19);
+        tape.quadraticTo (18, 19, 18.5f, 17.7f);
+        tape.lineTo (21.8f, 11);
+        g.strokePath (tape, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.fillRoundedRectangle (9, 14.5f, 6, 2.5f, 0.7f);
     }
 
     inline constexpr float popupMenuGlowInset = 10.5f;
@@ -1836,7 +1843,7 @@ namespace ksh::ui
 
         // JUCE delivers precise macOS scroll distances in units of 512 points.
         // Accumulate sub-steps for fine motion and accelerate longer swipes.
-        int readContinuous (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel, int range, int target = 0)
+        int readContinuous (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel, int range, int target = 0, bool linear = false)
         {
             if (wheel.isInertial || !adjustment (event, wheel) || event.mods.isAnyMouseButtonDown())
                 return 0;
@@ -1849,7 +1856,7 @@ namespace ksh::ui
             if (!wheel.isSmooth)
             {
                 remainder = 0;
-                const int tick = fine ? 1 : std::max (1, juce::roundToInt (range * (coarse ? 0.05f : 0.03f)));
+                const int tick = fine || (linear && !coarse) ? 1 : std::max (1, juce::roundToInt (range * (coarse ? 0.05f : 0.03f)));
                 return delta > 0 ? tick : -tick;
             }
             const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -1858,9 +1865,12 @@ namespace ksh::ui
             lastTarget = target;
             lastTime = now;
             const float speed = 1.25f + std::min (1.75f, std::abs (delta) * 42.0f);
-            const float step = fine ? delta * 26.0f : delta * speed * static_cast<float> (range) * (coarse ? 2.0f : 1.0f);
+            // The envelope already maps values to time cubically. Use distance alone
+            // here so batching the same trackpad motion into fewer events adds no gain.
+            const float step = linear ? delta * (fine ? 32.0f : coarse ? 256.0f : 128.0f)
+                             : fine ? delta * 26.0f : delta * speed * static_cast<float> (range) * (coarse ? 2.0f : 1.0f);
             const float limit = fine ? 1.0f : std::max (1.0f, range * 0.18f);
-            remainder += std::clamp (step, -limit, limit);
+            remainder += linear ? step : std::clamp (step, -limit, limit);
             const int whole = static_cast<int> (remainder);
             remainder -= static_cast<float> (whole);
             return whole;

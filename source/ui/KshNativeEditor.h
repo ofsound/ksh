@@ -9,6 +9,7 @@
 #include "KshScaleInspector.h"
 #include "KshControlPreview.h"
 #include "KshSongView.h"
+#include "KshSettingsView.h"
 #include "KshMelodicView.h"
 namespace ksh::ui
 {
@@ -19,6 +20,7 @@ namespace ksh::ui
         explicit NativeEditor (PluginProcessor&, std::shared_ptr<juce::PropertiesFile> preferences = {}, bool windowCanGrow = true);
         ~NativeEditor() override;
         EditorController controller;
+        juce::PropertiesFile& samplePreferences() { return *uiPreferences; }
         Layout layout;
         static constexpr int restorePreviousProjectAction = 7;
         std::function<void (int)> projectAction; // new, load, save, previous, next, save as, share, restore
@@ -82,7 +84,7 @@ namespace ksh::ui
         static void applyTheme (const Theme&, juce::PropertiesFile&);
         void editTheme (const Theme&);
         void finishThemeGesture();
-        juce::PopupMenu colorPresetMenu();
+        juce::PopupMenu colorPresetFiles();
         void openColorPreset (const juce::File&);
         void saveColorPreset();
         void showColorPresets();
@@ -348,7 +350,10 @@ namespace ksh::ui
         void updatePatternButtons();
         void configureValue (ValueControl&, const juce::String&, int, int, const std::string&);
         void rateMenu();
-        void settingsMenu();
+        SettingsView settingsView;
+        void setupSettingsView();
+        void syncSettingsView();
+        void showSettingsView (bool);
         void toggleKeyboardModifiers();
         void swingMenu();
         void updateSwingScale();

@@ -183,6 +183,8 @@ namespace ksh::ui
         void wheelEdit (juce::Component&, int target, const juce::String& label, const std::function<void()>&);
         void finishWheelEdit();
         void recordUiEdit (const juce::String& label, std::function<void (bool redoing)>);
+        std::function<void (int)> browseSamples;
+        bool useSample (int track, uint64_t documentEpoch, const UserSample&);
         void commit();
         void cancel();
         bool editing() const { return transaction; }

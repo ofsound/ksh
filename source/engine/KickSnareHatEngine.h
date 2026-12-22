@@ -216,6 +216,11 @@ public:
     void setChannelLabel (int channel, std::string_view label);
     void setChannelNote (int channel, int note);
     void setScaleMapping (const ScaleMapping&, bool replaceSounds = false);
+    void setUserSample (int track, const UserSample& sample)
+    {
+        channels.at (static_cast<size_t> (track)).userSample = sample;
+        ++playbackSnapshotVersion_;
+    }
     void setChannelSound (int channel, int control, int value);
     void setChannelController (int channel, bool enabled, int number, int midiChannel);
     void setChannelLock (int channel, int lock);

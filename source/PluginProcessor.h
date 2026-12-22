@@ -119,6 +119,8 @@ public:
 
     /** Low-latency QWERTY / pad trigger: queues MIDI audition without taking the engine lock.
         When pattern recording is armed, also enqueues a cell write with captured timing. */
+    bool setTrackSample (int track, uint64_t epoch, const ksh::UserSample&, bool preview);
+    void clearSamplePreview();
     [[nodiscard]] bool auditionTrackFromUi (int channelZeroBased, int velocity = 100) { return queueTrackAudition (channelZeroBased, velocity); }
     [[nodiscard]] bool triggerTrackFromUi (int channelZeroBased, int velocity = 100, double timestampMs = 0.0);
 
@@ -354,6 +356,9 @@ private:
 
     // Protects message-thread/host-thread engine mutation. The audio thread never takes this lock.
     mutable std::mutex engineStateMutex;
+    int samplePreviewTrack = -1;
+    uint64_t samplePreviewEpoch = 0;
+    ksh::UserSample samplePreview;
 
     // Message thread builds the engine + snapshot; the audio thread only reads the published snapshot.
     struct ProcessorPlaybackSnapshot : ksh::PlaybackSnapshot

@@ -281,12 +281,41 @@ void PluginProcessor::refreshAuditionCacheFromSnapshot (const ksh::PlaybackSnaps
     }
 }
 
+bool PluginProcessor::setTrackSample (int track, uint64_t epoch, const ksh::UserSample& sample, bool preview)
+{
+    std::scoped_lock lock { engineStateMutex };
+    if (epoch != uiBridge.getDocumentEpoch() || !juce::isPositiveAndBelow (track, engine.getChannelCount())) return false;
+    const auto& sound = engine.channelAt (track).sound;
+    if (!sound.enabled || (sample.audio && !sample.matches (sound))) return false;
+    samplePreviewTrack = preview ? track : -1;
+    samplePreviewEpoch = epoch;
+    samplePreview = preview ? sample : ksh::UserSample {};
+    if (!preview)
+    {
+        engine.setUserSample (track, sample);
+        markDocumentModified();
+    }
+    publishPlaybackSnapshotLocked();
+    return true;
+}
+
+void PluginProcessor::clearSamplePreview()
+{
+    std::scoped_lock lock { engineStateMutex };
+    if (samplePreviewTrack < 0) return;
+    samplePreviewTrack = -1;
+    samplePreview = {};
+    publishPlaybackSnapshotLocked();
+}
+
 void PluginProcessor::publishPlaybackSnapshotLocked()
 {
     playbackMailbox->publishWith ([this] (ProcessorPlaybackSnapshot& snapshot)
                                  {
                                      engine.fillPlaybackSnapshot (snapshot);
                                      snapshot.documentEpoch = uiBridge.getDocumentEpoch();
+                                     if (samplePreviewEpoch == snapshot.documentEpoch && juce::isPositiveAndBelow (samplePreviewTrack, snapshot.channelCount))
+                                         snapshot.channels[static_cast<size_t> (samplePreviewTrack)].userSample = samplePreview;
                                      snapshot.patternSelectionRevision = patternSelectionRevision;
                                      snapshot.appliedHostMacros = appliedHostMacros;
                                      snapshot.hostRateBaseline = hostRateBaseline;

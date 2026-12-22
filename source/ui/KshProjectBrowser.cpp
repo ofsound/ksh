@@ -10,7 +10,6 @@ namespace ksh::ui
         constexpr float identityTextSize = 20.0f, descriptionTextSize = 18.0f;
         constexpr int browserTarget = 42;
         constexpr float browserLabelSize = 15.0f, browserPathSize = 14.0f;
-        constexpr int browserPathGap = 10;
 
         void paintBrowserField (juce::Graphics& g, juce::Rectangle<float> bounds)
         {
@@ -118,6 +117,7 @@ namespace ksh::ui
 
     int ProjectBrowser::BrowserButton::preferredWidth (int maximum) const
     {
+        if (folderPath.isNotEmpty()) return browserTarget;
         const int labelWidth = juce::GlyphArrangement::getStringWidthInt (font (browserLabelSize, true), getButtonText());
         const int padding = breadcrumb ? 16 : 22;
         const int iconWidth = glyph == Glyph::none ? 0 : 23;
@@ -132,7 +132,7 @@ namespace ksh::ui
 
     int ProjectBrowser::BrowserButton::preferredPathWidth() const
     {
-        return folderPath.isEmpty() ? 0 : browserPathGap + juce::GlyphArrangement::getStringWidthInt (font (browserPathSize), folderPath);
+        return folderPath.isEmpty() ? 0 : 16 + juce::GlyphArrangement::getStringWidthInt (font (browserPathSize), folderPath);
     }
 
     void ProjectBrowser::BrowserButton::paintButton (juce::Graphics& g, bool hovered, bool down)
@@ -170,13 +170,7 @@ namespace ksh::ui
             content.removeFromLeft (3.0f);
         }
         if (folderPath.isNotEmpty())
-        {
-            const auto labelWidth = juce::GlyphArrangement::getStringWidth (font (browserLabelSize, true), getButtonText());
-            const auto label = content.removeFromLeft (labelWidth);
-            ui::text (g, getButtonText(), label, browserLabelSize, ink, true, juce::Justification::centredLeft);
-            ui::text (g, folderPath, content.withTrimmedLeft (static_cast<float> (browserPathGap)), browserPathSize,
-                      Palette::muted, false, juce::Justification::centredLeft);
-        }
+            ui::text (g, folderPath, content, browserPathSize, Palette::muted, false, juce::Justification::centredLeft);
         else
             ui::text (g, getButtonText(), content, browserLabelSize, ink, true, juce::Justification::centredLeft);
     }
@@ -240,6 +234,8 @@ namespace ksh::ui
         author.setTitle (presets ? "Preset author" : "Project author");
         description.setTitle (presets ? "Preset description" : "Project description");
         folderName.setTitle ("Folder name");
+        folderName.setIndents (10, 0);
+        folderName.setJustification (juce::Justification::centredLeft);
         for (auto* field : { &name, &author, &description, &folderName })
             field->setTextToShowWhenEmpty (field->getTitle(), Palette::faint);
         name.onTextChange = [this] { if (saving && isVisible()) updateActions(); };
@@ -302,7 +298,7 @@ namespace ksh::ui
         home.onClick = [this] { navigate (locationForFolder (libraryRoot)); };
         cloud.onClick = [this]
         {
-            if (busy) return;
+            if (busy || editingCurrent) return;
             if (!locations.chooseCloudFolder)
             {
                 navigate (locationForFolder (locations.cloudFolder));
@@ -369,7 +365,10 @@ namespace ksh::ui
         locations = std::move (storage);
         libraryRoot = std::move (root);
         currentFile = std::move (current);
+        editingCurrent = false;
         saving = details.has_value();
+        if (!presets)
+            setTitle (saving ? "Save Project" : "Load Project");
         auto start = currentFile != juce::File() ? currentFile.getParentDirectory() : std::move (lastFolder);
         if (saving && locations.separateLibraryFolders)
         {
@@ -388,7 +387,6 @@ namespace ksh::ui
         saveFavorite.reset();
         const bool hasCloud = locations.chooseCloudFolder || locations.cloudFolder != juce::File();
         home.setButtonText (presets ? (hasCloud ? "Local Presets" : "Presets") : (hasCloud ? "Local Projects" : "Projects"));
-        cloud.setVisible (hasCloud);
         cloud.setTooltip (locations.chooseCloudFolder ? "Choose a folder in iCloud Drive" : "Show the shared KSH folder in iCloud Drive");
         import.setTooltip ("Open a project from Files, including iCloud Drive");
         confirmOpen = !saving && protectEdits;
@@ -445,6 +443,16 @@ namespace ksh::ui
         if (onDismiss) onDismiss (location.folder);
     }
 
+    void ProjectBrowser::editCurrentProject()
+    {
+        if (presets || !saving || currentFile == juce::File()) return;
+        editingCurrent = true;
+        setTitle ("Edit Project");
+        updateActions();
+        resized();
+        repaint();
+    }
+
     void ProjectBrowser::refreshCurrentProject()
     {
         if (isVisible() && !busy && documentEpoch != processor.getUiBridge().getDocumentEpoch())
@@ -455,34 +463,45 @@ namespace ksh::ui
     {
         paintProjectPane (g, panelBounds().toFloat());
         g.setColour (Palette::text.withAlpha (0.035f));
-        g.fillRoundedRectangle (locationGroupBounds.toFloat().reduced (0.5f, 4.0f), 7.0f);
-        const auto paintSeparator = [&] (const BrowserButton& crumb)
+        if (!formOnly())
+            g.fillRoundedRectangle (locationGroupBounds.toFloat().reduced (0.5f, 4.0f), 7.0f);
+        if (!presets)
         {
-            if (crumb.isVisible() && crumb.getX() > breadcrumbBounds.getX())
-                drawGlyph (g, Glyph::forward, juce::Rectangle<float> (12.0f, 12.0f)
-                               .withCentre ({ static_cast<float> (crumb.getX() - 6), static_cast<float> (crumb.getBounds().getCentreY()) }),
-                           Palette::muted.withAlpha (0.66f));
-        };
-        for (const auto& crumb : breadcrumbs) paintSeparator (*crumb);
-        paintSeparator (breadcrumbOverflow);
-        const auto listFrame = list.getBounds().expanded (1).toFloat();
-        paintBrowserField (g, listFrame);
-        if (list.hasKeyboardFocus (true))
-        {
-            g.setColour (Palette::accent.withAlpha (0.32f));
-            g.drawRoundedRectangle (listFrame.reduced (1.0f), 4.0f, 1.0f);
+            const auto title = formOnly() ? locationGroupBounds : panelBounds().reduced (targetSize() == browserTarget ? 14 : 28, 0)
+                .withLeft (locationGroupBounds.getRight() + 12).withY (locationGroupBounds.getY()).withHeight (locationGroupBounds.getHeight());
+            text (g, getTitle(), title.toFloat(), targetSize() == browserTarget ? 18.0f : 25.0f,
+                  Palette::text, true, juce::Justification::centredRight);
         }
-        if (entries.empty())
+        if (!formOnly())
         {
-            auto message = emptyBounds.toFloat().reduced (12.0f, 0.0f)
-                               .withSizeKeepingCentre (juce::jmax (0.0f, emptyBounds.getWidth() - 24.0f), 64.0f);
-            const auto glyph = message.removeFromTop (24.0f);
-            drawGlyph (g, showingFavorites() ? Glyph::favorite : Glyph::folder,
-                       glyph.withSizeKeepingCentre (22.0f, 22.0f), Palette::muted);
-            text (g, showingFavorites() ? "No favorites yet" : "This folder is empty",
-                  message.removeFromTop (23.0f), 16, Palette::text, true);
-            if (showingFavorites())
-                text (g, presets ? "Favorite a preset to find it here." : "Favorite a project to find it here.", message, 13, Palette::muted);
+            const auto paintSeparator = [&] (const BrowserButton& crumb)
+            {
+                if (crumb.isVisible() && crumb.getX() > breadcrumbBounds.getX())
+                    drawGlyph (g, Glyph::forward, juce::Rectangle<float> (12.0f, 12.0f)
+                                   .withCentre ({ static_cast<float> (crumb.getX() - 6), static_cast<float> (crumb.getBounds().getCentreY()) }),
+                               Palette::muted.withAlpha (0.66f));
+            };
+            for (const auto& crumb : breadcrumbs) paintSeparator (*crumb);
+            paintSeparator (breadcrumbOverflow);
+            const auto listFrame = list.getBounds().expanded (1).toFloat();
+            paintBrowserField (g, listFrame);
+            if (list.hasKeyboardFocus (true))
+            {
+                g.setColour (Palette::accent.withAlpha (0.32f));
+                g.drawRoundedRectangle (listFrame.reduced (1.0f), 4.0f, 1.0f);
+            }
+            if (entries.empty())
+            {
+                auto message = emptyBounds.toFloat().reduced (12.0f, 0.0f)
+                                   .withSizeKeepingCentre (juce::jmax (0.0f, emptyBounds.getWidth() - 24.0f), 64.0f);
+                const auto glyph = message.removeFromTop (24.0f);
+                drawGlyph (g, showingFavorites() ? Glyph::favorite : Glyph::folder,
+                           glyph.withSizeKeepingCentre (22.0f, 22.0f), Palette::muted);
+                text (g, showingFavorites() ? "No favorites yet" : "This folder is empty",
+                      message.removeFromTop (23.0f), 16, Palette::text, true);
+                if (showingFavorites())
+                    text (g, presets ? "Favorite a preset to find it here." : "Favorite a project to find it here.", message, 13, Palette::muted);
+            }
         }
         if (saving)
         {
@@ -529,10 +548,13 @@ namespace ksh::ui
         }
     }
 
-    void ProjectBrowser::setTrackArea (juce::Rectangle<int> area)
+    void ProjectBrowser::setTrackArea (juce::Rectangle<int> area, bool compactLayout)
     {
-        if (std::exchange (trackArea, area) != area)
+        if (trackArea != area || compactViewport != compactLayout)
         {
+            trackArea = area;
+            compactViewport = compactLayout;
+            if (editingCurrent && isVisible()) updateActions();
             resized();
             repaint();
         }
@@ -540,7 +562,7 @@ namespace ksh::ui
 
     int ProjectBrowser::targetSize() const
     {
-        return getWidth() < 900 || getHeight() <= 500 ? browserTarget : 64;
+        return getWidth() < 900 || getHeight() <= 500 || panelBounds().getHeight() < 404 ? browserTarget : 64;
     }
 
     void ProjectBrowser::resized()
@@ -554,18 +576,30 @@ namespace ksh::ui
             return juce::jmax (minimum, juce::GlyphArrangement::getStringWidthInt (actionFont, label) + 2 * footerArtworkInset + 16);
         };
         auto content = panelBounds().reduced (compact ? 14 : 28, compact ? 10 : 22);
+        const bool showBrowser = !formOnly();
+        for (auto* button : { &back, &forward, &home, &favorites, &newFolder })
+            button->setVisible (showBrowser);
+        cloud.setVisible (showBrowser && (locations.chooseCloudFolder || locations.cloudFolder != juce::File()));
+        list.setVisible (showBrowser);
+        if (formOnly())
+            content = content.withSizeKeepingCentre (juce::jmin (720, content.getWidth() * 9 / 10), content.getHeight());
         auto nav = content.removeFromTop (target);
-        back.setBounds (nav.removeFromLeft (target));
-        forward.setBounds (nav.removeFromLeft (target));
-        nav.removeFromLeft (gap);
-        const int locationCount = 2 + static_cast<int> (cloud.isVisible()) + static_cast<int> (import.isVisible());
-        const int maxLocationWidth = juce::jmax (target, nav.getWidth() / locationCount);
-        const int groupLeft = nav.getX();
-        home.setBounds (nav.removeFromLeft (juce::jmax (target, home.preferredWidth (maxLocationWidth))));
-        if (cloud.isVisible()) cloud.setBounds (nav.removeFromLeft (juce::jmax (target, cloud.preferredWidth (maxLocationWidth))));
-        if (import.isVisible()) import.setBounds (nav.removeFromLeft (juce::jmax (target, import.preferredWidth (maxLocationWidth))));
-        favorites.setBounds (nav.removeFromLeft (juce::jmax (target, favorites.preferredWidth (maxLocationWidth))));
-        locationGroupBounds = nav.withX (groupLeft).withWidth (nav.getX() - groupLeft);
+        locationGroupBounds = nav;
+        if (showBrowser)
+        {
+            back.setBounds (nav.removeFromLeft (target));
+            forward.setBounds (nav.removeFromLeft (target));
+            nav.removeFromLeft (gap);
+            const int locationCount = 2 + static_cast<int> (cloud.isVisible()) + static_cast<int> (import.isVisible());
+            const int titleWidth = presets ? 0 : compact ? 124 : 180;
+            const int maxLocationWidth = juce::jmax (target, (nav.getWidth() - titleWidth) / locationCount);
+            const int groupLeft = nav.getX();
+            home.setBounds (nav.removeFromLeft (juce::jmax (target, home.preferredWidth (maxLocationWidth))));
+            if (cloud.isVisible()) cloud.setBounds (nav.removeFromLeft (juce::jmax (target, cloud.preferredWidth (maxLocationWidth))));
+            if (import.isVisible()) import.setBounds (nav.removeFromLeft (juce::jmax (target, import.preferredWidth (maxLocationWidth))));
+            favorites.setBounds (nav.removeFromLeft (juce::jmax (target, favorites.preferredWidth (maxLocationWidth))));
+            locationGroupBounds = nav.withX (groupLeft).withWidth (nav.getX() - groupLeft);
+        }
         content.removeFromTop (gap);
 
         auto actions = content.removeFromBottom (target);
@@ -580,22 +614,32 @@ namespace ksh::ui
            #endif
         }
         const auto statusRow = content.removeFromBottom (compact ? 24 : 28);
-        auto contents = content.removeFromLeft (content.getWidth() * (saving ? 50 : 54) / 100);
-        content.removeFromLeft (gap);
-        auto pathBar = contents.removeFromTop (target);
-        newFolder.setBounds (pathBar.removeFromRight (newFolder.preferredWidth (144)));
-        breadcrumbBounds = pathBar.withTrimmedRight (gap);
-        layoutBreadcrumbs();
-        contents.removeFromTop (compact ? 2 : 6);
         status.setBounds (statusRow);
-        if (addingFolder)
+        juce::Rectangle<int> contents;
+        if (formOnly())
         {
-            auto addRow = contents.removeFromTop (target);
-            create.setBounds (addRow.removeFromRight (buttonWidth (create.getButtonText(), 86)));
-            folderName.setBounds (addRow.withTrimmedRight (gap));
-            contents.removeFromTop (gap / 2);
+            breadcrumbBounds = {};
+            layoutBreadcrumbs();
+            content.removeFromTop (metadataLabelHeight + metadataLabelGap);
         }
-        content.setTop (contents.getY());
+        else
+        {
+            contents = content.removeFromLeft (content.getWidth() * (saving ? 50 : 54) / 100);
+            content.removeFromLeft (gap);
+            auto pathBar = contents.removeFromTop (target);
+            newFolder.setBounds (pathBar.removeFromRight (newFolder.preferredWidth (144)));
+            breadcrumbBounds = pathBar.withTrimmedRight (gap);
+            layoutBreadcrumbs();
+            contents.removeFromTop (compact ? 2 : 6);
+            if (addingFolder)
+            {
+                auto addRow = contents.removeFromTop (browserTarget);
+                create.setBounds (addRow.removeFromRight (buttonWidth (create.getButtonText(), 86)));
+                folderName.setBounds (addRow.withTrimmedRight (gap));
+                contents.removeFromTop (gap / 2);
+            }
+            content.setTop (contents.getY());
+        }
         if (saving)
         {
             auto identity = content.removeFromTop (target);
@@ -615,8 +659,13 @@ namespace ksh::ui
         list.setBounds (contents.reduced (1));
         list.setRowHeight (juce::jmax (44, target));
         auto* viewport = list.getViewport();
-        // The tall listing rows need a smaller wheel increment than a full row.
-        viewport->setSingleStepSizes (20, list.getRowHeight() / 2);
+        // JUCE scales precise wheel deltas by the step size. Keep Mac project
+        // scrolling independent of the tall touch rows and leave presets alone.
+        int step = list.getRowHeight() / 2;
+       #if JUCE_MAC
+        if (!presets) step = 12;
+       #endif
+        viewport->setSingleStepSizes (20, step);
         viewport->setScrollBarThickness (compact ? 16 : 24);
     }
 
@@ -941,7 +990,7 @@ namespace ksh::ui
 
     void ProjectBrowser::navigate (Location destination, const juce::File& select)
     {
-        if (busy || destination.root == juce::File() || destination == location) return;
+        if (editingCurrent || busy || destination.root == juce::File() || destination == location) return;
         history[historyIndex].selection = selectedPath();
         history.resize (historyIndex + 1);
         history.push_back ({ destination, select });
@@ -969,7 +1018,7 @@ namespace ksh::ui
 
     void ProjectBrowser::goThroughHistory (int direction)
     {
-        if (busy || history.empty() || (direction < 0 ? historyIndex == 0 : historyIndex + 1 >= history.size())) return;
+        if (editingCurrent || busy || history.empty() || (direction < 0 ? historyIndex == 0 : historyIndex + 1 >= history.size())) return;
         history[historyIndex].selection = selectedPath();
         if (direction < 0) --historyIndex;
         else ++historyIndex;
@@ -1041,7 +1090,7 @@ namespace ksh::ui
         for (int i = 0; i < count; ++i) total += preferred (i);
         if (total <= area.getWidth() || count <= 2)
         {
-            const int pathWidth = juce::jlimit (0, breadcrumbs.front()->preferredPathWidth(), area.getWidth() - total);
+            const int pathWidth = juce::jmax (0, juce::jmin (breadcrumbs.front()->preferredPathWidth() - preferred (0), area.getWidth() - total));
             if (count == 2 && total > area.getWidth())
                 add (*breadcrumbs.front(), juce::jmin (preferred (0), (area.getWidth() - separator) / 2));
             else
@@ -1156,26 +1205,32 @@ namespace ksh::ui
         favorite.setTooltip (saving ? (isFavorite ? "Remove from favorites on save" : "Add to favorites on save")
                                     : (isFavorite ? "Remove from favorites" : "Add to favorites"));
         favorite.setEnabled (!busy && canFavorite);
-        back.setEnabled (!busy && historyIndex > 0);
-        forward.setEnabled (!busy && historyIndex + 1 < history.size());
-        home.setEnabled (!busy);
-        cloud.setEnabled (!busy);
-        favorites.setEnabled (!busy);
+        const bool canBrowse = !busy && !editingCurrent;
+        const auto setBrowserControl = [this, canBrowse] (juce::Component& control)
+        {
+            control.setEnabled (canBrowse);
+            control.setAlpha (editingCurrent ? 0.24f : 1.0f);
+            control.setInterceptsMouseClicks (!editingCurrent, !editingCurrent);
+        };
+        for (auto* button : { &back, &forward, &home, &cloud, &favorites, &newFolder, &breadcrumbOverflow })
+            setBrowserControl (*button);
+        for (auto& crumb : breadcrumbs)
+            setBrowserControl (*crumb);
+        if (!breadcrumbs.empty()) breadcrumbs.back()->setEnabled (false);
+        setBrowserControl (list);
+        setBrowserControl (restore);
+        back.setEnabled (canBrowse && historyIndex > 0);
+        forward.setEnabled (canBrowse && historyIndex + 1 < history.size());
         home.setToggleState (location.place == Place::local, juce::dontSendNotification);
         cloud.setToggleState (location.place == Place::cloud, juce::dontSendNotification);
         favorites.setToggleState (showingFavorites(), juce::dontSendNotification);
-        newFolder.setEnabled (!busy && !showingFavorites());
-        list.setEnabled (!busy);
-        breadcrumbOverflow.setEnabled (!busy);
-        for (size_t i = 0; i + 1 < breadcrumbs.size(); ++i)
-            breadcrumbs[i]->setEnabled (!busy);
+        newFolder.setEnabled (canBrowse && !showingFavorites());
         import.setVisible (!saving && static_cast<bool> (onImportExternal));
-        import.setEnabled (!busy);
-        restore.setVisible (!presets && saving && processor.canRestorePreviousProject());
-        restore.setEnabled (!busy);
+        import.setEnabled (canBrowse);
+        restore.setVisible (!formOnly() && !presets && saving && processor.canRestorePreviousProject());
        #if JUCE_IOS
-        share.setVisible (saving && static_cast<bool> (onShare));
-        share.setEnabled (!busy);
+        share.setVisible (!formOnly() && saving && static_cast<bool> (onShare));
+        setBrowserControl (share);
        #endif
         primary.setEnabled (!busy && (saving ? !showingFavorites() : entry != nullptr));
         cancel.setEnabled (!busy);
@@ -1195,6 +1250,7 @@ namespace ksh::ui
 
     void ProjectBrowser::setFolderEditing (bool editing)
     {
+        if (editing && editingCurrent) return;
         addingFolder = editing;
         folderName.setVisible (editing);
         create.setVisible (editing);
@@ -1253,6 +1309,7 @@ namespace ksh::ui
 
     juce::File ProjectBrowser::saveDestination() const
     {
+        if (editingCurrent) return currentFile;
         const auto value = name.getText().trim();
         if (!validComponentName (value) || location.folder == juce::File())
             return {};
@@ -1277,7 +1334,7 @@ namespace ksh::ui
     {
         if (busy || !onSubmit || (saving && showingFavorites())) return;
         busy = true;
-        const Details details { destination.getFileNameWithoutExtension(), author.getText().trim(), description.getText().trim() };
+        const Details details { editingCurrent ? name.getText().trim() : destination.getFileNameWithoutExtension(), author.getText().trim(), description.getText().trim() };
        #if JUCE_IOS
         if (saving && isShowing()) grabKeyboardFocus();
        #endif

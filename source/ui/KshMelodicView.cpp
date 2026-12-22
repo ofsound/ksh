@@ -283,6 +283,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         dial.configure (spec.dial, spec.label);
         if (i >= bottomDials)
         {
+            dial.linearWheel = true;
             dial.formatValue = [stage = spec.value] (int value)
             {
                 if (stage == Patch::sustain)

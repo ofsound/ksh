@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cmath>
 #include <string>
+#include <memory>
+#include <vector>
 
 namespace ksh
 {
@@ -391,6 +393,37 @@ struct TrackSound
     }
 };
 
+struct SampleWaveform
+{
+    std::vector<float> samples;
+    double sampleRate = 0;
+};
+
+// One portable replacement per track. Sample locks can still select the other factory hits.
+struct UserSample
+{
+    static constexpr size_t maxFrames = 192000;
+    struct Audio : SampleWaveform
+    {
+        std::string pcm;
+        uint64_t identity = 0;
+    };
+    int module = 0, slot = 0;
+    std::string name;
+    std::shared_ptr<const Audio> audio;
+
+    bool matches (const TrackSound& patch) const
+    {
+        return audio && module == patch.selected && slot == patch.current().sampleIndex;
+    }
+    bool operator== (const UserSample& other) const
+    {
+        return module == other.module && slot == other.slot && name == other.name
+            && (audio == other.audio || (audio && other.audio && static_cast<int> (audio->sampleRate) == static_cast<int> (other.audio->sampleRate) && audio->pcm == other.audio->pcm));
+    }
+    static std::shared_ptr<const Audio> decode (int rate, const std::string& pcm);
+};
+
 struct Channel
 {
     std::string label;
@@ -401,6 +434,7 @@ struct Channel
     PlaybackMode playbackMode = PlaybackMode::normal;
     bool controller = false;
     TrackSound sound {};
+    UserSample userSample;
     int ccNumber = 1;
     int ccChannel = Constants::defaultMidiChannel;
 

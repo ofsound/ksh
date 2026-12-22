@@ -29,8 +29,9 @@ namespace ksh::ui
         void open (juce::File root, juce::File current, std::optional<Details>, ListProjects, Submit,
                    std::function<void()> importExternal = {}, bool confirmOpen = false, ReadDetails = {}, juce::File lastFolder = {},
                    StorageLocations = { {}, {}, {}, false });
+        void editCurrentProject();
         void dismiss();
-        void setTrackArea (juce::Rectangle<int>);
+        void setTrackArea (juce::Rectangle<int>, bool compactLayout = false);
         void refreshCurrentProject();
         std::function<void (const juce::File&)> onDismiss;
         std::function<void()> onRestore;
@@ -160,6 +161,9 @@ namespace ksh::ui
         uint64_t previewRequest = 0, documentEpoch = 0;
         std::optional<bool> saveFavorite;
         int targetSize() const;
+        bool compactViewport = false;
+        bool editingCurrent = false;
+        bool formOnly() const { return editingCurrent && compactViewport; }
         bool saving = false, confirmOpen = false, addingFolder = false, busy = false;
         bool showingFavorites() const { return location.place == Place::favorites; }
         ProjectList list { *this };

@@ -203,126 +203,6 @@ namespace ksh::ui
             }
         };
 
-        class SettingsMenuItem final : public juce::PopupMenu::CustomComponent
-        {
-        public:
-            SettingsMenuItem (const juce::String& label, std::optional<bool> checked, std::function<void()> action = {})
-                : CustomComponent (false), button (label)
-            {
-                button.setClickingTogglesState (checked.has_value());
-                button.setToggleState (checked.value_or (false), juce::dontSendNotification);
-                if (action)
-                    button.onClick = std::move (action);
-                else
-                    button.onClick = [this] { triggerMenuItem(); };
-                addAndMakeVisible (button);
-            }
-
-            void focusButton()
-            {
-                if (auto* popup = juce::Component::getCurrentlyModalComponent(); popup != nullptr && popup->isParentOf (&button))
-                {
-                    popup->setFocusContainerType (juce::Component::FocusContainerType::keyboardFocusContainer);
-                    if (button.isShowing())
-                        button.grabKeyboardFocus();
-                }
-            }
-
-        private:
-            class MenuButton final : public juce::TextButton
-            {
-                static constexpr int padding = popupMenuItemPadding, checkboxSize = 16, checkboxGap = 10;
-
-            public:
-                using juce::TextButton::TextButton;
-
-                int idealWidth() const
-                {
-                    return juce::GlyphArrangement::getStringWidthInt (font (labelFontSize), getButtonText())
-                        + 2 * padding + (getClickingTogglesState() ? checkboxSize + checkboxGap : 0);
-                }
-
-                void paintButton (juce::Graphics& g, bool hovered, bool down) override
-                {
-                    const auto bounds = getLocalBounds().toFloat();
-                    const bool checked = getToggleState();
-                    const bool toggle = getClickingTogglesState();
-                    const bool highlight = isEnabled() && (hovered || down);
-                    auto content = bounds.reduced (static_cast<float> (padding), 0.0f);
-                    if (toggle)
-                    {
-                        const auto box = content.removeFromLeft (checkboxSize).withSizeKeepingCentre (checkboxSize, checkboxSize);
-                        content.removeFromLeft (checkboxGap);
-                        if (checked)
-                        {
-                            const auto fill = highlight ? Palette::accent.brighter (0.15f) : Palette::accent;
-                            g.setColour (fill);
-                            g.fillRoundedRectangle (box, 3.0f);
-                            juce::Path tick;
-                            tick.startNewSubPath (box.getX() + 4.0f, box.getCentreY());
-                            tick.lineTo (box.getX() + 7.0f, box.getCentreY() + 3.0f);
-                            tick.lineTo (box.getRight() - 3.0f, box.getCentreY() - 3.0f);
-                            g.setColour (fill.contrasting());
-                            g.strokePath (tick, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                        }
-                        g.setColour (highlight ? Palette::text : checked ? Palette::accent : Palette::muted.withAlpha (0.75f));
-                        g.drawRoundedRectangle (box.reduced (0.5f), 2.5f, 1.0f);
-                    }
-                    const auto labelColour = checked ? Palette::white : toggle ? Palette::muted : Palette::text;
-                    const auto ink = !isEnabled() ? Palette::faint
-                        : highlight ? labelColour.interpolatedWith (Palette::white, 0.45f) : labelColour;
-                    ksh::ui::text (g, getButtonText(), content, labelFontSize,
-                                   ink, false, juce::Justification::centredLeft);
-                    if (showKeyboardFocus && hasKeyboardFocus (false))
-                    {
-                        g.setColour (Palette::muted.withAlpha (0.7f));
-                        g.drawRoundedRectangle (bounds.reduced (6.5f, 1.5f), 4.0f, 1.0f);
-                    }
-                }
-
-                void focusGained (FocusChangeType cause) override
-                {
-                    showKeyboardFocus = cause == focusChangedByTabKey;
-                    juce::TextButton::focusGained (cause);
-                }
-
-                void mouseDown (const juce::MouseEvent& event) override
-                {
-                    if (std::exchange (showKeyboardFocus, false))
-                        repaint();
-                    juce::TextButton::mouseDown (event);
-                }
-
-                bool keyPressed (const juce::KeyPress& key) override
-                {
-                    if (key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::downKey))
-                    {
-                        moveKeyboardFocusToSibling (key.isKeyCode (juce::KeyPress::downKey));
-                        return true;
-                    }
-                    if (key.isKeyCode (juce::KeyPress::spaceKey))
-                    {
-                        triggerClick();
-                        return true;
-                    }
-                    return juce::TextButton::keyPressed (key);
-                }
-
-            private:
-                bool showKeyboardFocus = false;
-            };
-
-            void getIdealSize (int& width, int& height) override
-            {
-                width = button.idealWidth();
-                height = 44;
-            }
-
-            void resized() override { button.setBounds (getLocalBounds()); }
-
-            MenuButton button;
-        };
-
         void paintControlGroup (juce::Graphics& g, juce::Rectangle<float> bounds, const juce::String& title, float horizontalPadding = 8.0f)
         {
             g.setColour (Palette::border.withAlpha (0.65f));
@@ -470,6 +350,7 @@ namespace ksh::ui
         songView.onVisibility = [this] { syncViewButtons(); };
         songMenu.onClick = songToggle.onClick = [this]
         {
+            showSettingsView (false);
             if (layout.compact) showPanel (Panel::none);
             grid.finishVelocityDrawing();
             noteChooser.dismiss();
@@ -484,6 +365,7 @@ namespace ksh::ui
         gridToggle.setToggleable (true);
         gridToggle.onClick = [this]
         {
+            showSettingsView (false);
             songView.setVisible (false);
             noteChooser.dismiss();
             melodicView.setVisible (false);
@@ -494,6 +376,7 @@ namespace ksh::ui
         melodicButton.setTitle ("Melodic");
         melodicButton.onClick = [this]
         {
+            showSettingsView (false);
             if (!controller.processor.hasSoundOutput()) return;
             grid.finishVelocityDrawing();
             if (layout.compact) showPanel (Panel::none);
@@ -508,6 +391,7 @@ namespace ksh::ui
         melodicToggle.setToggleable (true);
         melodicToggle.onClick = [this]
         {
+            showSettingsView (false);
             if (!melodicView.isVisible())
                 melodicButton.onClick();
         };
@@ -572,6 +456,7 @@ namespace ksh::ui
         moduleToggle.setToggleable (true);
         moduleToggle.onClick = [this]
         {
+            showSettingsView (false);
             melodicView.setVisible (false);
             if (moduleView.isVisible())
             {
@@ -902,7 +787,12 @@ namespace ksh::ui
             button.onClick = [this, i] { controller.commit(); if (projectAction) projectAction (i); };
         }
         addAndMakeVisible (projectHeader);
-        projectHeader.onClick = projectButtons[5].onClick;
+        projectHeader.onClick = [this]
+        {
+            projectButtons[5].onClick();
+            if (projectBrowser.isVisible())
+                projectBrowser.editCurrentProject();
+        };
         addChildComponent (projectBrowser);
         projectBrowser.onDismiss = [this] (const juce::File& folder)
         {
@@ -1279,7 +1169,7 @@ namespace ksh::ui
         settings.setTitle ("Settings");
         settings.setTooltip ("Settings");
         settings.getProperties().set ("icon", "gear");
-        settings.onClick = [this] { settingsMenu(); };
+        setupSettingsView();
         dc.setTitle ("Channel colors");
         settings.getProperties().set ("footerControl", true);
         addAndMakeVisible (zoomSelection);
@@ -1483,6 +1373,7 @@ namespace ksh::ui
         controller.processor.takeSoundActivity (static_cast<size_t> (ch));
         noteChooserChannel = ch;
         auto& sound = noteChooser.soundPanel;
+        sound.sampleTrack = ch;
         for (auto& dial : sound.dials)
             moduleView.bindPreview (dial, static_cast<size_t> (ch), dial.control);
         for (auto* dial : { &sound.filterEG, &sound.delaySync })
@@ -1620,7 +1511,7 @@ namespace ksh::ui
 
     bool NativeEditor::toggleGridZoom()
     {
-        if (!grid.isVisible() || jamTarget || isProjectDialogOpen() || noteChooser.isVisible() || tempoOpen
+        if (!grid.isVisible() || settingsView.isVisible() || jamTarget || isProjectDialogOpen() || noteChooser.isVisible() || tempoOpen
             || patternPicker.isVisible() || stepPagerOverlay.isVisible() || gridLengthOverlay.isVisible()
             || (layout.compact && (panel != Panel::none || showingPhoneChannelSettings())) || !gridViewport.toggleZoom())
             return false;
@@ -1646,7 +1537,7 @@ namespace ksh::ui
     void NativeEditor::syncGridZoomButton()
     {
         const bool zoomed = gridViewport.isZoomed();
-        const bool enabled = gridViewport.canZoom() && !jamTarget;
+        const bool enabled = !settingsView.isVisible() && gridViewport.canZoom() && !jamTarget;
         zoomSelection.setEnabled (enabled);
         zoomSelection.setToggleState (zoomed, juce::dontSendNotification);
         const juce::String action = zoomed ? "Zoom Out" : "Zoom to Selection";
@@ -1787,6 +1678,7 @@ namespace ksh::ui
             : "Record MIDI, pads, or " + padShortcutKeys + (layout.usesTouchInspector() ? "" : ". Press R to arm or disarm."));
         syncMidiOutput();
         midiOutput.setVisible (false); // Compact menus place their own MIDI tab.
+        if (layout.compact) showSettingsView (false);
         settings.setVisible (!layout.compact);
         const bool hasModules = controller.processor.hasSoundOutput()
             && (p.melodic.enabled || std::any_of (p.channels.begin(), p.channels.begin() + p.channelCount, [] (const auto& track) { return track.sound.enabled; }));
@@ -1798,6 +1690,7 @@ namespace ksh::ui
         songToggle.setVisible (layout.hasFooter());
         if (songView.isVisible()) songView.sync();
         melodicToggle.setVisible (showMelodic);
+        if (settingsView.isVisible()) syncSettingsView();
         moduleToggle.setVisible (showModules);
         if (!hasModules)
             moduleView.setVisible (false);
@@ -1937,7 +1830,7 @@ namespace ksh::ui
             {
                 // Undo and redo can restore a different patch on the same Sound track.
                 const auto& track = p.channels[static_cast<size_t> (noteChooserChannel)];
-                if (track.sound != noteChooserOriginal.sound)
+                if (track.sound != noteChooserOriginal.sound || track.userSample != noteChooserOriginal.userSample)
                 {
                     noteChooserOriginal = track;
                     noteChooser.setTrackOutput (track);
@@ -1999,32 +1892,30 @@ namespace ksh::ui
     }
     void NativeEditor::syncViewButtons()
     {
-        songToggle.setToggleState (songView.isVisible(), juce::dontSendNotification);
+        const bool editingSettings = settingsView.isVisible();
+        settings.setToggleState (editingSettings, juce::dontSendNotification);
+        songToggle.setToggleState (!editingSettings && songView.isVisible(), juce::dontSendNotification);
         const bool melodic = melodicView.isVisible();
-        melodicToggle.setToggleState (melodic, juce::dontSendNotification);
-        moduleToggle.setToggleState (!melodic && moduleView.isVisible(), juce::dontSendNotification);
-        gridToggle.setToggleState (!songView.isVisible() && !melodic && !moduleView.isVisible(), juce::dontSendNotification);
+        melodicToggle.setToggleState (!editingSettings && melodic, juce::dontSendNotification);
+        moduleToggle.setToggleState (!editingSettings && !melodic && moduleView.isVisible(), juce::dontSendNotification);
+        gridToggle.setToggleState (!editingSettings && !songView.isVisible() && !melodic && !moduleView.isVisible(), juce::dontSendNotification);
     }
 
     void NativeEditor::resized()
     {
         const auto content = getLocalBounds().withTrimmedBottom (layout.hasFooter() ? Layout::footerHeight : 0);
         melodicView.setBackVisible (!layout.hasFooter());
-        const auto soundArea = content.withTrimmedLeft (layout.compactPatternRailWidth()).withTrimmedTop (layout.compact ? layout.compactHeaderBottom() : Layout::headerHeight);
-        melodicView.setBounds (soundArea);
-        moduleView.setBounds (soundArea);
-        songView.setBounds (soundArea);
+        const auto moduleArea = content.withTrimmedLeft (layout.compactPatternRailWidth()).withTrimmedTop (layout.compact ? layout.compactHeaderBottom() : Layout::headerHeight);
+        melodicView.setBounds (moduleArea);
+        moduleView.setBounds (moduleArea);
+        songView.setBounds (moduleArea);
+        if (!layout.compact) settingsView.setBounds (moduleArea);
         laidOut = { layout, getLocalBounds() };
         preview.setImmediateCycleTaps (layout.compact || layout.touchTracks);
         if (!layout.phoneTrackControls)
             noteChooser.setBounds (getLocalBounds());
-        const float projectTop = layout.compact ? layout.gridY() : layout.toolbarY();
-        const auto projectArea = layout.phoneTrackControls ? getLocalBounds()
-            : getLocalBounds().withTop (juce::roundToInt (projectTop)).withBottom (juce::roundToInt (layout.previewY()));
-        // Short projects still need room for the browser's touch targets and save form.
-        const int browserBottom = layout.compact ? projectArea.getBottom()
-            : juce::jmin (getHeight(), juce::jmax (projectArea.getBottom(), projectArea.getY() + 404));
-        projectBrowser.setTrackArea (projectArea.withBottom (browserBottom));
+        const auto projectArea = layout.phoneTrackControls ? getLocalBounds() : moduleArea;
+        projectBrowser.setTrackArea (projectArea, layout.compact || layout.phoneTrackControls);
         projectBrowser.setBounds (getLocalBounds());
         discardChanges.setBounds (projectArea);
         constexpr int target = Layout::touchTarget;
@@ -2401,7 +2292,7 @@ namespace ksh::ui
             if (event.originalComponent == getParentComponent()) projectBrowser.dismiss();
             return;
         }
-        if (melodicView.isVisible() && melodicView.browsing()) return;
+        if (!settingsView.isVisible() && melodicView.isVisible() && melodicView.browsing()) return;
         if (tempoOpen && event.originalComponent != this && !isParentOf (event.originalComponent))
         {
             setTempoOpen (false);
@@ -2425,7 +2316,7 @@ namespace ksh::ui
             preview.commitPendingCycleEdit();
         if (event.originalComponent != &grid)
             grid.finishVelocityDrawing();
-        if (showingCompactPadPreview() || event.originalComponent == &stepPagerOverlay || (layout.phoneTrackControls && patternPicker.isVisible())
+        if (settingsView.isVisible() || showingCompactPadPreview() || event.originalComponent == &stepPagerOverlay || (layout.phoneTrackControls && patternPicker.isVisible())
             || grid.handleCellPopupMouseDown (event.originalComponent)
             || !event.mods.isLeftButtonDown() || controller.selected.none()
             || discardChanges.isVisible())
@@ -2515,7 +2406,7 @@ namespace ksh::ui
             return true;
         if (grid.choicePanel.isVisible())
             return grid.choicePanel.keyPressed (key);
-        if (melodicView.isVisible() && melodicView.browsing())
+        if (!settingsView.isVisible() && melodicView.isVisible() && melodicView.browsing())
             return melodicView.keyPressed (key);
         if (projectBrowser.isVisible())
             return projectBrowser.keyPressed (key);
@@ -2535,6 +2426,16 @@ namespace ksh::ui
                     button->onClick();
                     return true;
                 }
+        }
+        if (settingsView.isVisible())
+        {
+            if (key == juce::KeyPress::escapeKey)
+                showSettingsView (false);
+            else if (layout.standalone && key == juce::KeyPress::spaceKey)
+                controller.command ("standalone_transport_playing", { !controller.processor.isStandaloneTransportPlaying() });
+            else
+                return false;
+            return true;
         }
         if (key.getModifiers().isCommandDown() && key.isKeyCode ('Z'))
         {
@@ -2766,6 +2667,8 @@ namespace ksh::ui
             activeLayer.toBehind (&moduleView);
         else if (!layout.compact && melodicView.isVisible())
             activeLayer.toBehind (&melodicView);
+        else if (settingsView.isVisible())
+            activeLayer.toBehind (&settingsView);
         else
             activeLayer.toFront (false);
         velocityLayer.setTitle ("Velocity editing layer");
@@ -2784,7 +2687,7 @@ namespace ksh::ui
         const bool wasOptionDown = std::exchange (lastOptionDown, mods.isAltDown());
         const bool optionAlone = !mods.isShiftDown() && !mods.isCtrlDown() && !mods.isCommandDown() && !mods.isAnyMouseButtonDown();
         if (!optionAlone || !controller.keyboardModifiersEnabled || controller.layer != Layer::chance
-            || !hasKeyboardFocus (true) || isProjectDialogOpen() || noteChooser.isVisible() || textFocused())
+            || !hasKeyboardFocus (true) || isProjectDialogOpen() || settingsView.isVisible() || noteChooser.isVisible() || textFocused())
             optionTapStarted.reset();
         else if (mods.isAltDown() && !wasOptionDown)
             optionTapStarted = juce::Time::getMillisecondCounterHiRes();
@@ -2842,108 +2745,151 @@ namespace ksh::ui
         });
     }
 
-    void NativeEditor::settingsMenu()
+    void NativeEditor::setupSettingsView()
     {
-        enum Item { keepOpen = 1, tracks, tall, wide, zen, audioMidi, melodic, midiRouting };
-        juce::PopupMenu menu;
-        menu.setLookAndFeel (&look);
-        const juce::Component::SafePointer<NativeEditor> safe (this);
-        const auto addItem = [&menu] (int id, const juce::String& label, std::optional<bool> checked, std::function<void()> action = {})
+        addChildComponent (settingsView);
+        settingsView.setWantsKeyboardFocus (true);
+        settings.setToggleable (true);
+        settings.onClick = [this] { showSettingsView (!settingsView.isVisible()); };
+        settingsView.close.onClick = [this] { showSettingsView (false); };
+        settingsView.expanded.onClick = show16Tracks.onClick;
+        settingsView.reverse.onClick = trackOrder.onClick;
+        settingsView.values.onClick = cellDisplay.onClick;
+        settingsView.channelColors.onClick = [this]
         {
-            auto item = std::make_unique<SettingsMenuItem> (label, checked, std::move (action));
-            auto* result = item.get();
-            menu.addCustomItem (id, std::move (item), nullptr, label);
-            return result;
+            dc.onClick();
+            // The preview swatches are painted outside the switch bounds.
+            settingsView.channelColors.getParentComponent()->repaint();
         };
-        SettingsMenuItem* first = nullptr;
-        if (!layout.touchTracks && !layout.settingsInHeader)
-            first = addItem (keepOpen, "Show tooltips", footerHelp.isHelpEnabled(), [safe]
-            {
-                if (safe == nullptr)
-                    return;
-                auto& help = safe->footerHelp;
-                help.setHelpEnabled (!help.isHelpEnabled());
-                help.refresh();
-                safe->uiPreferences->setValue ("footerTooltips", help.isHelpEnabled());
-                safe->uiPreferences->saveIfNeeded();
-            });
-        const auto addToggle = [&] (juce::TextButton NativeEditor::* control, const juce::String& label, bool checked)
+        settingsView.shortcuts.onClick = modifierToggle.onClick;
+        settingsView.wheel.onClick = flipScrollwheel.onClick;
+        settingsView.lock.onClick = [this]
         {
-            auto* item = addItem (keepOpen, label, checked, [safe, control]
-            {
-                if (auto* editor = safe.getComponent())
-                    (editor->*control).onClick();
-            });
-            if (first == nullptr)
-                first = item;
+            lockScale.onClick();
+            syncSettingsView();
         };
-        if (!layout.touchTracks)
-            addToggle (&NativeEditor::flipScrollwheel, flipScrollwheel.getTitle(), look.flipScrollwheelDirection);
-        if (!layout.usesTouchInspector())
-            addToggle (&NativeEditor::modifierToggle, modifierToggle.getButtonText(), controller.keyboardModifiersEnabled);
-        if (first != nullptr)
-            menu.addSeparator();
-        addToggle (&NativeEditor::trackOrder, trackOrder.getTitle(), layout.reverseTracks);
-        addToggle (&NativeEditor::cellDisplay, cellDisplay.getTitle(), !controller.graphicalCellValues);
-        addItem (tracks, show16Tracks.getTitle(), show16Tracks.getToggleState());
+        settingsView.tips.onClick = [this]
+        {
+            uiPreferences->setValue ("footerTooltips", !footerHelp.isHelpEnabled());
+            uiPreferences->saveIfNeeded();
+            sync();
+            footerHelp.refresh();
+        };
        #if JUCE_MAC
-        if (tallModeAvailable())
-            addItem (tall, "Tall Mode", layout.tallMode);
-        if (windowModesAvailable())
-            addItem (wide, "Wide Mode", layout.wideMode);
+        settingsView.tall.onClick = [this] { setTallMode (!layout.tallMode); };
+        settingsView.wide.onClick = [this] { setWideMode (!layout.wideMode); };
        #endif
-       #if !JUCE_IOS
-        if (layout.standalone && zenModeChanged)
-            addItem (zen, "Zen mode", zenMode);
-       #endif
-        menu.addSeparator();
-        addToggle (&NativeEditor::dc, dc.getTitle(), controller.drumColors);
-        menu.addSubMenu ("Colors", colorPresetMenu());
-        if (controller.processor.hasSoundOutput() && !melodicToggle.isVisible())
-            addItem (melodic, "Melodic", controller.state.playback.melodic.enabled);
-        menu.addSeparator();
-        addToggle (&NativeEditor::lockScale, lockScale.getTitle(), controller.processor.isScaleLocked());
-        juce::PopupMenu recording;
-        addRecordingSettings (recording);
-        menu.addSubMenu ("Recording Settings", std::move (recording));
-        if (layout.standalone && controller.processor.standaloneMidiMenuItems)
-            menu.addSubMenu ("MIDI", controller.processor.standaloneMidiMenuItems (settings));
-        else if (layout.standalone && controller.processor.showStandaloneMidiOutputMenu)
-            addItem (midiRouting, "MIDI", std::nullopt);
-        if (layout.standalone && controller.processor.showStandaloneAudioSettings)
-            addItem (audioMidi, "Audio/MIDI Settings", std::nullopt);
-        auto options = footerMenuOptions (settings);
-        if (layout.settingsInHeader)
-            options = options.withPreferredPopupDirection (juce::PopupMenu::Options::PopupDirection::downwards);
-        showAnchoredPopup (menu, options, [safe] (int result)
+        settingsView.zen.onClick = [this]
         {
-            if (safe == nullptr)
-                return;
-            if (result == melodic)
+            if (zenModeChanged) zenModeChanged (!zenMode);
+            settingsView.zen.setToggleState (zenMode, juce::dontSendNotification);
+        };
+        settingsView.melodic.onClick = melodicButton.onClick;
+        settingsView.openColors.onClick = [this]
+        {
+            auto menu = colorPresetFiles();
+            menu.setLookAndFeel (&look);
+            showAnchoredPopup (menu, editorPopupOptions (settingsView.openColors), [] (int) {}, layout.touchTracks);
+        };
+        settingsView.saveColors.onClick = [this] { saveColorPreset(); };
+        settingsView.midi.onClick = [this]
+        {
+            auto& processor = controller.processor;
+            if (processor.standaloneMidiMenuItems)
             {
-                safe->melodicButton.onClick();
-                return;
+                auto menu = processor.standaloneMidiMenuItems (settingsView.midi);
+                menu.setLookAndFeel (&look);
+                showAnchoredPopup (menu, editorPopupOptions (settingsView.midi), [] (int) {}, layout.touchTracks);
             }
-            if (result == tracks)
+            else if (processor.showStandaloneMidiOutputMenu)
+                processor.showStandaloneMidiOutputMenu (settingsView.midi);
+        };
+        settingsView.audio.onClick = [this]
+        {
+            if (controller.processor.showStandaloneAudioSettings)
+                controller.processor.showStandaloneAudioSettings();
+        };
+        for (size_t i = 0; i < settingsView.quantize.size(); ++i)
+            settingsView.quantize[i].onClick = [this, i]
             {
-                safe->show16Tracks.onClick();
-                safe->settingsMenu();
-                return;
-            }
-           #if JUCE_MAC
-            if (result == tall)
-                safe->setTallMode (!safe->layout.tallMode);
-            else if (result == wide)
-                safe->setWideMode (!safe->layout.wideMode);
-           #endif
-            if (result == zen && safe->zenModeChanged)
-                safe->zenModeChanged (!safe->zenMode);
-            else if (result == midiRouting && safe->controller.processor.showStandaloneMidiOutputMenu)
-                safe->controller.processor.showStandaloneMidiOutputMenu (safe->settings);
-            else if (result == audioMidi && safe->controller.processor.showStandaloneAudioSettings)
-                safe->controller.processor.showStandaloneAudioSettings();
-        }, layout.touchTracks);
-        first->focusButton();
+                controller.processor.setPatternRecordingQuantizeStrength (static_cast<int> (i) * 25);
+                syncSettingsView();
+            };
+        settingsView.offset.onChange = [this] (int value)
+        {
+            controller.processor.setPatternRecordingOffsetMs (value);
+            syncSettingsView();
+        };
+        settingsView.earlier.onClick = [this] { settingsView.offset.onChange (controller.processor.getPatternRecordingOffsetMs() - 1); };
+        settingsView.later.onClick = [this] { settingsView.offset.onChange (controller.processor.getPatternRecordingOffsetMs() + 1); };
+    }
+
+    void NativeEditor::showSettingsView (bool open)
+    {
+        if (open == settingsView.isVisible()) return;
+        if (open)
+        {
+            grid.finishVelocityDrawing();
+            cancelCompactGestures();
+            preview.closeStepPopup();
+            noteChooser.dismiss();
+            setScaleRange ({});
+            syncSettingsView();
+        }
+        else
+            settingsView.offset.cancelGesture();
+        settingsView.setVisible (open);
+        syncViewButtons();
+        syncGridZoomButton();
+        if (open)
+        {
+            syncMidiOutput();
+            settingsView.toFront (true);
+            if (settingsView.isShowing()) settingsView.grabKeyboardFocus();
+        }
+        else if (isShowing())
+            grabKeyboardFocus();
+    }
+
+    void NativeEditor::syncSettingsView()
+    {
+        auto& view = settingsView;
+        auto& processor = controller.processor;
+        const auto check = [] (juce::Button& button, bool active, bool available = true)
+        {
+            button.setVisible (available);
+            button.setToggleState (active, juce::dontSendNotification);
+        };
+        check (view.expanded, show16Tracks.getToggleState());
+        check (view.reverse, layout.reverseTracks);
+        check (view.values, !controller.graphicalCellValues);
+        check (view.lock, processor.isScaleLocked());
+        check (view.channelColors, controller.drumColors);
+        check (view.shortcuts, controller.keyboardModifiersEnabled, !layout.usesTouchInspector());
+        check (view.wheel, look.flipScrollwheelDirection, !layout.touchTracks);
+        check (view.tips, footerHelp.isHelpEnabled(), !layout.touchTracks && !layout.settingsInHeader);
+       #if JUCE_MAC
+        check (view.tall, layout.tallMode, tallModeAvailable());
+        check (view.wide, layout.wideMode, windowModesAvailable());
+       #else
+        view.tall.setVisible (false);
+        view.wide.setVisible (false);
+       #endif
+       #if JUCE_IOS
+        view.zen.setVisible (false);
+       #else
+        check (view.zen, zenMode, layout.standalone && zenModeChanged);
+       #endif
+        view.melodic.setVisible (processor.hasSoundOutput() && !melodicToggle.isVisible());
+        view.midi.setVisible (layout.standalone && (processor.standaloneMidiMenuItems || processor.showStandaloneMidiOutputMenu));
+        view.audio.setVisible (layout.standalone && processor.showStandaloneAudioSettings);
+        for (size_t i = 0; i < view.quantize.size(); ++i)
+            check (view.quantize[i], processor.getPatternRecordingQuantizeStrength() == static_cast<int> (i) * 25);
+        const int offset = processor.getPatternRecordingOffsetMs();
+        view.offset.setValue (offset);
+        view.earlier.setEnabled (offset > view.offset.minimum);
+        view.later.setEnabled (offset < view.offset.maximum);
+        view.layoutSections();
     }
 
     void NativeEditor::toggleKeyboardModifiers()
@@ -2998,7 +2944,7 @@ namespace ksh::ui
         showAnchoredPopup (menu, editorPopupOptions (recordOptions), [] (int) {}, layout.phoneTrackControls);
     }
 
-    juce::PopupMenu NativeEditor::colorPresetMenu()
+    juce::PopupMenu NativeEditor::colorPresetFiles()
     {
         const juce::Component::SafePointer<NativeEditor> safe (this);
        #if JUCE_IOS
@@ -3014,7 +2960,7 @@ namespace ksh::ui
         const bool cloudAvailable = cloudRoot != juce::File();
         const auto files = [&] (bool cloud) { return ColorPresetLibrary (cloud ? cloudRoot : ColorPresetLibrary::defaultDirectory()).files(); };
        #endif
-        juce::PopupMenu presets, open;
+        juce::PopupMenu open;
         for (const bool cloud : { false, true })
         {
             if (cloud && !cloudAvailable)
@@ -3030,18 +2976,19 @@ namespace ksh::ui
                         safe->openColorPreset (scheme);
                 });
         }
-        presets.addSubMenu ("Open", std::move (open));
+        return open;
+    }
+
+    void NativeEditor::showColorPresets()
+    {
+        const juce::Component::SafePointer<NativeEditor> safe (this);
+        juce::PopupMenu presets;
+        presets.addSubMenu ("Open", colorPresetFiles());
         presets.addItem ("Save As...", [safe]
             {
                 if (safe != nullptr)
                     safe->saveColorPreset();
             });
-        return presets;
-    }
-
-    void NativeEditor::showColorPresets()
-    {
-        auto presets = colorPresetMenu();
         presets.setLookAndFeel (&look);
         showAnchoredPopup (presets, editorPopupOptions (colorPresets), [] (int) {}, true);
     }
@@ -3217,7 +3164,7 @@ namespace ksh::ui
         // A focused control can consume these keys before they bubble to the editor.
         juce::Component* target = nullptr;
         const bool soundControl = layout.standalone && focused != nullptr
-            && (songView.isParentOf (focused) || focused == &songToggle || melodicView.isParentOf (focused) || moduleView.isParentOf (focused) || noteChooser.isParentOf (focused) || focused == &moduleToggle || focused == &melodicToggle);
+            && (settingsView.isParentOf (focused) || focused == &settings || songView.isParentOf (focused) || focused == &songToggle || melodicView.isParentOf (focused) || moduleView.isParentOf (focused) || noteChooser.isParentOf (focused) || focused == &moduleToggle || focused == &melodicToggle);
         if (jamTarget || jamPlayback != JamPlayback::stopped || heldJamStopKey || soundControl)
         {
             auto* root = getTopLevelComponent();
@@ -3262,7 +3209,7 @@ namespace ksh::ui
         if (handleJamStopKey (key))
             return true;
         return layout.standalone && key == juce::KeyPress::spaceKey
-            && (songView.isVisible() || noteChooser.isVisible() || moduleView.isVisible() || melodicView.isVisible()) && keyPressed (key);
+            && (settingsView.isVisible() || songView.isVisible() || noteChooser.isVisible() || moduleView.isVisible() || melodicView.isVisible()) && keyPressed (key);
     }
 
     bool NativeEditor::keyStateChanged (bool down, juce::Component*)
@@ -3614,6 +3561,8 @@ namespace ksh::ui
         const auto outputName = controller.processor.standaloneMidiOutputName ? controller.processor.standaloneMidiOutputName() : juce::String();
         if (!layout.compact)
         {
+            if (settingsView.isVisible())
+                settingsView.midi.setButtonText (outputName.isEmpty() ? "Choose MIDI output" : outputName);
             settings.setTooltip (outputName.isEmpty() ? "Settings" : juce::String::fromUTF8 ("Settings • MIDI out: ") + outputName);
             return;
         }

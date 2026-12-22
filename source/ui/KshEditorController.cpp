@@ -97,6 +97,7 @@ namespace ksh::ui
                 visit (t.note, x.note, y.note);
                 visit (t.controller, x.controller, y.controller);
                 visit (t.sound, x.sound, y.sound);
+                visit (t.userSample, x.userSample, y.userSample);
                 visit (t.ccNumber, x.ccNumber, y.ccNumber);
                 visit (t.ccChannel, x.ccChannel, y.ccChannel);
                 visit (t.lock, x.lock, y.lock);
@@ -534,6 +535,19 @@ namespace ksh::ui
         if (!edits.armed)
             commitRecordingEdits();
     }
+    bool EditorController::useSample (int track, uint64_t documentEpoch, const UserSample& sample)
+    {
+        finishWheelEdit();
+        if (transaction || processor.getUiBridge().getDocumentEpoch() != documentEpoch) return false;
+        collectRecordingEdits();
+        begin (sample.audio ? "Use sample" : "Restore built-in sample");
+        const bool applied = processor.setTrackSample (track, documentEpoch, sample, false);
+        processor.copyEditorDocument (documents->lastOwn);
+        reloadState();
+        commit();
+        return applied;
+    }
+
     void EditorController::command (std::string_view selector, const nlohmann::json& args, const juce::String& label)
     {
         finishWheelEdit();
@@ -549,7 +563,10 @@ namespace ksh::ui
             rebaseExternal();
         if (transaction)
             processor.copyEditorDocument (documents->lastOwn);
-        refresh();
+        // wheelEdit notifies the editor after the complete adjustment.
+        reloadState();
+        if (!applyingWheel)
+            notify();
         if (single)
             commit();
     }

@@ -208,6 +208,7 @@ namespace ksh::ui
 
         void setTrackOutput (const Channel& track)
         {
+            soundPanel.userSample = track.userSample;
             sound = track.sound;
             soundMode.setVisible (audioAvailable || sound.enabled);
             soundMode.setEnabled (audioAvailable);

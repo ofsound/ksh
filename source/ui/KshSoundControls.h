@@ -37,7 +37,8 @@ namespace ksh::ui
         juce::Colour accent;
         std::function<bool()> hasMod;
         std::function<void()> jumpToMod;
-        std::function<void()> preview;
+        std::function<void()> preview, openSamples;
+        juce::String sampleTitle;
         EditorController* wheelController = nullptr;
 
         static juce::String decayLabel (int value)
@@ -57,7 +58,7 @@ namespace ksh::ui
             setTitle (title);
             setName (title);
             setWantsKeyboardFocus (id == TrackSound::sample);
-            setTooltip (id == TrackSound::sample ? "Drag vertically or use the +/- buttons and arrow keys to choose a sample. Double-click to reset."
+            setTooltip (id == TrackSound::sample ? "Click Sample to browse your sounds or drop audio here. Drag vertically or use +/- to change slots."
                                                  : "Double-click to reset.");
             setSliderStyle (RotaryVerticalDrag);
             setTextBoxStyle (NoTextBox, false, 0, 0);
@@ -168,6 +169,13 @@ namespace ksh::ui
 
         void mouseDown (const juce::MouseEvent& event) override
         {
+            if (openSamples && event.mods.isLeftButtonDown() && !event.mods.isPopupMenu()
+                && event.y < (getHeight() < 100 ? 16 : 21))
+            {
+                menuPress = true;
+                openSamples();
+                return;
+            }
             stopTimer();
             pendingPress.reset();
             menuPress = false;
@@ -224,6 +232,7 @@ namespace ksh::ui
             pendingPress.reset();
             menuPress = false;
         }
+        bool linearWheel = false;
         WheelSteps wheelSteps;
         void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
         {
@@ -231,7 +240,7 @@ namespace ksh::ui
                 return juce::Component::mouseWheelMove (event, wheel);
             if (!isEnabled() || wheelController == nullptr || isMouseButtonDown())
                 return;
-            const int delta = wheelSteps.readContinuous (event, wheel, juce::roundToInt (getMaximum() - getMinimum()));
+            const int delta = wheelSteps.readContinuous (event, wheel, juce::roundToInt (getMaximum() - getMinimum()), 0, linearWheel);
             if (delta != 0)
                 wheelController->wheelEdit (*this, 0, "Adjust " + getName(), [this, delta]
                 {
@@ -245,9 +254,11 @@ namespace ksh::ui
         bool previewActive() const { return pressed || wheelReadout.isTimerRunning(); }
         int releaseSlope = 0;
 
-        void setDecaySample (const TrackSound& sound)
+        std::shared_ptr<const UserSample::Audio> userWaveform;
+        void setDecaySample (const TrackSound& sound, const UserSample& user)
         {
-            waveform = &SoundEngine::waveform (static_cast<size_t> (sound.selected * 10 + sound.current().sampleIndex));
+            userWaveform = user.matches (sound) ? user.audio : nullptr;
+            waveform = userWaveform ? userWaveform.get() : &SoundEngine::waveform (static_cast<size_t> (sound.selected * 10 + sound.current().sampleIndex));
             sampleTune = sound.current().semitones;
         }
 
@@ -303,6 +314,16 @@ namespace ksh::ui
                 caption = caption.withCentre ({ centre.x, (dialTop - 3.0f) * 0.5f });
             }
             auto captionText = reveal ? label : getName();
+            if (sample && openSamples)
+            {
+                captionText = sampleTitle.isEmpty() ? "Sample" : sampleTitle;
+                const auto icon = caption.removeFromLeft (17.0f).withSizeKeepingCentre (14, 14);
+                phoneMenu::drawIcon (g, phoneMenu::folder, icon, accent);
+                caption.removeFromRight (4.0f);
+                if (sampleTitle.isNotEmpty()) g.setColour (accent);
+                while (captionText.length() > 3 && juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), captionText) > caption.getWidth())
+                    captionText = captionText.dropLastCharacters (2) + juce::String::charToString (0x2026);
+            }
             if (! reveal && shortCaption.isNotEmpty() && caption.getWidth() < 76.0f)
                 captionText = shortCaption;
             if (reveal) drawValue (g, captionText, caption);
@@ -563,6 +584,8 @@ namespace ksh::ui
     class SoundPanel final : public juce::Component
     {
     public:
+        int sampleTrack = -1;
+        UserSample userSample;
         std::function<void (int, int)> change;
         std::function<void (bool)> gesture;
         juce::TextButton moduleSelector;
@@ -661,6 +684,11 @@ namespace ksh::ui
                 addAndMakeVisible (*dial);
             }
             if (melodic) return;
+            dials.front().openSamples = [this]
+            {
+                if (auto* editor = dials.front().wheelController; editor && editor->browseSamples && sampleTrack >= 0)
+                    editor->browseSamples (sampleTrack);
+            };
             for (auto* button : { &previousSample, &nextSample })
             {
                 const int delta = button == &previousSample ? -1 : 1;
@@ -706,7 +734,8 @@ namespace ksh::ui
             delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (p.filterEnvelope, juce::dontSendNotification);
             delaySync.setValue (sound.sync, juce::dontSendNotification);
-            dials[2].setDecaySample (sound);
+            dials.front().sampleTitle = userSample.matches (sound) ? juce::String (userSample.name) : juce::String();
+            dials[2].setDecaySample (sound, userSample);
             previousSample.accent = nextSample.accent = colour;
             previousSample.setEnabled (p.sampleIndex > 0);
             nextSample.setEnabled (p.sampleIndex < dials.front().getMaximum());

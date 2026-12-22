@@ -16,11 +16,8 @@ class SoundEngine
 public:
     static constexpr double tailSeconds = 26.0;
 
-    struct Waveform
-    {
-        std::vector<float> samples;
-        double sampleRate = 0;
-    };
+    using Waveform = SampleWaveform;
+    static juce::Result readOneShot (const juce::File&, UserSample&);
     // Message-thread only. Never read a live voice or a mutable playback buffer.
     static const Waveform& waveform (size_t index);
     static double playbackSpeed (int semitones) { return std::exp2 (semitones / 12.0); }
@@ -103,6 +100,7 @@ private:
         size_t next = 0;
         double filterEnvelope = 0, filterFade = 0;
         int module = -1;
+        uint64_t sampleIdentity = 0;
         soundEffects::Delay<1> delay;
         soundEffects::Reverb<1> verb;
         Ladder ladder;

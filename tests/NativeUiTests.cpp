@@ -864,7 +864,7 @@ TEST_CASE ("Discard confirmation fills the project overlay and only proceeds on 
     CHECK (dialog->isCurrentlyModal());
     const int projectTop = compact ? editor.layout.compactHeaderBottom() : Layout::headerHeight;
     const auto expectedBounds = editor.layout.phoneTrackControls ? editor.getLocalBounds()
-        : editor.getLocalBounds().withTop (projectTop).withBottom (juce::roundToInt (editor.layout.previewY()));
+        : editor.getLocalBounds().withTop (projectTop).withTrimmedBottom (editor.layout.hasFooter() ? Layout::footerHeight : 0);
     CHECK (dialog->getBounds() == expectedBounds);
     juce::TextButton* cancel = nullptr;
     juce::TextButton* discard = nullptr;
@@ -969,7 +969,7 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
         if (value == 1)
             editor.showProjectBrowser (root, existing, std::nullopt, listing, {}, {}, false, readDetails);
         if (value == 5)
-            editor.showProjectBrowser (root, existing, ProjectBrowser::Details { "Night drive", "ofsound", "A sparse rhythm" }, listing,
+            editor.showProjectBrowser (root, processor.getProjectFile(), ProjectBrowser::Details { "Night drive", "ofsound", "A sparse rhythm" }, listing,
                 [&] (const juce::File& file, const ProjectBrowser::Details& details, ProjectBrowser::Completion done)
                 {
                     saved = file;
@@ -1009,7 +1009,12 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     load->onClick();
     CHECK (action == 1);
     REQUIRE (browser->isVisible());
+    CHECK (browser->getTitle() == "Load Project");
+   #if JUCE_MAC
+    CHECK (list->getVerticalScrollBar().getSingleStepSize() == Catch::Approx (12));
+   #else
     CHECK (list->getVerticalScrollBar().getSingleStepSize() == Catch::Approx (list->getRowHeight() / 2));
+   #endif
     CHECK (list->getSelectedRow() == -1);
     for (auto* field : { name, author, description, readOnlyDescription })
         CHECK_FALSE (field->isVisible());
@@ -1040,19 +1045,37 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     else
     {
         const int top = viewport == 0 ? Layout::headerHeight : editor.layout.compactHeaderBottom();
-        const int bottom = juce::roundToInt (editor.layout.previewY());
+        const int bottom = editor.getHeight() - (editor.layout.hasFooter() ? Layout::footerHeight : 0);
         CHECK (overlay.getPixelAt (0, top - 1).getAlpha() == 0);
         CHECK (overlay.getPixelAt (0, top).getAlpha() == 255);
         CHECK (overlay.getPixelAt (0, bottom - 1).getAlpha() == 255);
-        CHECK (overlay.getPixelAt (0, bottom).getAlpha() == 0);
+        if (bottom < overlay.getHeight())
+            CHECK (overlay.getPixelAt (0, bottom).getAlpha() == 0);
     }
     browser->dismiss();
 
     header->onClick();
     CHECK (action == 5);
     REQUIRE (browser->isVisible());
+    CHECK (browser->getTitle() == "Save Project");
+    browser->dismiss();
+
+    processor.setProjectFile (existing);
+    header->onClick();
+    CHECK (action == 5);
+    REQUIRE (browser->isVisible());
+    CHECK (browser->getTitle() == "Edit Project");
     CHECK (author->getText() == "ofsound");
-    CHECK (name->getY() + 1 == list->getY());
+    CHECK (list->isVisible() == (viewport == 0));
+    if (viewport == 0)
+        CHECK (name->getY() + 1 == list->getY());
+    else
+    {
+        CHECK (description->getWidth() > browser->getWidth() * 3 / 4);
+        CHECK (std::abs (description->getBounds().getCentreX() - browser->getWidth() / 2) <= 1);
+        CHECK (name->getX() == description->getX());
+        CHECK (favorite->getRight() == description->getRight());
+    }
     CHECK (author->getY() == name->getY());
     CHECK (favorite->getX() > author->getRight());
     for (auto* field : { name, author, description })
@@ -1061,6 +1084,30 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
         CHECK (field->getHeight() >= 42);
     }
     CHECK_FALSE (readOnlyDescription->isVisible());
+    if (!editor.layout.phoneTrackControls)
+    {
+        const int inspectorTop = juce::roundToInt (editor.layout.previewY());
+        CHECK (primary->getBottom() > inspectorTop);
+        CHECK (primary->getBottom() <= editor.getHeight() - (editor.layout.hasFooter() ? Layout::footerHeight : 0));
+    }
+    capture ("project-edit");
+    CHECK_FALSE (list->isEnabled());
+    CHECK (list->getAlpha() < 0.4f);
+    if (viewport == 0)
+        CHECK (browser->getComponentAt (list->getBounds().getCentre()) == browser);
+    name->setText ("Updated title");
+    primary->onClick();
+    CHECK_FALSE (browser->isVisible());
+    CHECK (saved == existing);
+    CHECK (savedDetails.name == "Updated title");
+    for (auto* child : editor.getChildren())
+        if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->getButtonText().equalsIgnoreCase ("Save As"))
+            button->onClick();
+    REQUIRE (browser->isVisible());
+    CHECK (browser->getTitle() == "Save Project");
+    CHECK (list->isVisible());
+    CHECK (list->isEnabled());
+    CHECK (list->getAlpha() == 1.0f);
     capture ("project-save");
     name->setText ("Morning drive");
     author->setText (" Ben ");
@@ -7557,9 +7604,17 @@ TEST_CASE ("Standalone MIDI destination is reachable in full and compact layouts
         REQUIRE (gear != nullptr);
         CHECK (gear->isVisible());
         CHECK (gear->getTooltip().contains (destination));
+        gear->onClick();
+        auto* route = chooserButton (editor, "MIDI routing");
+        REQUIRE (route != nullptr);
+        CHECK (route->getButtonText() == destination);
+        route->onClick();
+        CHECK (menuTarget == route);
         destination = "USB MIDI";
         editor.sync();
         CHECK (gear->getTooltip().contains (destination));
+        CHECK (route->getButtonText() == destination);
+        gear->onClick();
     }
     if (standalone && compact)
     {
@@ -7637,6 +7692,70 @@ TEST_CASE ("Metronome settings open inside the scaled standalone editor", "[nati
         FAIL ("The metronome settings popup did not open.");
 }
 
+TEST_CASE ("Settings preserves the active view and edits recording in place", "[native-ui][settings]")
+{
+    const bool tablet = GENERATE (false, true);
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (tablet ? AP::wrapperType_AudioUnitv3 : AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    juce::TemporaryFile file (".settings");
+    auto prefs = std::make_shared<juce::PropertiesFile> (file.getFile(), juce::PropertiesFile::Options {});
+    NativeEditor editor (processor, prefs);
+    editor.layout.touchTracks = tablet;
+    editor.setCompactViewport (false, 0, 0, !tablet);
+    editor.setSize (Layout::fullWidth, juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    auto* gear = chooserButton (editor, "Settings");
+    auto* view = dynamic_cast<SettingsView*> (editor.findChildWithID ("settingsView"));
+    REQUIRE (gear != nullptr);
+    REQUIRE (view != nullptr);
+    if (!tablet) REQUIRE (editor.keyPressed (juce::KeyPress ('4')));
+    processor.markDocumentClean();
+    gear->onClick();
+    REQUIRE (view->isVisible());
+    CHECK (view->wheel.isVisible() == !tablet);
+    CHECK (view->tips.isVisible() == !tablet);
+    CHECK (view->shortcuts.isVisible() == !tablet);
+    CHECK (view->getBottom() == editor.getHeight() - (tablet ? 0 : Layout::footerHeight));
+    const bool expanded = view->expanded.getToggleState();
+    view->expanded.onClick();
+    CHECK (view->expanded.getToggleState() != expanded);
+    CHECK (view->isVisible());
+    view->expanded.onClick();
+    CHECK_FALSE (processor.isDocumentModified());
+    for (size_t i = 0; i < view->quantize.size(); ++i)
+    {
+        view->quantize[i].onClick();
+        CHECK (processor.getPatternRecordingQuantizeStrength() == static_cast<int> (i) * 25);
+        CHECK (view->quantize[i].getToggleState());
+    }
+    view->offset.onChange (-100);
+    CHECK_FALSE (view->earlier.isEnabled());
+    view->later.onClick();
+    CHECK (processor.getPatternRecordingOffsetMs() == -99);
+    view->offset.onChange (100);
+    CHECK_FALSE (view->later.isEnabled());
+    view->earlier.onClick();
+    CHECK (processor.getPatternRecordingOffsetMs() == 99);
+    CHECK (view->isVisible());
+    view->close.onClick();
+    CHECK_FALSE (view->isVisible());
+    if (!tablet)
+    {
+        auto* song = chooserButton (editor, "Song");
+        REQUIRE (song != nullptr);
+        CHECK (song->getToggleState());
+        gear->onClick();
+        REQUIRE (editor.keyPressed (juce::KeyPress ('1')));
+        CHECK_FALSE (view->isVisible());
+        CHECK_FALSE (song->getToggleState());
+    }
+    gear->onClick();
+    editor.setCompactViewport (true, 814, 409, false);
+    CHECK_FALSE (view->isVisible());
+}
+
 TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tablet", "[native-ui][unified-layout][render]")
 {
     const bool standalone = GENERATE (false, true);
@@ -7648,6 +7767,7 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     {
         processor.showStandaloneMidiOutputMenu = [] (juce::Component&) {};
         processor.showStandaloneAudioSettings = [&] { ++audioSettingsOpens; };
+        processor.standaloneMidiOutputName = [] { return "KSH Output"; };
     }
     REQUIRE (processor.dispatchUiEngineCommand ("channels", { 8 }));
     const std::array<const char*, 8> names { "Kick", "Snare", "Hat", "Open hat", "Clap", "Rim", "Tom", "Perc" };
@@ -7715,24 +7835,49 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     REQUIRE (zoomButton != nullptr);
     CHECK (std::find (footer.begin(), footer.end(), zoomButton) != footer.end());
     CHECK (zoomButton->getBounds().withX (settingsButton->getX()) == settingsButton->getBounds());
-    const auto findSettingsItem = [] (const juce::String& title) -> juce::AccessibilityHandler*
+    auto* view = dynamic_cast<SettingsView*> (editor.findChildWithID ("settingsView"));
+    REQUIRE (view != nullptr);
+    settingsButton->onClick();
+    REQUIRE (view->isVisible());
+    CHECK (settingsButton->getToggleState());
+    CHECK (juce::Component::getCurrentlyModalComponent() == nullptr);
+    CHECK (view->getBounds() == editor.getLocalBounds().withTrimmedTop (Layout::headerHeight).withTrimmedBottom (Layout::footerHeight));
+    CHECK (view->tips.isVisible());
+    CHECK (view->wheel.getToggleState());
+    CHECK (view->reverse.isVisible());
+    CHECK (view->shortcuts.getToggleState() == editor.controller.keyboardModifiersEnabled);
+    CHECK (view->zen.isVisible() == standalone);
+    if (standalone) CHECK (view->zen.getToggleState());
+    CHECK (view->audio.isVisible() == standalone);
+    CHECK (view->midi.isVisible() == standalone);
+    const auto checkControls = [&] (auto&& self, juce::Component& parent) -> void
     {
-        const auto find = [&title] (auto&& self, juce::Component& component) -> juce::AccessibilityHandler*
+        for (auto* child : parent.getChildren())
         {
-            if (auto* button = dynamic_cast<juce::TextButton*> (&component); button != nullptr && button->getButtonText() == title)
-                return button->getAccessibilityHandler();
-            for (auto* child : component.getChildren())
-                if (auto* handler = self (self, *child))
-                    return handler;
-            return nullptr;
-        };
-        auto* popup = juce::Component::getCurrentlyModalComponent();
-        return popup != nullptr ? find (find, *popup) : nullptr;
+            if (!child->isVisible()) continue;
+            if (dynamic_cast<juce::TextButton*> (child) || dynamic_cast<ValueControl*> (child))
+            {
+                INFO (child->getTitle());
+                const auto bounds = editor.getLocalArea (child, child->getLocalBounds());
+                CHECK (view->getBounds().contains (bounds));
+                CHECK (editor.getComponentAt (bounds.getCentre()) == child);
+                touchSized (bounds);
+            }
+            else
+                self (self, *child);
+        }
     };
-    // JUCE popup windows require a display, which is absent in headless test runs.
+    checkControls (checkControls, *view);
+    if (const auto dir = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", ""); dir.isNotEmpty())
+    {
+        auto file = juce::File (dir).getChildFile (standalone ? "settings.png" : "settings-plugin.png").createOutputStream();
+        REQUIRE (file != nullptr);
+        REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds()), *file));
+    }
+
+    // Accessibility actions require a native peer.
     if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr)
     {
-        // JUCE exposes accessibility handlers only for components with a native peer.
         juce::Component windowContent;
         editor.setTransform (juce::AffineTransform::scale (0.65f));
         windowContent.setBounds (editor.getBoundsInParent());
@@ -7741,53 +7886,23 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         windowContent.setVisible (true);
         const juce::ScopeGuard cleanup { [&]
         {
-            juce::PopupMenu::dismissAllActiveMenus();
             windowContent.removeChildComponent (&editor);
             editor.setTransform ({});
         } };
-        settingsButton->onClick();
-        auto* popup = juce::Component::getCurrentlyModalComponent();
-        REQUIRE (popup != nullptr);
-        CHECK (popup->getParentComponent() == &windowContent);
-        // The menu window includes padding for the glow around the panel.
-        const auto panelBounds = popup->getBounds().toFloat().reduced (popupMenuGlowInset);
-        const auto buttonBounds = windowContent.getLocalArea (settingsButton, settingsButton->getLocalBounds()).toFloat();
-        CHECK (panelBounds.getBottom() <= buttonBounds.getY());
-        CHECK (findSettingsItem ("Show tooltips") != nullptr);
-        auto* wheelDirection = findSettingsItem ("Flip scrollwheel direction");
-        REQUIRE (wheelDirection != nullptr);
-        CHECK (wheelDirection->getCurrentState().isChecked());
-        CHECK (findSettingsItem ("Reverse track order") != nullptr);
-        CHECK (findSettingsItem ("Mute Mode") == nullptr);
-        auto* numbers = findSettingsItem ("Show values");
+        auto* numbers = view->values.getAccessibilityHandler();
+        auto* colors = view->channelColors.getAccessibilityHandler();
         REQUIRE (numbers != nullptr);
-        auto* colors = findSettingsItem ("Channel colors");
         REQUIRE (colors != nullptr);
-        auto& numberTrack = numbers->getComponent();
-        const auto trackBounds = numberTrack.getLocalBounds();
-        const auto backgroundPoint = juce::Point<int> (trackBounds.getRight() - 16, 8);
-        const auto restingTrack = numberTrack.createComponentSnapshot (trackBounds);
-        numberTrack.grabKeyboardFocus();
-        const auto focusedTrack = numberTrack.createComponentSnapshot (trackBounds);
-        CHECK (focusedTrack.getPixelAt (backgroundPoint.x, backgroundPoint.y)
-               == restingTrack.getPixelAt (backgroundPoint.x, backgroundPoint.y));
         const bool initialColors = editor.controller.drumColors;
         const bool initialNumbers = !editor.controller.graphicalCellValues;
         CHECK (colors->getCurrentState().isChecked() == initialColors);
         CHECK (numbers->getCurrentState().isChecked() == initialNumbers);
-        const auto clickToggle = [popup] (juce::AccessibilityHandler& track)
+        const auto clickToggle = [view] (juce::AccessibilityHandler& track)
         {
-            // The accessibility toggle is synchronous. Pumping the event loop here
-            // lets JUCE dismiss the menu if the test runner is in the background.
             REQUIRE (track.getActions().invoke (juce::AccessibilityActionType::toggle));
-            REQUIRE (juce::Component::getCurrentlyModalComponent() == popup);
+            REQUIRE (view->isVisible());
         };
         clickToggle (*numbers);
-        const auto toggledTrack = numberTrack.createComponentSnapshot (trackBounds);
-        CHECK (toggledTrack.getPixelAt (backgroundPoint.x, backgroundPoint.y)
-               == restingTrack.getPixelAt (backgroundPoint.x, backgroundPoint.y));
-        CHECK (toggledTrack.getPixelAt (22, trackBounds.getCentreY())
-               != restingTrack.getPixelAt (22, trackBounds.getCentreY()));
         clickToggle (*colors);
         CHECK (editor.controller.graphicalCellValues == initialNumbers);
         CHECK (editor.controller.drumColors != initialColors);
@@ -7795,51 +7910,19 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         CHECK (colors->getCurrentState().isChecked() != initialColors);
         clickToggle (*numbers);
         clickToggle (*colors);
-        auto* scaleLock = findSettingsItem ("Lock Scale");
+        auto* scaleLock = view->lock.getAccessibilityHandler();
         REQUIRE (scaleLock != nullptr);
         clickToggle (*scaleLock);
         CHECK (processor.isScaleLocked());
         clickToggle (*scaleLock);
         CHECK_FALSE (processor.isScaleLocked());
-        auto* shortcuts = findSettingsItem ("Shift/Option shortcuts");
-        REQUIRE (shortcuts != nullptr);
-        CHECK (shortcuts->getCurrentState().isChecked() == editor.controller.keyboardModifiersEnabled);
-        CHECK (findSettingsItem ("Dim text") == nullptr);
-        auto* zenItem = findSettingsItem ("Zen mode");
-        CHECK ((zenItem != nullptr) == standalone);
-        if (zenItem != nullptr)
-            CHECK (zenItem->getCurrentState().isChecked());
-        const auto lineInPopup = [popup] (juce::AccessibilityHandler& item)
-        {
-            auto& component = item.getComponent();
-            return popup->getLocalArea (&component, component.getLocalBounds());
-        };
-        CHECK (lineInPopup (*shortcuts).getBottom() <= lineInPopup (*scaleLock).getY());
-        auto* audioMenuItem = findSettingsItem ("Audio/MIDI Settings");
-        CHECK ((audioMenuItem != nullptr) == standalone);
-        if (audioMenuItem != nullptr)
-            CHECK (lineInPopup (*scaleLock).getBottom() <= lineInPopup (*audioMenuItem).getY());
-        const auto popupCompletionPending = [&]
-        {
-            return settingsButton->getProperties().contains (anchoredPopupProperty);
-        };
-        REQUIRE (popupCompletionPending());
-        if (audioMenuItem != nullptr)
-        {
-            auto* audioButton = dynamic_cast<juce::TextButton*> (&audioMenuItem->getComponent());
-            REQUIRE (audioButton != nullptr);
-            audioButton->onClick();
-        }
-        else
-            CHECK (popup->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
-        CHECK (juce::Component::getCurrentlyModalComponent() == nullptr);
-        // JUCE leaves modal state before delivering the result callback.
-        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 2000.0;
-        while (popupCompletionPending() && juce::Time::getMillisecondCounterHiRes() < deadline)
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-        REQUIRE_FALSE (popupCompletionPending());
-        CHECK (audioSettingsOpens == (standalone ? 1 : 0));
     }
+    if (standalone)
+        view->audio.onClick();
+    CHECK (audioSettingsOpens == (standalone ? 1 : 0));
+    REQUIRE (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    CHECK_FALSE (view->isVisible());
+    CHECK_FALSE (settingsButton->getToggleState());
     CHECK (std::ranges::any_of (footer, [] (auto* button) { return button->getTitle() == "Melodic"; }));
     REQUIRE (footer.size() == (standalone ? 7 : 5));
     CHECK (editor.keyPressed (juce::KeyPress ('2')) == standalone);
@@ -9407,6 +9490,26 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         auto* stage = dynamic_cast<SoundDial*> (view->getComponentAt (values.getRelativePoint ((static_cast<float> (i) + 0.5f) / 4, 0.5f).toInt()));
         REQUIRE (stage);
         CHECK (stage->getHeight() >= 42);
+        const auto key = stages[i];
+        const int stageStart = before.patch.values[key];
+        const auto scroll = [&] (int points, bool fine = false, bool inertia = false)
+        {
+            juce::MouseWheelDetails wheel {};
+            wheel.isSmooth = true;
+            wheel.isInertial = inertia;
+            wheel.deltaY = static_cast<float> (points) / (WheelSteps::flipped (*stage) ? -512.0f : 512.0f);
+            stage->mouseWheelMove (gridEvent (*stage, {}, {}, fine ? juce::ModifierKeys::shiftModifier : 0), wheel);
+        };
+        for (int n = 0; n < 16; ++n) scroll (1);
+        CHECK (patch.values[key] == stageStart + 4);
+        scroll (-16);
+        CHECK (patch.values[key] == stageStart);
+        scroll (16, true);
+        scroll (32, false, true);
+        CHECK (patch.values[key] == stageStart + 1);
+        editor.controller.finishWheelEdit();
+        editor.controller.undo();
+        CHECK (patch == before.patch);
         stage->onDragStart();
         stage->setValue (before.patch.values[stages[i]] + 10, juce::sendNotificationSync);
         stage->onDragEnd();
