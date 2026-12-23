@@ -34,7 +34,6 @@ namespace ksh::ui
         void setTrackArea (juce::Rectangle<int>, bool compactLayout = false);
         void refreshCurrentProject();
         std::function<void (const juce::File&)> onDismiss;
-        std::function<void()> onRestore;
        #if JUCE_IOS
         std::function<void()> onShare;
        #endif
@@ -65,6 +64,7 @@ namespace ksh::ui
             Location location;
             juce::File selection;
         };
+    public:
         enum class Glyph { none, back, forward, folder, cloud, favorite, add, more, project };
         class BrowserButton final : public juce::TextButton
         {
@@ -79,6 +79,7 @@ namespace ksh::ui
             bool breadcrumb;
             juce::String folderPath;
         };
+    private:
         class ProjectList : public juce::ListBox
         {
         public:
@@ -175,7 +176,6 @@ namespace ksh::ui
         BrowserButton favorites { "Favorites", Glyph::favorite }, newFolder { "New Folder", Glyph::add };
         BrowserButton breadcrumbOverflow { {}, Glyph::more, true };
         BrowserButton import { "Browse Files", Glyph::folder };
-        juce::TextButton restore { "RESTORE PREVIOUS" };
        #if JUCE_IOS
         juce::TextButton share { "SHARE" };
        #endif

@@ -22,6 +22,13 @@ namespace ksh::ui
         EditorController controller;
         juce::PropertiesFile& samplePreferences() { return *uiPreferences; }
         Layout layout;
+        juce::Rectangle<int> mainContentBounds() const
+        {
+            return getLocalBounds().withTrimmedBottom (layout.hasFooter() ? Layout::footerHeight : 0)
+                .withTrimmedLeft (layout.compactPatternRailWidth())
+                .withTrimmedTop (layout.compact ? layout.compactHeaderBottom() : Layout::headerHeight);
+        }
+        void setTabletPortraitHeight (int);
         static constexpr int restorePreviousProjectAction = 7;
         std::function<void (int)> projectAction; // new, load, save, previous, next, save as, share, restore
         std::function<void()> preferredSizeChanged;
@@ -44,6 +51,7 @@ namespace ksh::ui
                                  bool confirmOpen = false, ProjectBrowser::ReadDetails = {}, juce::File lastFolder = {},
                                  ProjectBrowser::StorageLocations = {});
         bool isProjectBrowserOpen() const { return projectBrowser.isVisible(); }
+        bool isRackOpen() const { return moduleView.isVisible(); }
         bool isProjectDialogOpen() const { return isProjectBrowserOpen() || discardChanges.isVisible(); }
         void setCompactViewport (bool, int width, int height, bool phone = true, float viewportWidth = 0.0f, float viewportScale = 1.0f);
         void setCompactVisibleTracks (int);
@@ -51,6 +59,8 @@ namespace ksh::ui
         void paintOverChildren (juce::Graphics&) override;
         void resized() override;
         void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
         bool keyPressed (const juce::KeyPress&) override;
         bool keyStateChanged (bool) override;
         void focusLost (FocusChangeType) override;
@@ -58,6 +68,8 @@ namespace ksh::ui
 
     private:
         LookAndFeel look;
+        FineTouchSurface fineTouch;
+        void captureFineTouch (const juce::MouseEvent&);
         std::shared_ptr<juce::PropertiesFile> uiPreferences;
        #if JUCE_MAC
         const bool windowCanGrow;
@@ -92,6 +104,8 @@ namespace ksh::ui
         FooterHelp footerHelp { *this };
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
         juce::TextButton flipScrollwheel { "Flip scrollwheel direction" };
+        juce::TextButton compactPads { "Visible pads" }, compactLink { "Ableton Link" };
+        bool visiblePadsOnly = false;
         juce::TextButton show16Tracks { "Show 16 Tracks" };
         juce::TextButton lockScale { "Lock Scale" };
         juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, gridMenu { "Grid" }, songMenu { "Song" }, compactMutes { "Mute Mode" };
@@ -142,8 +156,8 @@ namespace ksh::ui
             bool justExitedZen = false;
         } trackScroll { *this };
         int preferredCompactTracks = 8, preferredCompactZoom = 8;
-       #if JUCE_MAC
         int firstTrackBeforeTallMode = 0;
+       #if JUCE_MAC
         std::pair<int, int> stepRangeBeforeWideMode {};
        #endif
         void scrollBarMoved (juce::ScrollBar*, double) override;

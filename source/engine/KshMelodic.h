@@ -68,7 +68,7 @@ struct MelodicPatch
                 continue;
             }
             const size_t i = !old || index < 24 ? index : index == 24 ? impact : index - 2;
-            const int limit = i == octaveShift || i == delayFeedback ? 3 : i == semitones ? 12 : i == division ? 5
+            const int limit = i == octaveShift || i == delayFeedback ? 3 : i == semitones ? 12 : i == division ? TrackSound::freeDelay
                             : i == filterResonance && size == motion ? 4 : i == filterType ? TrackSound::lastFilter
                             : i == driveType ? TrackSound::bitcrusher : i == reverbType ? 2 : 100;
             const int minimum = i == octaveShift || i == semitones || i == filter || i == motion || i == filterEnv || (i >= attackSlope && i <= releaseSlope) ? -limit : 0;

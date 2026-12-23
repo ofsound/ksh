@@ -1300,7 +1300,8 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                 entry.push_back (patch.tone);
                 entry.push_back (patch.saturation);
             }
-            const bool envelope = sound.filterTimeIndex != 2 || sound.feedbackMode != 2 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch) { return patch.filterEnvelope != 0; });
+            const bool tuned = std::ranges::any_of (sound.patches, [] (const auto& patch) { return patch.cents != 0; });
+            const bool envelope = tuned || sound.filterTimeIndex != 2 || sound.feedbackMode != 2 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch) { return patch.filterEnvelope != 0; });
             const bool extended = envelope || sound.slope != 0 || sound.resonanceAmount != 0;
             const bool shaped = extended || sound.filterMode != 0 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch)
             {
@@ -1329,8 +1330,10 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                         for (const auto& patch : sound.patches) entry.push_back (patch.filterEnvelope);
                 }
             }
-            if (sound.filterTimeIndex != 2 || sound.feedbackMode != 2) entry.push_back (sound.feedbackMode);
-            if (sound.filterTimeIndex != 2) entry.push_back (sound.filterTimeIndex);
+            if (tuned || sound.filterTimeIndex != 2 || sound.feedbackMode != 2) entry.push_back (sound.feedbackMode);
+            if (tuned || sound.filterTimeIndex != 2) entry.push_back (sound.filterTimeIndex);
+            if (tuned)
+                for (const auto& patch : sound.patches) entry.push_back (patch.cents);
             soundTracks.push_back (std::move (entry));
         }
         if (channelState.controller || channelState.ccNumber != 1
@@ -1523,8 +1526,9 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
         if (! entries->is_array())
             return false;
         for (const auto& entry : *entries)
-            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30 || entry.size() == 31 || entry.size() == 32 || entry.size() == 34 || entry.size() == 38 || entry.size() == 39 || entry.size() == 40)))
-                || (entry.size() == 40 && (entry[39] < 0 || entry[39] > 4))
+            if (! entry.is_array() || (entry.size() != fields && !(std::string_view (key) == "soundRows" && (entry.size() == 22 || entry.size() == 30 || entry.size() == 31 || entry.size() == 32 || entry.size() == 34 || entry.size() == 38 || entry.size() == 39 || entry.size() == 40 || entry.size() == 44)))
+                || (entry.size() == 44 && std::any_of (entry.begin() + 40, entry.end(), [] (const auto& v) { return v < -100 || v > 100; }))
+                || (entry.size() >= 40 && (entry[39] < 0 || entry[39] > 4))
                 || (entry.size() >= 39 && (entry[38] < 0 || entry[38] > 3))
                 || (entry.size() >= 38 && std::any_of (entry.begin() + 34, entry.begin() + 38, [] (const auto& v) { return v < -100 || v > 100; }))
                 || (entry.size() >= 34 && (entry[32] < 0 || entry[32] > 3 || entry[33] < 0 || entry[33] > 4))
@@ -1772,6 +1776,7 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                 sound.set (TrackSound::sample, entry[8 + 3 * i].get<int>());
                 sound.set (TrackSound::filter, entry[9 + 3 * i].get<int>());
                 sound.set (TrackSound::drive, entry[10 + 3 * i].get<int>());
+                sound.set (TrackSound::fineTune, entry.size() == 44 ? entry[40 + i].get<int>() : 0);
                 sound.set (TrackSound::filterEnv, entry.size() >= 38 ? entry[34 + i].get<int>() : 0);
                 // A 31st field in earlier builds stored the retired delay feedback preset.
                 if (entry.size() >= 30)
@@ -1780,7 +1785,7 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
                     sound.set (TrackSound::decay, entry[23 + 2 * i].get<int>());
                 }
             }
-            if (entry.size() == 40) sound.set (TrackSound::filterTime, entry[39].get<int>());
+            if (entry.size() >= 40) sound.set (TrackSound::filterTime, entry[39].get<int>());
             if (entry.size() >= 39) sound.set (TrackSound::delayFeedback, entry[38].get<int>());
             sound.set (TrackSound::module, entry[2].get<int>());
             sound.set (TrackSound::filterType, entry.size() >= 32 ? entry[31].get<int>() : 0);

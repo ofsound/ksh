@@ -319,6 +319,24 @@ namespace ksh::ui
             uiPreferences->saveIfNeeded();
             sync();
         };
+        addChildComponent (compactPads);
+        compactPads.setTitle ("Show pads for visible tracks");
+        compactPads.setToggleable (true);
+        compactPads.getProperties().set ("gridToolbarAction", true);
+        compactLink.getProperties().set ("gridToolbarAction", true);
+        compactPads.onClick = [this]
+        {
+            uiPreferences->setValue ("visiblePadsOnly", !visiblePadsOnly);
+            uiPreferences->saveIfNeeded();
+            sync();
+            layoutRecordingPads();
+        };
+        addChildComponent (compactLink);
+        compactLink.setTitle ("Ableton Link");
+        compactLink.onClick = [this]
+        {
+            if (auto& open = controller.processor.showLinkSettings) open (compactLink);
+        };
         addChildComponent (show16Tracks);
         show16Tracks.setTitle (show16Tracks.getButtonText());
         show16Tracks.setToggleable (true);
@@ -491,10 +509,8 @@ namespace ksh::ui
             cancelCompactGestures();
             layout.reverseTracks = !layout.reverseTracks;
             layout.firstTrack = layout.maxFirstTrack() - layout.firstTrack;
-           #if JUCE_MAC
             if (layout.tallMode)
                 firstTrackBeforeTallMode = juce::jmax (0, layout.channels - Layout::defaultVisibleTracks - firstTrackBeforeTallMode);
-           #endif
             uiPreferences->setValue ("reverseTracks", layout.reverseTracks);
             uiPreferences->saveIfNeeded();
             sync();
@@ -514,6 +530,9 @@ namespace ksh::ui
         setOpaque (true);
         setWantsKeyboardFocus (true);
         addMouseListener (this, true);
+        fineTouch.setAlwaysOnTop (true);
+        fineTouch.setMouseClickGrabsKeyboardFocus (false);
+        addChildComponent (fineTouch);
         addAndMakeVisible (gridViewport);
         grid.trackTriggered = [this] (int channel) { triggerPad (channel); };
         grid.trackColourRequested = [this] (int channel, juce::Component& track)
@@ -807,10 +826,6 @@ namespace ksh::ui
             if (layout.compact)
                 resized();
             repaint();
-        };
-        projectBrowser.onRestore = [this]
-        {
-            if (projectAction) projectAction (restorePreviousProjectAction);
         };
        #if JUCE_IOS
         projectBrowser.onShare = [this] { if (projectAction) projectAction (6); };
@@ -1487,6 +1502,14 @@ namespace ksh::ui
         sync();
     }
 
+    void NativeEditor::setTabletPortraitHeight (int height)
+    {
+        if (layout.tabletPortraitHeight == height) return;
+        cancelCompactGestures();
+        layout.tabletPortraitHeight = height;
+        sync();
+    }
+
     void NativeEditor::updateStepFollow()
     {
         if (gridViewport.hasZoomCanvas())
@@ -1499,7 +1522,7 @@ namespace ksh::ui
             || layout.stepVisible (step) || controller.source() < 0 || !grid.isVisible()
             || jamTarget || isProjectDialogOpen() || noteChooser.isVisible() || tempoOpen
             || (layout.compact && (panel != Panel::none || patternPicker.isVisible()))
-            || grid.hasActiveGesture() || preview.openStepPopup() != nullptr || controller.editing()
+            || ((grid.hasActiveGesture() || controller.editing()) && !grid.drawCanFollow()) || preview.openStepPopup() != nullptr
             || stepPager.isInteracting() || page.isDown())
             return;
 
@@ -1562,13 +1585,15 @@ namespace ksh::ui
         const int requestedScale = controller.processor.getUserUiScalePercent();
         const bool scaleChanged = previousScale != requestedScale;
         previousScale = requestedScale;
+        visiblePadsOnly = uiPreferences->getBoolValue ("visiblePadsOnly", false);
+        compactPads.setToggleState (visiblePadsOnly, juce::dontSendNotification);
         const bool expandedTracks = uiPreferences->getBoolValue (show16TracksPreference, controller.processor.usesStarterKit());
         const int trackLimit = layout.compact ? preferredCompactTracks : expandedTracks ? Constants::maxChannels : Layout::defaultVisibleTracks;
         const bool trackLimitChanged = trackLimit != layout.trackLimit;
         if (trackLimitChanged)
         {
             cancelCompactGestures();
-            noteChooser.dismiss();
+            if (noteChooserChannel >= trackLimit) noteChooser.dismiss();
             trackColourPopup.reset();
             trackColourContent.reset();
         }
@@ -1634,8 +1659,10 @@ namespace ksh::ui
             stepPager.sync (layout, followStepPages, loopedStepPages.has_value());
             stepPager.updatePlayback (controller.playingStep);
         }
+        bool tall = layout.tabletPortraitHeight > 0 && !layout.compact;
        #if JUCE_MAC
-        const bool tall = tallModeAvailable() && uiPreferences->getBoolValue ("tallMode");
+        tall = tall || (tallModeAvailable() && uiPreferences->getBoolValue ("tallMode"));
+       #endif
         if (tall != layout.tallMode)
         {
             layout.tallMode = tall;
@@ -1644,13 +1671,10 @@ namespace ksh::ui
             else
                 layout.firstTrack = firstTrackBeforeTallMode;
         }
-       #endif
         if (trackLimitChanged)
         {
             layout.firstTrack = layout.reverseTracks ? layout.maxFirstTrack() : 0;
-           #if JUCE_MAC
             firstTrackBeforeTallMode = layout.reverseTracks ? juce::jmax (0, layout.channels - Layout::defaultVisibleTracks) : 0;
-           #endif
         }
         if (controller.selected.any())
             for (int key = layout.channels * Constants::maxSteps; key < Constants::cellsPerPattern; ++key)
@@ -1682,7 +1706,7 @@ namespace ksh::ui
         settings.setVisible (!layout.compact);
         const bool hasModules = controller.processor.hasSoundOutput()
             && (p.melodic.enabled || std::any_of (p.channels.begin(), p.channels.begin() + p.channelCount, [] (const auto& track) { return track.sound.enabled; }));
-        const bool showModules = hasModules && (layout.hasFooter() || (layout.compact && moduleView.isVisible()));
+        const bool showModules = hasModules && (layout.hasFooter() || (layout.compact && !layout.phoneTrackControls && moduleView.isVisible()));
         const bool showMelodic = layout.hasFooter() && controller.processor.hasSoundOutput()
             && (melodicView.isVisible() || p.hasMelodicRow());
         const bool modulesChanged = showModules != moduleToggle.isVisible() || showMelodic != melodicToggle.isVisible();
@@ -1903,9 +1927,9 @@ namespace ksh::ui
 
     void NativeEditor::resized()
     {
-        const auto content = getLocalBounds().withTrimmedBottom (layout.hasFooter() ? Layout::footerHeight : 0);
+        fineTouch.setBounds (getLocalBounds());
         melodicView.setBackVisible (!layout.hasFooter());
-        const auto moduleArea = content.withTrimmedLeft (layout.compactPatternRailWidth()).withTrimmedTop (layout.compact ? layout.compactHeaderBottom() : Layout::headerHeight);
+        const auto moduleArea = mainContentBounds();
         melodicView.setBounds (moduleArea);
         moduleView.setBounds (moduleArea);
         songView.setBounds (moduleArea);
@@ -2138,18 +2162,20 @@ namespace ksh::ui
         auto bounds = footerHelp.getBounds().toFloat();
         if (layout.compact || footerJamPad.isVisible() || bounds.getWidth() < 150)
         {
-            bounds = juce::Rectangle<float> (juce::jmin (300.0f, getWidth() - 16.0f), 40)
+            bounds = juce::Rectangle<float> (juce::jmin (600.0f, getWidth() - 24.0f), 40)
                          .withCentre ({ getWidth() * 0.5f, getHeight() - 62.0f });
         }
-        const auto face = bounds.withSizeKeepingCentre (std::min (bounds.getWidth(), 40.0f + juce::GlyphArrangement::getStringWidth (font (16, true), footerNotice)), std::min (40.0f, bounds.getHeight()));
+        const auto face = bounds.reduced (3, 2);
         const float age = static_cast<float> (juce::Time::getMillisecondCounterHiRes() - noticeStart);
         const float flash = std::max (0.0f, 1.0f - age / 600.0f);
         controlSurface (g, face, true);
+        g.setColour (Palette::accent.withAlpha (0.15f + 0.12f * flash));
+        g.fillRoundedRectangle (face, 6);
         g.setColour (Palette::accent.withAlpha (0.18f * flash));
         g.drawRoundedRectangle (face, 6, 6);
-        g.setColour (Palette::accent.withAlpha (0.48f + 0.52f * flash));
+        g.setColour (Palette::accent.withAlpha (0.75f + 0.25f * flash));
         g.drawRoundedRectangle (face, 6, 1.5f);
-        text (g, footerNotice, face.reduced (8, 0), 16, Palette::text, true);
+        text (g, footerNotice, face.reduced (8, 0), 18, Palette::text, true);
     }
 
     void NativeEditor::paint (juce::Graphics& g)
@@ -2277,8 +2303,39 @@ namespace ksh::ui
             paintPatternGlow (button, button.showsCopyDestination());
         paintPatternGlow (mutePattern);
     }
+    void NativeEditor::captureFineTouch (const juce::MouseEvent& event)
+    {
+        auto* target = event.originalComponent;
+        if (event.source.isMouse() || target == &fineTouch || fineTouch.active()) return;
+        if (dynamic_cast<SoundDial*> (target) || dynamic_cast<ValueControl*> (target)
+            || dynamic_cast<ValueSlider*> (target) || target == &tempoButton
+            || (target == &melodicView && controller.editing())
+            || (target == &grid && grid.adjustingValue()))
+        {
+            fineTouch.owner = event.source;
+            fineTouch.setVisible (true);
+            fineTouch.toFront (false);
+        }
+    }
+
+    void NativeEditor::mouseDrag (const juce::MouseEvent& event)
+    {
+        captureFineTouch (event);
+    }
+
+    void NativeEditor::mouseUp (const juce::MouseEvent& event)
+    {
+        if (fineTouch.owner == event.source)
+        {
+            fineTouch.owner.reset();
+            fineTouch.setVisible (false);
+        }
+    }
+
     void NativeEditor::mouseDown (const juce::MouseEvent& event)
     {
+        if (event.originalComponent == &fineTouch) return;
+        captureFineTouch (event);
         controller.finishWheelEdit();
         optionTapStarted.reset();
         if (!scaleInspector.trackRange.isEmpty() && event.originalComponent != &scaleInspector
@@ -2753,6 +2810,11 @@ namespace ksh::ui
         settings.onClick = [this] { showSettingsView (!settingsView.isVisible()); };
         settingsView.close.onClick = [this] { showSettingsView (false); };
         settingsView.expanded.onClick = show16Tracks.onClick;
+        settingsView.visiblePads.onClick = compactPads.onClick;
+        settingsView.link.onClick = [this]
+        {
+            if (auto& open = controller.processor.showLinkSettings) open (settingsView.link);
+        };
         settingsView.reverse.onClick = trackOrder.onClick;
         settingsView.values.onClick = cellDisplay.onClick;
         settingsView.channelColors.onClick = [this]
@@ -2861,6 +2923,8 @@ namespace ksh::ui
             button.setToggleState (active, juce::dontSendNotification);
         };
         check (view.expanded, show16Tracks.getToggleState());
+        check (view.visiblePads, visiblePadsOnly);
+        view.link.setVisible (layout.standalone && controller.processor.showLinkSettings);
         check (view.reverse, layout.reverseTracks);
         check (view.values, !controller.graphicalCellValues);
         check (view.lock, processor.isScaleLocked());
@@ -3500,7 +3564,7 @@ namespace ksh::ui
         {
             const auto index = static_cast<size_t> (channel);
             auto& pad = recordingPads[index];
-            const bool visible = channel < layout.trackLimit;
+            const bool visible = visiblePadsOnly ? layout.channelVisible (channel) : channel < layout.trackLimit;
             const auto key = layout.standalone && channel < padShortcutKeys.length()
                 ? juce::String::charToString (padShortcutKeys[channel]) : juce::String();
             const auto& track = playback.channels[index];
@@ -3516,7 +3580,9 @@ namespace ksh::ui
 
     void NativeEditor::layoutRecordingPads()
     {
-        const int count = layout.trackLimit;
+        const int count = visiblePadsOnly ? layout.visibleTracks() : layout.trackLimit;
+        if (count <= 0) return;
+        const int first = visiblePadsOnly ? std::min (layout.channelForTrack (layout.firstTrack), layout.channelForTrack (layout.lastVisibleTrack())) : 0;
         if (layout.phoneTrackControls)
         {
             constexpr int gap = 8, switchWidth = 56, controlWidth = 68;
@@ -3531,7 +3597,7 @@ namespace ksh::ui
             {
                 const int line = index / columns;
                 const int displayLine = layout.compactOnPhone ? 1 - line : line;
-                recordingPads[static_cast<size_t> (index)].setBounds (x + (index % columns) * (side + gap), y + displayLine * (side + gap), side, side);
+                recordingPads[static_cast<size_t> (first + index)].setBounds (x + (index % columns) * (side + gap), y + displayLine * (side + gap), side, side);
             }
             const int controlX = x + columns * (side + gap);
             if (layout.compactOnPhone)
@@ -3552,7 +3618,7 @@ namespace ksh::ui
         const int leftEdge = (recordingStrip.getWidth() - count * (side + gap) - switchWidth) / 2;
         const int y = (recordingStrip.getHeight() - side) / 2;
         for (int index = 0; index < count; ++index)
-            recordingPads[static_cast<size_t> (index)].setBounds (leftEdge + index * (side + gap), y, side, side);
+            recordingPads[static_cast<size_t> (first + index)].setBounds (leftEdge + index * (side + gap), y, side, side);
         padVelocityMode.setBounds (leftEdge + count * (side + gap), y, switchWidth, side);
     }
 

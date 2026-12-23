@@ -364,15 +364,12 @@ std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, do
                 bestError = error;
             }
         };
-        for (int target = 0; target < Constants::swingSubdivisionCount; ++target)
-            if (auto candidate = fitSwing (hits, origin, stepMs, take.steps, target))
-            {
-                // Detect recurring swing across the full range, then refit the notes to a tighter grid.
-                candidate->amount = std::min (candidate->amount, maxInferredSwing);
-                if (candidate->amount == 0)
-                    candidate->subdivision = swingSubdivision;
-                trySwing (*candidate);
-            }
+        // Keep Jam detection on the 1x grid. Manual project swing remains available.
+        if (auto candidate = fitSwing (hits, origin, stepMs, take.steps, Constants::defaultSwingSubdivisionIndex))
+        {
+            candidate->amount = std::min (candidate->amount, maxInferredSwing);
+            trySwing (*candidate);
+        }
     }
     take.droppedHits += static_cast<int> (omittedHits);
     for (size_t track = 0; track < take.pattern.size(); ++track)

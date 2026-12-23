@@ -8,7 +8,7 @@
 
 - (UIRectEdge) preferredScreenEdgesDeferringSystemGestures
 {
-    return UIRectEdgeBottom;
+    return UIRectEdgeTop | UIRectEdgeBottom;
 }
 
 - (BOOL) prefersHomeIndicatorAutoHidden

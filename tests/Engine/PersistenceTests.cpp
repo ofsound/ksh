@@ -9,6 +9,25 @@
 using namespace ksh;
 using ksh::test::EngineFixture;
 
+TEST_CASE ("Sampler fine pitch and free delay survive project round trips", "[engine][persistence][sound]")
+{
+    EngineFixture fixture;
+    auto& engine = fixture.engine;
+    engine.setChannelSound (0, TrackSound::module, 2);
+    engine.setChannelSound (0, TrackSound::tune, -7);
+    engine.setChannelSound (0, TrackSound::fineTune, 35);
+    engine.setChannelSound (0, TrackSound::division, TrackSound::freeDelay);
+    const auto sound = engine.channelAt (0).sound;
+    auto payload = engine.serializeForPersistence();
+    engine.setChannelSound (0, TrackSound::fineTune, 0);
+    REQUIRE (engine.deserializeForPersistence (payload));
+    CHECK (engine.channelAt (0).sound == sound);
+    CHECK (std::abs (sound.current().pitch() + 6.65) < 1e-8);
+    CHECK (std::abs (TrackSound::delaySeconds (55, sound.sync) - TrackSound::delaySeconds (180, sound.sync)) < 1e-8);
+    payload["soundRows"][0][42] = 101;
+    CHECK_FALSE (engine.deserializeForPersistence (payload));
+}
+
 TEST_CASE ("Original eight-track projects gain eight empty tracks on load", "[engine][persistence]")
 {
     EngineFixture original, restored;

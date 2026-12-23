@@ -341,15 +341,16 @@ TEST_CASE ("Replacing a clean DAW project leaves all patterns recoverable", "[pl
     PluginEditor reopened (processor);
     auto& view = PluginEditorTestPeer::view (reopened);
     view.projectAction (5);
-    juce::TextButton* restore = nullptr;
+    ksh::ui::ProjectBrowser* browser = nullptr;
     for (auto* child : view.getChildren())
-        if (auto* browser = dynamic_cast<ksh::ui::ProjectBrowser*> (child); browser && browser->isVisible())
-            for (auto* component : browser->getChildren())
-                if (auto* button = dynamic_cast<juce::TextButton*> (component); button && button->getButtonText() == "RESTORE PREVIOUS")
-                    restore = button;
-    REQUIRE (restore != nullptr);
-    REQUIRE (restore->isVisible());
-    restore->onClick();
+        if (auto* candidate = dynamic_cast<ksh::ui::ProjectBrowser*> (child); candidate && candidate->isVisible())
+            browser = candidate;
+    REQUIRE (browser != nullptr);
+    for (auto* component : browser->getChildren())
+        if (auto* button = dynamic_cast<juce::TextButton*> (component))
+            CHECK (button->getButtonText() != "RESTORE PREVIOUS");
+    browser->dismiss();
+    REQUIRE (processor.restorePreviousProject());
     REQUIRE_FALSE (processor.canRestorePreviousProject());
     CHECK (processor.getProjectName() == "DAW project");
     CHECK (processor.getProjectDescription() == "All patterns");

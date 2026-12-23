@@ -306,7 +306,7 @@ inline bool Cell::unconditional() const
 
 struct TrackSound
 {
-    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion, attack, sustain, spectrumX, spectrumY, filterTime };
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion, attack, sustain, spectrumX, spectrumY, filterTime, fineTune };
     struct Lane
     {
         Control control;
@@ -315,11 +315,13 @@ struct TrackSound
         int decode (uint8_t code) const { return low + code - 1; }
         uint8_t encode (int value) const { return static_cast<uint8_t> (std::clamp (value, low, high) - low + 1); }
     };
+    static constexpr std::array divisions { "1/32", "1/16", "1/8 T", "1/8", "1/8 D", "1/4", "Free" };
+    static constexpr int freeDelay = static_cast<int> (divisions.size()) - 1;
     static constexpr std::array<Lane, 11> lanes {{
         { sample, "Sample", 0, 9 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
         { filter, "Filter", -100, 100 }, { drive, "Drive", 0, 100 }, { reverb, "Reverb", 0, 100 },
         { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 },
-        { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, 5 }
+        { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, freeDelay }
     }};
     void applyLocks (const auto& locks)
     {
@@ -340,13 +342,19 @@ struct TrackSound
     static constexpr std::array reverbNames { "Room", "Hall", "Early reflections" };
     static constexpr std::array names { "Kick", "Snare", "Hat", "FX" };
     static constexpr std::array feedbackNames { "Single", "Short", "Medium", "Long" };
-    static constexpr std::array divisions { "1/32", "1/16", "1/8 T", "1/8", "1/8 D", "1/4" };
     static constexpr std::array beats { 0.125, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0 };
+
+    static double delaySeconds (double bpm, int index)
+    {
+        if (index == freeDelay) return 0.250;
+        return beats[static_cast<size_t> (index)] * 60.0 / std::clamp (bpm, 20.0, 300.0);
+    }
 
     struct Patch
     {
         int sampleIndex = 0, tone = 0, saturation = 0;
-        int semitones = 0, decayAmount = 100, filterEnvelope = 0;
+        int semitones = 0, decayAmount = 100, filterEnvelope = 0, cents = 0;
+        double pitch() const { return semitones + cents * 0.01; }
         // Full leaves the original recording untouched. Each ten steps doubles fade time.
         static double decaySeconds (int amount) { return 0.008 * std::exp2 (amount / 10.0); }
         bool operator== (const Patch&) const = default;
@@ -372,6 +380,7 @@ struct TrackSound
         {
             case module: selected = std::clamp (value, 0, 3); enabled = true; break;
             case sample: patch.sampleIndex = std::clamp (value, 0, 9); break;
+            case fineTune: patch.cents = std::clamp (value, -100, 100); break;
             case tune: patch.semitones = std::clamp (value, -24, 24); break;
             case decay: patch.decayAmount = std::clamp (value, 0, 100); break;
             case filter: patch.tone = std::clamp (value, -100, 100); break;
@@ -381,7 +390,7 @@ struct TrackSound
             case delay: echo = std::clamp (value, 0, 100); break;
             case filterTime: filterTimeIndex = std::clamp (value, 0, 4); break;
             case delayFeedback: feedbackMode = std::clamp (value, 0, 3); break;
-            case division: sync = std::clamp (value, 0, 5); break;
+            case division: sync = std::clamp (value, 0, freeDelay); break;
             case volume: level = std::clamp (value, 0, 100); break;
             case decaySlope: slope = std::clamp (value, 0, 3); break;
             case resonance: resonanceAmount = std::clamp (value, 0, 4); break;

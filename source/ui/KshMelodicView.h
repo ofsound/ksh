@@ -43,9 +43,9 @@ private:
     ProjectBrowser browser;
     class PluckPreview;
     std::unique_ptr<PluckPreview> previewWave;
-    juce::TextButton power { "Melodic" }, undo, redo, previousPreset { "<" }, nextPreset { ">" }, presets, load { "Load" }, save { "Save" }, back { "Back" };
+    TrackPlaybackButton power { "Melodic" }, solo { "S" };
+    juce::TextButton undo, redo, previousPreset, nextPreset, presets, load { "Load" }, save { "Save" }, back { "Back" };
     ChoiceList factoryList { presets };
-    juce::TextButton solo { "Solo" };
     std::array<juce::TextButton, 4> pitchButtons;
     std::array<SoundDial, 16> dials;
     juce::Rectangle<float> envelope, envelopeValues;
@@ -62,7 +62,7 @@ private:
     void paintEnvelope (juce::Graphics&);
     void editEnvelope (const juce::MouseEvent&);
     juce::Rectangle<float> spectrum;
-    std::optional<int> xyPointer;
+    TouchDrag xyDrag;
     juce::File current, lastFolder;
     MelodicPreset selected;
     uint64_t epoch = 0;

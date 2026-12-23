@@ -116,16 +116,29 @@ juce::Result SoundEngine::readOneShot (const juce::File& file, UserSample& sampl
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-    if (!reader || reader->lengthInSamples <= 0 || !(reader->sampleRate >= 8000 && reader->sampleRate <= 192000)
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file.createInputStream()));
+    if (!reader) return juce::Result::fail ("Could not open this audio format.");
+    if (reader->lengthInSamples <= 0 || !(reader->sampleRate >= 8000 && reader->sampleRate <= 192000)
         || reader->numChannels < 1 || reader->numChannels > 2)
         return juce::Result::fail ("Choose a mono or stereo audio file.");
-    if (static_cast<double> (reader->lengthInSamples) > reader->sampleRate * 4)
-        return juce::Result::fail ("Choose a one-shot up to 4 seconds long.");
-    const int n = static_cast<int> (reader->lengthInSamples);
-    juce::AudioBuffer<float> input (static_cast<int> (reader->numChannels), n);
-    if (!reader->read (&input, 0, n, 0, true, true))
-        return juce::Result::fail ("Could not read this sample.");
+    // MP3 length is estimated. Read complete granules so that padding past
+    // the last frame doesn't cause a short, valid hit to be rejected.
+    const bool mp3 = reader->getFormatName().containsIgnoreCase ("mp3");
+    const int limit = juce::roundToInt (reader->sampleRate * 4);
+    const int capacity = static_cast<int> (std::min<juce::int64> (reader->lengthInSamples, limit + 1));
+    juce::AudioBuffer<float> input (static_cast<int> (reader->numChannels), capacity);
+    int n = 0;
+    while (n < capacity)
+    {
+        const int frames = mp3 ? std::min (576, capacity - n) : capacity;
+        if (!reader->read (&input, n, frames, n, true, true))
+        {
+            if (mp3 && n > 0) break;
+            return juce::Result::fail ("Could not read this sample.");
+        }
+        n += frames;
+    }
+    if (n > limit) return juce::Result::fail ("Choose a one-shot up to 4 seconds long.");
     if (input.getNumChannels() == 2)
     {
         input.addFrom (0, 0, input, 1, 0, n);
@@ -135,7 +148,14 @@ juce::Result SoundEngine::readOneShot (const juce::File& file, UserSample& sampl
     const int rate = juce::roundToInt (reader->sampleRate / factor);
     const auto gain = 0.9f / std::max (0.05f, input.getMagnitude (0, 0, n));
     juce::MemoryOutputStream pcm;
-    for (int i = 0; i < n; i += factor)
+    int start = 0;
+    if (mp3)
+    {
+        // Remove encoder priming silence without cutting into the attack.
+        while (start < std::min (n, 2304) && std::abs (input.getSample (0, start)) < 0.0001f) ++start;
+        start = std::max (0, start - 16);
+    }
+    for (int i = start; i < n; i += factor)
     {
         const int count = std::min (factor, n - i);
         float sum = 0;
@@ -287,7 +307,7 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
     hit = {};
     hit.sample = &sample;
     hit.gain = static_cast<float> (velocity) / 127.0f;
-    hit.speed = playbackSpeed (patch.semitones);
+    hit.speed = playbackSpeed (patch.pitch());
     const auto& replacement = state.channels[index].userSample;
     if (replacement.matches (sound))
     {

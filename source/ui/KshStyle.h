@@ -1274,7 +1274,7 @@ namespace ksh::ui
                 if (icon == "computer")
                 {
                     const bool compact = b.getHeight() < 60;
-                    const bool labelled = compact && b.getButtonText().isNotEmpty();
+                    const bool labelled = compact && b.getWidth() >= 68 && b.getButtonText().isNotEmpty();
                     const float size = labelled ? 20.0f : compact ? 24.0f : 34.0f;
                     const auto iconBounds = labelled ? r.removeFromLeft (26) : r;
                     if (labelled)
@@ -1318,7 +1318,14 @@ namespace ksh::ui
                                                 : juce::jmin (30.0f, r.getWidth() * 0.84f);
                 const float editScale = !patternEditIcon ? 1.0f : icon == "clear" ? 0.96f : 0.91f;
                 const float size = iconSize * editScale * (insetFooterArtwork ? footerArtworkScale : 1.0f);
-                g.addTransform (juce::AffineTransform::scale (size / 24).translated (r.getCentreX() - size / 2, r.getCentreY() - size / 2));
+                // Align the painted right edge of each compact mode glyph with the menu bars.
+                float left = r.getCentreX() - size / 2;
+                if (b.getProperties().contains ("menuGlyphInset"))
+                {
+                    const float right = icon == "modules" ? 23.5f : icon == "song" ? 22.0f : 23.0f;
+                    left = r.getRight() - static_cast<float> (b.getProperties()["menuGlyphInset"]) - right * size / 24;
+                }
+                g.addTransform (juce::AffineTransform::scale (size / 24).translated (left, r.getCentreY() - size / 2));
                 juce::Path path;
                 if (icon == "eye")
                 {
@@ -1567,7 +1574,6 @@ namespace ksh::ui
                         g.drawText (juce::String::charToString (digit), digitSlot, juce::Justification::centred, true);
                         digitSlot.translate (stride, 0.0f);
                     }
-                    drawDragArrow (g, bounds.getRight() + 1, readout.getCentreY(), down);
                     text (g, "BPM", readout.withTrimmedTop (labelGap), unitSize, Palette::muted, true);
                 }
                 else
@@ -1901,14 +1907,59 @@ namespace ksh::ui
         int lastTarget = 0;
     };
 
+    // JUCE keeps the primary drag captured. Catch a finger planted during that
+    // drag before it can click another control or dismiss the current editor.
+    class FineTouchSurface final : public juce::Component
+    {
+    public:
+        std::optional<juce::MouseInputSource> owner;
+        bool active() const { return owner && owner->isDragging(); }
+        bool hitTest (int, int) override { return active(); }
+    };
+
+    inline bool hasSecondTouch (const juce::MouseEvent& e)
+    {
+        if (e.source.isMouse()) return false;
+        for (const auto& other : juce::Desktop::getInstance().getMouseSources())
+            if (other.isTouch() && other.isDragging() && other != e.source)
+                if (auto* surface = dynamic_cast<FineTouchSurface*> (other.getComponentUnderMouse());
+                    surface && surface->owner == e.source)
+                    return true;
+        return false;
+    }
+
     struct DragDistance
     {
         float previous = 0, total = 0;
-        float update (float position, const juce::MouseEvent& e)
+        float update (float position, bool fine)
         {
-            total += (position - previous) * (e.source.isMouse() && e.mods.isShiftDown() ? 0.2f : 1.0f);
+            // Scale only new travel so entering or leaving fine mode never jumps.
+            total += (position - previous) * (fine ? 0.2f : 1.0f);
             previous = position;
             return total;
+        }
+        float update (float position, const juce::MouseEvent& e)
+        {
+            return update (position, e.source.isMouse() ? e.mods.isShiftDown() : hasSecondTouch (e));
+        }
+    };
+
+    struct TouchDrag
+    {
+        std::optional<juce::MouseInputSource> pointer;
+        DragDistance x, y;
+        bool accepts (const juce::MouseEvent& e) const { return !pointer || *pointer == e.source; }
+        void start (const juce::MouseEvent& e)
+        {
+            pointer = e.source;
+            x = { e.position.x, e.position.x };
+            y = { e.position.y, e.position.y };
+        }
+        juce::Point<float> position (const juce::MouseEvent& e)
+        {
+            if (e.source.isMouse()) return e.position;
+            const bool fine = hasSecondTouch (e);
+            return { x.update (e.position.x, fine), y.update (e.position.y, fine) };
         }
     };
 
@@ -1919,6 +1970,8 @@ namespace ksh::ui
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            if (!touchDrag.accepts (e)) return;
+            if (!e.source.isMouse()) touchDrag.start (e);
             fineDrag = isHorizontal() && e.source.isMouse() && e.mods.isShiftDown() && !e.mods.isPopupMenu();
             if (!fineDrag) return juce::Slider::mouseDown (e);
             fineStart = valueToProportionOfLength (getValue());
@@ -1926,16 +1979,20 @@ namespace ksh::ui
         }
         void mouseDrag (const juce::MouseEvent& e) override
         {
-            if (!fineDrag) return juce::Slider::mouseDrag (e);
+            if (!touchDrag.accepts (e)) return;
+            if (!fineDrag) return juce::Slider::mouseDrag (e.withNewPosition (touchDrag.position (e)));
             const double delta = (e.position.x - e.mouseDownPosition.x) / (5.0 * std::max (1, getWidth()));
             setValue (proportionOfLengthToValue (std::clamp (fineStart + delta, 0.0, 1.0)), juce::sendNotificationSync);
         }
         void mouseUp (const juce::MouseEvent& e) override
         {
+            if (!touchDrag.accepts (e)) return;
+            touchDrag.pointer.reset();
             if (!std::exchange (fineDrag, false)) return juce::Slider::mouseUp (e);
             fineGesture.reset();
         }
     private:
+        TouchDrag touchDrag;
         bool fineDrag = false;
         double fineStart = 0;
         std::optional<ScopedDragNotification> fineGesture;
@@ -2597,6 +2654,8 @@ namespace ksh::ui
         void mouseExit (const juce::MouseEvent&) override { repaint(); }
         void mouseDown (const juce::MouseEvent& e) override
         {
+            if (dragging && dragPointer != e.source.getIndex()) return;
+            dragPointer = e.source.getIndex();
             endWheelGesture();
             if (!isEnabled())
                 return;
@@ -2636,7 +2695,7 @@ namespace ksh::ui
         }
         void mouseDrag (const juce::MouseEvent& e) override
         {
-            if (dragging)
+            if (dragging && dragPointer == e.source.getIndex())
             {
                 if (e.getDistanceFromDragStart() > 4)
                     stopTimer();
@@ -2660,7 +2719,7 @@ namespace ksh::ui
         }
         void mouseUp (const juce::MouseEvent& e) override
         {
-            if (!dragging)
+            if (!dragging || dragPointer != e.source.getIndex())
                 return;
             stopTimer();
             dragging = false;
@@ -2797,6 +2856,7 @@ namespace ksh::ui
         bool inlineTextDisplay = false;
         std::optional<juce::Colour> highlightAccent;
         bool dragging = false, wheeling = false;
+        int dragPointer = -1;
         DragDistance distanceDragged;
        #if JUCE_IOS
         bool draggingHorizontally = true;

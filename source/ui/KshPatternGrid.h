@@ -54,10 +54,12 @@ namespace ksh::ui
         void updateModifiers (const juce::ModifierKeys&);
         void cancelGesture();
         void finishVelocityDrawing();
+        bool drawCanFollow() const { return drag == Drag::velocityDraw && !gesturePointer && !velocityDrawPoint; }
         void showSoundLane (int channel, int lane);
         juce::Rectangle<float> velocityDrawingBounds() const;
         bool handleCellPopupMouseDown (const juce::Component* clicked);
         bool hasActiveGesture() const;
+        bool adjustingValue() const { return drag == Drag::value || (splitPress && splitPress->scrubbing); }
         Layer displayLayer() const;
         juce::Rectangle<float> cellBounds (Location) const;
         juce::Point<float> hitPosition (Location, int rollIndex = 0) const;
@@ -391,6 +393,7 @@ namespace ksh::ui
         void paintLineGuide (juce::Graphics&);
         VelocityEdge lineStart { 0, 0 };
         int lineVelocity = 100;
+        DragDistance valueDistance;
         int valueStep = 0, valueVelocity = 100;
         float valueX = 0;
         void updateTrackControlColours (int channel);

@@ -20,7 +20,7 @@ public:
     static juce::Result readOneShot (const juce::File&, UserSample&);
     // Message-thread only. Never read a live voice or a mutable playback buffer.
     static const Waveform& waveform (size_t index);
-    static double playbackSpeed (int semitones) { return std::exp2 (semitones / 12.0); }
+    static double playbackSpeed (double semitones) { return std::exp2 (semitones / 12.0); }
     static double decayGain (double remaining, int slope)
     {
         const double e = std::clamp (remaining, 0.0, 1.0);

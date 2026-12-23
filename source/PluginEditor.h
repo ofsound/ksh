@@ -9,6 +9,8 @@
 #include "platform/KshIOSFileDrop.h"
 #endif
 
+namespace ksh::ui { class SampleBrowser; }
+
 //==============================================================================
 class PluginEditor : public juce::AudioProcessorEditor, private juce::Timer, private juce::ChangeListener, public juce::FileDragAndDropTarget
 {
@@ -32,6 +34,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragMove (const juce::StringArray&, int, int) override;
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
 
@@ -87,6 +90,9 @@ private:
         const juce::String& errorMessage = {}) const;
 
     std::unique_ptr<ksh::ui::NativeEditor> nativeView;
+    std::unique_ptr<ksh::ui::SampleBrowser> sampleBrowser;
+    int sampleTarget (int, int, juce::Rectangle<int>* = nullptr);
+    juce::Rectangle<int> sampleDropBounds;
     bool usesHostedTabletViewport() const;
     void updateViewport (juce::Rectangle<float>);
     void layoutNativeView (juce::Rectangle<float>, bool onPhone);

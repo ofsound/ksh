@@ -1,3 +1,4 @@
+#include <BinaryData.h>
 #include "helpers/test_helpers.h"
 #include "helpers/native_ui_helpers.h"
 #include <PluginEditor.h>
@@ -597,7 +598,19 @@ TEST_CASE ("Fullscreen standalone fits small viewports despite saved zoom", "[na
     for (const auto viewport : { juce::Rectangle<int> (1024, 768), juce::Rectangle<int> (768, 1024), juce::Rectangle<int> (320, 700) })
     {
         editor.setBounds (viewport);
-        CHECK (view->getWidth() * 3 == view->getHeight() * 4);
+        if (viewport.getHeight() > viewport.getWidth())
+        {
+            CHECK (view->layout.tallMode);
+            CHECK (view->layout.visibleTracks() == view->layout.channels);
+            CHECK (view->getHeight() > view->getWidth());
+            const auto last = view->layout.cell ({ view->layout.channelForTrack (view->layout.lastVisibleTrack()), 0 });
+            CHECK (std::abs (last.getBottom() - view->layout.gridHeight()) < 0.01f);
+        }
+        else
+        {
+            CHECK_FALSE (view->layout.tallMode);
+            CHECK (view->getWidth() * 3 == view->getHeight() * 4);
+        }
         for (const int savedScale : { 50, 100, 120 })
         {
             processor.setProjectUiScalePercent (savedScale);
@@ -1123,6 +1136,16 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     CHECK (savedDetails.name == "Morning drive");
     CHECK (savedDetails.author == "Ben");
     CHECK (savedDetails.description == "Updated notes");
+    editor.showProjectBrowser (root, {}, ProjectBrowser::Details { "New", {}, {} }, listing, {});
+    CHECK (author->getText() == "Ben");
+    author->setText ("Cancelled");
+    browser->dismiss();
+    editor.showProjectBrowser (root, {}, ProjectBrowser::Details { "New", {}, {} }, listing, {});
+    CHECK (author->getText() == "Ben");
+    browser->dismiss();
+    editor.showProjectBrowser (root, existing, ProjectBrowser::Details { "Existing", "Other", {} }, listing, {});
+    CHECK (author->getText() == "Other");
+    browser->dismiss();
     CHECK (preferences->getValue ("favoriteProjectPaths").contains ("Morning drive.kshproject"));
 }
 
@@ -7716,6 +7739,37 @@ TEST_CASE ("Settings preserves the active view and edits recording in place", "[
     REQUIRE (view->isVisible());
     CHECK (view->wheel.isVisible() == !tablet);
     CHECK (view->tips.isVisible() == !tablet);
+    view->visiblePads.onClick();
+    CHECK (view->visiblePads.getToggleState());
+    CHECK (prefs->getBoolValue ("visiblePadsOnly"));
+    const auto checkPads = [&]
+    {
+        int count = 0;
+        for (auto* strip : editor.getChildren())
+            if (strip->getTitle() == "Performance pads")
+                for (auto* pad : strip->getChildren())
+                    if (pad->getTitle().startsWith ("Trigger channel "))
+                    {
+                        const int track = pad->getTitle().getTrailingIntValue() - 1;
+                        CHECK (pad->isVisible() == editor.layout.channelVisible (track));
+                        if (pad->isVisible()) ++count;
+                    }
+        CHECK (count == editor.layout.visibleTracks());
+    };
+    checkPads();
+    editor.layout.firstTrack = editor.layout.maxFirstTrack();
+    editor.sync();
+    checkPads();
+    if (!tablet)
+    {
+        const int scroll = editor.layout.firstTrack;
+        editor.setTabletPortraitHeight (1867);
+        CHECK (editor.layout.visibleTracks() == editor.layout.channels);
+        checkPads();
+        editor.setTabletPortraitHeight (0);
+        CHECK (editor.layout.firstTrack == scroll);
+    }
+    view->visiblePads.onClick();
     CHECK (view->shortcuts.isVisible() == !tablet);
     CHECK (view->getBottom() == editor.getHeight() - (tablet ? 0 : Layout::footerHeight));
     const bool expanded = view->expanded.getToggleState();
@@ -9535,8 +9589,12 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         CHECK (dial->effectType == before.patch.values[key]);
         if (key == P::filterType)
         {
-            REQUIRE (dial->chooseResonance);
-            dial->chooseResonance (4);
+            CHECK_FALSE (dial->chooseResonance);
+            SoundDial* resonance = nullptr;
+            for (auto* child : view->getChildren())
+                if (child->getTitle() == "Filter Res") resonance = dynamic_cast<SoundDial*> (child);
+            REQUIRE (resonance);
+            resonance->setValue (100, juce::sendNotificationSync);
             CHECK (patch.values[P::filterResonance] == 100);
             CHECK (patch.values[P::impact] == before.patch.values[P::impact]);
             editor.controller.undo();
@@ -9553,6 +9611,10 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     auto* nextPreset = chooserButton (*view, "Next factory preset");
     auto* presets = chooserButton (*view, "Factory presets");
     REQUIRE ((previousPreset && nextPreset && presets));
+    CHECK (previousPreset->getProperties()["icon"].toString() == "projectPrevious");
+    CHECK (nextPreset->getProperties()["icon"].toString() == "projectNext");
+    CHECK (button->getProperties()["icon"].toString() == "power");
+    CHECK (solo->getButtonText() == "S");
     CHECK (previousPreset->getRight() <= presets->getX());
     CHECK (nextPreset->getX() >= presets->getRight());
     CHECK (presets->getWidth() > 75);
@@ -9659,6 +9721,17 @@ TEST_CASE ("Song footer supports append, reorder, undo and switching back to Gri
     CHECK (song.enabled);
 }
 
+TEST_CASE ("Changing drag precision only scales new movement", "[native-ui][touch]")
+{
+    DragDistance drag;
+    CHECK (drag.update (30, false) == Catch::Approx (30));
+    CHECK (drag.update (30, true) == Catch::Approx (30));
+    CHECK (drag.update (50, true) == Catch::Approx (34));
+    CHECK (drag.update (40, true) == Catch::Approx (32));
+    CHECK (drag.update (40, false) == Catch::Approx (32));
+    CHECK (drag.update (30, false) == Catch::Approx (22));
+}
+
 TEST_CASE ("Sound lanes draw over empty steps and open the pencil without touching hits", "[native-ui][locks]")
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -9678,6 +9751,9 @@ TEST_CASE ("Sound lanes draw over empty steps and open the pencil without touchi
     captureMainView (editor, "lock-options.png");
     filter->onClick();
     CHECK_FALSE (grid->choicePanel.isVisible());
+    REQUIRE_FALSE (grid->velocityDrawingBounds().isEmpty());
+    grid->finishVelocityDrawing();
+    CHECK_FALSE (controller.canUndo());
     const auto start = grid->layout.cell ({ 0, 1 }).getCentre();
     const auto end = grid->layout.cell ({ 0, 5 }).getCentre();
     const int left = juce::ModifierKeys::leftButtonModifier;
@@ -9991,8 +10067,12 @@ TEST_CASE ("Record Mod works in individual editors and shared Mod appears on eve
         REQUIRE (chooserButton (grid->choicePanel, label));
     captureMainView (editor, "shared-mod.png");
     chooserButton (grid->choicePanel, "Attack")->onClick();
+    REQUIRE_FALSE (grid->velocityDrawingBounds().isEmpty());
+    grid->finishVelocityDrawing();
     second->onClick();
     chooserButton (grid->choicePanel, "Y (Focus)")->onClick();
+    REQUIRE_FALSE (grid->velocityDrawingBounds().isEmpty());
+    grid->finishVelocityDrawing();
     CHECK (first->getButtonText() == "Att");
     CHECK (second->getButtonText().startsWith ("Y"));
     editor.controller.command ("channel_cc", { 9, 1, 74, 1 }, "CC");
@@ -10038,4 +10118,67 @@ TEST_CASE ("Mod boundary drags redraw straight lines without changing notes", "[
     CHECK_FALSE (editor.controller.cell ({ 0, 2 }).enabled);
     editor.controller.undo();
     CHECK (code (2) == 0);
+}
+
+TEST_CASE ("The rack sample control opens the browser and accepts audio drops on its own track", "[native-ui][sample-browser]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    juce::TemporaryFile settings (".settings");
+    juce::PropertiesFile::Options options;
+    options.millisecondsBeforeSaving = -1;
+    auto prefs = std::make_shared<juce::PropertiesFile> (settings.getFile(), options);
+    const auto library = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("sample-drop", {});
+    const juce::ScopeGuard cleanup { [&] { library.deleteRecursively(); } };
+    REQUIRE (library.createDirectory().wasOk());
+    prefs->setValue ("sampleRoot", library.getFullPathName());
+    const auto file = library.getChildFile ("User hit.wav");
+    REQUIRE (file.replaceWithData (BinaryData::kick027_wav, BinaryData::kick027_wavSize));
+    PluginEditor editor (processor, false, prefs);
+    editor.setVisible (true);
+    auto* view = dynamic_cast<NativeEditor*> (editor.getChildComponent (0));
+    REQUIRE (view);
+    auto* button = chooserButton (*view, "Sound modules");
+    REQUIRE (button);
+    button->onClick();
+    SoundPanel* target = nullptr;
+    const auto visit = [&] (auto& recurse, juce::Component& parent) -> void
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (!child->isVisible()) continue;
+            if (auto* panel = dynamic_cast<SoundPanel*> (child); panel && !panel->melodic && panel->sampleTrack >= 0)
+            {
+                const auto point = editor.getLocalPoint (panel, panel->dials.front().getBounds().getCentre());
+                if (panel->isParentOf (editor.getComponentAt (point))) target = panel;
+            }
+            recurse (recurse, *child);
+        }
+    };
+    visit (visit, editor);
+    REQUIRE (target);
+    const auto index = static_cast<size_t> (target->sampleTrack);
+    auto& dial = target->dials.front();
+    const auto centre = dial.getLocalBounds().toFloat().getCentre();
+    dial.mouseDown (gridEvent (dial, centre, centre, juce::ModifierKeys::leftButtonModifier));
+    dial.mouseUp (gridEvent (dial, centre, centre, 0));
+    auto* browser = editor.getChildComponent (1);
+    REQUIRE (browser);
+    REQUIRE (browser->isVisible());
+    CHECK (browser->getTitle() == "Sample browser");
+    CHECK (browser->getBounds() == view->mainContentBounds());
+    REQUIRE (browser->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    const auto drop = editor.getLocalPoint (&dial, centre.toInt());
+    const auto epoch = processor.getUiBridge().getDocumentEpoch();
+    editor.filesDropped ({ file.getFullPathName() }, drop.x, drop.y);
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 3000;
+    while (!view->controller.state.playback.channels[index].userSample.audio && juce::Time::getMillisecondCounterHiRes() < deadline)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    CHECK (processor.getUiBridge().getDocumentEpoch() == epoch);
+    CHECK (view->controller.state.playback.channels[index].userSample.name == "User hit");
+    CHECK (dial.sampleTitle == "User hit");
+    CHECK_FALSE (browser->isVisible());
+    view->controller.undo();
+    CHECK (dial.sampleTitle.isEmpty());
 }

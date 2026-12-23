@@ -150,6 +150,7 @@ public:
     std::function<void (juce::Component&)> showStandaloneMidiOutputMenu;
     std::function<juce::PopupMenu (juce::Component&)> standaloneMidiMenuItems;
     std::function<void()> showStandaloneAudioSettings;
+    std::function<void (juce::Component&)> showLinkSettings;
     bool hasStandaloneSync() const { return standaloneSync != nullptr; }
     void setStandaloneSync (ksh::StandaloneSync*);
     bool isStandaloneLaunchPending() const { return standaloneLaunchPending.load (std::memory_order_relaxed); }
@@ -215,6 +216,7 @@ public:
                              const juce::String& modifiedAt,
                              std::optional<juce::String> author = std::nullopt);
     void resetProject();
+    bool setStarterLayout (bool onPhone, bool compactTablet);
     [[nodiscard]] juce::String getProjectName() const;
     [[nodiscard]] juce::String getProjectDescription() const;
     [[nodiscard]] juce::String getProjectAuthor() const;
@@ -249,7 +251,8 @@ private:
     void sendStandaloneMidiOutput (const juce::MidiBuffer&, int numSamples, juce::Optional<juce::uint64> presentationTimeNs = {});
     void renderStandaloneMetronome (juce::AudioBuffer<float>&, double ppq, double bpm, bool playing, bool reset, int firstPlaybackSample);
     friend class PluginProcessorTestPeer;
-    bool phoneStarterKit = false;
+    int starterBankSize = 8;
+    std::optional<unsigned long> initialKitVersion;
    #if JUCE_IOS
     std::shared_ptr<ksh::IOSProjectLibrary> iosProjectLibrary;
    #endif

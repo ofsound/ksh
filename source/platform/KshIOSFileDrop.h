@@ -8,7 +8,8 @@ namespace ksh
     {
     public:
         using FileReady = std::function<void (std::shared_ptr<juce::TemporaryFile>, juce::String originalName)>;
-        IOSFileDrop (juce::Component&, std::function<FileReady()>);
+        IOSFileDrop (juce::Component&, std::function<FileReady (juce::Point<int>)>);
+        static juce::File sampleFolder (juce::PropertiesFile&, juce::URL, std::shared_ptr<void>&);
         ~IOSFileDrop() override;
 
     private:

@@ -234,7 +234,8 @@ namespace ksh::ui
 
         void applyEdits (const nlohmann::json& edits, bool lockable)
         {
-            if (lockable && capture (edits, recordLocks)) return;
+            if (lockable && std::ranges::none_of (edits, [] (const auto& edit) { return edit[1] == static_cast<int> (TrackSound::fineTune); })
+                && capture (edits, recordLocks)) return;
             auto drums = nlohmann::json::array();
             auto synth = controller.state.playback.melodic;
             using P = MelodicPatch;
@@ -627,6 +628,12 @@ namespace ksh::ui
         }
 
     public:
+        static SoundPanel* stripPanel (juce::Component& component)
+        {
+            if (auto* strip = dynamic_cast<Strip*> (&component)) return strip->panel.get();
+            return nullptr;
+        }
+
         std::function<void (juce::Component&, size_t, const SoundLocks&)> previewCapture;
         std::function<void (SoundDial&, size_t, int)> previewDial;
         std::function<void (int, int)> jumpToLane;

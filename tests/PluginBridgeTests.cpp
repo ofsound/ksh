@@ -14,7 +14,6 @@
 class PluginProcessorTestPeer
 {
 public:
-    static void usePhoneKit (PluginProcessor& processor) { processor.phoneStarterKit = true; }
     static void setRecordingClock (PluginProcessor& processor, double ppq, double timestampMs,
                                    ksh::HostLoopRange loop = {}, bool playing = true)
     {
@@ -141,6 +140,16 @@ TEST_CASE ("Jam uses the recording quantization strength for timing offsets", "[
     CHECK_FALSE (take->swing);
     CHECK (take->pattern[2][4].velocity == 77);
     CHECK (take->pattern[2][4].nudge == 12 * (100 - strength) / 100);
+}
+
+TEST_CASE ("Jam never infers a double-length swing target", "[plugin][jam]")
+{
+    std::vector<ksh::JamHit> hits;
+    for (int i = 0; i < 8; ++i)
+        hits.push_back ({ 1000.0 + i * 250.0 + (i % 2 ? 37.5 : 0.0), 0, 95 });
+    const auto take = ksh::transcribeJam (hits, 3000.0, 120.0, 0, 0);
+    REQUIRE (take);
+    CHECK ((!take->swing || take->swing->subdivision == 0));
 }
 
 TEST_CASE ("Jam captures pad and MIDI hits while stopped and replaces one pattern with undo", "[plugin][jam]")
@@ -2809,7 +2818,7 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
     auto legacy = settings.json();
     auto& values = legacy["patch"];
     for (auto [key, maximum] : { std::pair { P::driveType, 3 }, std::pair { P::reverbType, 2 },
-                                 std::pair { P::filterResonance, 100 }, std::pair { P::division, 5 } })
+                                 std::pair { P::filterResonance, 100 }, std::pair { P::division, ksh::TrackSound::freeDelay } })
     {
         for (int invalid : { -1, maximum + 1 })
         {
@@ -2818,6 +2827,8 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
             CHECK_FALSE (ksh::MelodicSettings::parse (bad));
         }
     }
+    values[P::division] = ksh::TrackSound::freeDelay;
+    REQUIRE (ksh::MelodicSettings::parse (legacy));
     while (values.size() > P::motion)
         values.erase (values.size() - 1);
     for (int old = 0; old <= 4; ++old)
@@ -2994,25 +3005,52 @@ TEST_CASE ("Both ladder slopes reject the opposite frequency band on either side
     CHECK (response (2, 50, 100) < response (1, 50, 100));
 }
 
-TEST_CASE ("New iPhone projects put the C minor pentatonic octave after six drum tracks", "[iphone][starter-kit]")
+TEST_CASE ("Compact starter kits split drum and C minor pentatonic banks without changing edited or restored projects", "[iphone][starter-kit]")
 {
     using AP = juce::AudioProcessor;
     AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
     PluginProcessor processor;
     AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
-    PluginProcessorTestPeer::usePhoneKit (processor);
-    processor.resetProject();
-    const auto document = processor.editorDocument();
-    constexpr std::array notes { 48, 51, 53, 55, 58, 60 };
-    for (size_t i = 0; i < notes.size(); ++i)
+    const bool phone = GENERATE (true, false);
+    const size_t count = phone ? 6 : 5;
+    const auto checkKit = [&]
     {
-        const auto& drum = document.settings.channels[i].sound;
-        CHECK (drum.enabled);
-        CHECK (drum.selected == std::min (static_cast<int> (i), 3));
-        const auto& track = document.settings.channels[i + notes.size()];
-        CHECK_FALSE (track.sound.enabled);
-        CHECK_FALSE (track.controller);
-        CHECK (track.note == notes[i]);
+        const auto document = processor.editorDocument();
+        constexpr std::array notes { 48, 51, 53, 55, 58, 60 };
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto& drum = document.settings.channels[i].sound;
+            CHECK (drum.enabled);
+            CHECK (drum.selected == std::min (static_cast<int> (i), 3));
+            const auto& track = document.settings.channels[i + count];
+            CHECK_FALSE (track.sound.enabled);
+            CHECK_FALSE (track.controller);
+            CHECK (track.note == notes[i]);
+        }
+        CHECK_FALSE (processor.isDocumentModified());
+    };
+    SECTION ("First presentation and New Project")
+    {
+        CHECK (processor.setStarterLayout (phone, !phone));
+        checkKit();
+        processor.resetProject();
+        checkKit();
+        CHECK_FALSE (processor.setStarterLayout (false, false));
+        checkKit();
+    }
+    SECTION ("Edited or restored project")
+    {
+        const bool restore = GENERATE (false, true);
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_sound", { 6, 0, 1 }));
+        if (restore)
+        {
+            juce::MemoryBlock data;
+            processor.getStateInformation (data);
+            processor.setStateInformation (data.getData(), static_cast<int> (data.getSize()));
+        }
+        const auto before = processor.editorDocument();
+        CHECK_FALSE (processor.setStarterLayout (phone, !phone));
+        CHECK (processor.editorDocument() == before);
     }
 }
 

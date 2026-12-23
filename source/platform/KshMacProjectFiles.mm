@@ -89,7 +89,7 @@ namespace ksh
             [url stopAccessingSecurityScopedResource];
         } };
         scopedFile = fileFromURL (resolved);
-        if (!scopedFile.existsAsFile())
+        if (!scopedFile.exists())
             releaseAccessUnless ({});
         return scopedFile;
     }

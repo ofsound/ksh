@@ -16,7 +16,7 @@ namespace ksh::ui
                 track = row;
                 filter = control == TrackSound::filter || control == TrackSound::filterEnv || control == TrackSound::resonance;
                 values = {};
-                if (filter) show();
+                if (filter || largeReadout) show();
                 else setVisible (false);
             };
             modules.previewCapture = [this] (juce::Component& arm, size_t row, const SoundLocks& held)
@@ -31,6 +31,8 @@ namespace ksh::ui
                 show();
             };
         }
+
+        bool largeReadout = false;
 
         void refresh()
         {
@@ -50,6 +52,13 @@ namespace ksh::ui
             auto body = getLocalBounds().toFloat().reduced (12);
             paintPopupPanel (g, popupPanelOutline (body, 8, getLocalArea (anchor, anchor->getLocalBounds()).toFloat()), accent, glow);
             body.reduce (10, 6);
+            if (largeReadout)
+                if (auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent()))
+                {
+                    auto label = body.removeFromTop (76);
+                    text (g, dial->getName(), label.removeFromTop (28), 22, Palette::text, true);
+                    text (g, dial->displayValue(), label, 40, accent, true);
+                }
             if (filter) paintFilter (g, body.removeFromTop (88), accent);
             const auto position = modules.previewPosition();
             if (values == SoundLocks {} || position.source < 0) return;
@@ -110,10 +119,15 @@ namespace ksh::ui
             expires = juce::Time::getMillisecondCounterHiRes() + 450;
             const auto target = parent->getLocalArea (anchor, anchor->getLocalBounds());
             const int rows = std::min (2, static_cast<int> (std::ranges::count_if (values, [] (auto v) { return v != 0; })));
-            const int height = 36 + (filter ? 88 : 0) + 72 * rows;
+            const bool opposite = largeReadout && dynamic_cast<SoundDial*> (anchor.getComponent());
+            const int height = 36 + (opposite ? 76 : 0) + (filter ? 88 : 0) + 72 * rows;
             const int width = std::min (parent->getWidth(), rows ? 400 : 300);
             const int y = target.getY() >= height ? target.getY() - height : target.getBottom();
-            setBounds (juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height).constrainedWithin (parent->getLocalBounds()));
+            const int x = target.getCentreX() < parent->getWidth() / 2 ? parent->getWidth() - width : 0;
+            const int oppositeY = target.getY() >= height ? target.getY() - height : (parent->getHeight() - height) / 2;
+            const auto bounds = opposite ? juce::Rectangle<int> (x, oppositeY, width, height)
+                                         : juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height);
+            setBounds (bounds.constrainedWithin (parent->getLocalBounds()));
             setVisible (true);
             toFront (false);
             repaint();

@@ -1,4 +1,5 @@
 #include <PluginEditor.h>
+#include <ui/KshSampleBrowser.h>
 #include <engine/KshMath.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <catch2/catch_approx.hpp>
@@ -285,4 +286,152 @@ TEST_CASE ("A closed editor's pending drum transcription cannot replace the proj
 
     CHECK (processor.getUiBridge().getDocumentEpoch() == epoch + 1);
     CHECK (processor.getStandaloneTempoBpm() == Catch::Approx (144.0));
+}
+
+TEST_CASE ("Rack one-shots audition without edits and travel with the project", "[sample-browser][sound]")
+{
+    const auto extension = GENERATE (".wav", ".aif", ".mp3");
+    const juce::TemporaryFile temp (extension);
+    const auto path = temp.getFile();
+    if (path.hasFileExtension ("mp3"))
+    {
+        // 90 ms of generated 400 Hz sine, mono MP3 at 22.05 kHz.
+        juce::MemoryOutputStream bytes;
+        REQUIRE (juce::Base64::convertFromBase64 (bytes, "SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYzLjE2LjEwMAAAAAAAAAAAAAAA//NwxAAAAAAAAAAAAEluZm8AAAAPAAAABgAAAykAWlpaWlpaWlpaWlpaWlpaWnt7e3t7e3t7e3t7e3t7e3t7nJycnJycnJycnJycnJycnL29vb29vb29vb29vb29vb293t7e3t7e3t7e3t7e3t7e3t7/////////////////////AAAAAExhdmM2My4yNAAAAAAAAAAAAAAAAALzfwAAAAAAAAMphVvL6AAAAAAAAAAAAAAAAAD/80DEABNgYohfTxgAAafbbfhD0POc0zTNNRrgWwAjAIwFsFWIeQs62eO8pR5EoCDi4Pg/wxwf8MSnn+UdoD/AjtAf4Edw/ynv6P4PgQEAQBAMA+D74EBA5v6FEkgMAhQwuJPju5IYnf/zQsQNF3FmbAucgADUfGXhiVMn1U6Y2SR8ZnGWx0YdCirpxUNGFkoWGhYT+KSEpCFvyAjMjKk1/kWIEYkVIr/5SIsRYxLpMmX/+Xi8iXS6DQV/4KiIKgqIjx3/9CkSWSWWSQf8zFcRUP/zQMQLEMBOXH/dAAIIwPAQwtEQwBAcxdIA8FikxqF8MFliS5nupYjaPJ91LO30/vvbrb+x2pIXQu/9nb+j+z9P7psU62oiEADMAZAFRgAcMAqAYDAzAQwwL4BGMK0CzzBHAX0wVQU///NCxCMZWFYYAV8AADUWFkowtYL+MMSCLDBDAGgwDIADMBbAYTAMwBcwBsAFBIAKXjT7Yzt/+ln39FPRYMu72/fV/qQrR2u/oV9xLQpq4uoCP/bIBhacxhYMmAxRNQ8ZNEppGcjhvMXl//NAxBkasYJ0y5x4AIeGIgoHyQyaKgSCb11qWGcANAC0JIwzWY40Qlotxh23V5WO/VRopCbP/tSJm6HL91a3f/++NUzu9GaDmLCx///8a1/v/UaDkBEQn/8BB0AmWDYFYPh1YaUCrhH/80LECQK4AbDhwBgAPE1MQU1FNC4xVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU="));
+        REQUIRE (path.replaceWithData (bytes.getData(), bytes.getDataSize()));
+    }
+    else if (path.hasFileExtension ("aif"))
+    {
+        juce::AudioBuffer<float> audio (1, 2205);
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+            audio.setSample (0, i, std::sin (static_cast<float> (i) * 0.1f));
+        juce::AiffAudioFormat format;
+        std::unique_ptr<juce::OutputStream> output = path.createOutputStream();
+        auto writer = format.createWriterFor (output, juce::AudioFormatWriterOptions().withSampleRate (22050).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()));
+    }
+    else writeWave (path, 120, 0, 2, 2);
+    REQUIRE (isDrumAudioFile (path));
+    UserSample hit;
+    const auto result = SoundEngine::readOneShot (path, hit);
+    CAPTURE (extension, result.getErrorMessage().toStdString());
+    REQUIRE (result.wasOk());
+    REQUIRE (hit.audio);
+    REQUIRE (path.deleteFile());
+    PluginProcessor processor;
+    EditorController controller (processor);
+    controller.command ("channel_sound", { 1, TrackSound::module, 0 });
+    controller.command ("channel_sound", { 1, TrackSound::sample, 0 });
+    const auto epoch = controller.state.documentEpoch;
+    processor.markDocumentClean();
+    REQUIRE (processor.setTrackSample (0, epoch, hit, true));
+    CHECK_FALSE (processor.enginePersistenceState().contains ("userSamples"));
+    CHECK_FALSE (processor.isDocumentModified());
+    processor.clearSamplePreview();
+    REQUIRE (controller.useSample (0, epoch, hit));
+    CHECK (processor.isDocumentModified());
+    const auto project = processor.enginePersistenceState();
+    REQUIRE (project.contains ("userSamples"));
+    CHECK (project.dump().find (path.getParentDirectory().getFullPathName().toStdString()) == std::string::npos);
+    auto restored = std::make_unique<KickSnareHatEngine>();
+    REQUIRE (restored->deserializeForPersistence (project));
+    CHECK (restored->channelAt (0).userSample == hit);
+    CHECK_FALSE (restored->channelAt (1).userSample.audio);
+    auto invalid = project;
+    invalid["userSamples"][0][5] = "bad!";
+    CHECK_FALSE (restored->deserializeForPersistence (invalid));
+    CHECK (restored->channelAt (0).userSample == hit);
+
+    auto state = std::make_unique<PlaybackSnapshot>();
+    restored->fillPlaybackSnapshot (*state);
+    SoundEngine engine;
+    engine.prepare (48000);
+    juce::AudioBuffer<float> out (2, 24000);
+    out.clear();
+    SoundEngine::Block block (engine, out, *state, 120);
+    block.triggerSound (0, 0, 127);
+    block.finishTracks (false);
+    block.finish();
+    CHECK (out.getMagnitude (0, out.getNumSamples()) > 0.001f);
+    controller.undo();
+    CHECK_FALSE (controller.state.playback.channels[0].userSample.audio);
+    controller.redo();
+    CHECK (controller.state.playback.channels[0].userSample == hit);
+    REQUIRE (controller.useSample (0, epoch, {}));
+    CHECK_FALSE (processor.enginePersistenceState().contains ("userSamples"));
+    controller.undo();
+    CHECK (controller.state.playback.channels[0].userSample == hit);
+    CHECK_FALSE (processor.setTrackSample (0, epoch + 1, hit, true));
+}
+
+TEST_CASE ("Sample browser follows the latest arrow key, cancels previews and commits once", "[sample-browser][native-ui]")
+{
+    const auto library = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("rack-audio", {});
+    const juce::ScopeGuard cleanup { [&] { library.deleteRecursively(); } };
+    const auto kicks = library.getChildFile ("Kicks");
+    REQUIRE (kicks.createDirectory().wasOk());
+    REQUIRE (library.getChildFile ("Claps").createDirectory().wasOk());
+    writeWave (kicks.getChildFile ("Kick 10.wav"), 120, 0, 2, 2);
+    writeWave (kicks.getChildFile ("Kick 2.wav"), 120, 0, 2, 3);
+    juce::TemporaryFile settingsFile (".settings");
+    juce::PropertiesFile::Options options;
+    options.millisecondsBeforeSaving = -1;
+    juce::PropertiesFile prefs (settingsFile.getFile(), options);
+    prefs.setValue ("sampleRoot", library.getFullPathName());
+
+    PluginProcessor processor;
+    EditorController controller (processor);
+    controller.command ("channel_sound", { 1, TrackSound::module, 0 });
+    juce::ThreadPool pool (1);
+    SampleBrowser browser (controller, prefs, pool);
+    browser.setSize (814, 409);
+    const auto drain = [&]
+    {
+        const auto deadline = juce::Time::getMillisecondCounterHiRes() + 3000;
+        while (pool.getNumJobs() > 0 && juce::Time::getMillisecondCounterHiRes() < deadline)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    };
+    browser.open (0);
+    drain();
+    juce::ListBox* folders = nullptr;
+    juce::ListBox* files = nullptr;
+    for (auto* child : browser.getChildren())
+        if (auto* list = dynamic_cast<juce::ListBox*> (child))
+            (list->getName() == "Sample folders" ? folders : files) = list;
+    REQUIRE (folders);
+    REQUIRE (files);
+    REQUIRE (folders->getListBoxModel()->getNumRows() == 2);
+    folders->selectRow (1);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+    drain();
+    CHECK (prefs.getValue ("sampleFolder") == kicks.getFullPathName());
+    REQUIRE (files->getListBoxModel()->getNumRows() == 2);
+    files->selectRow (0);
+    drain();
+    CHECK_FALSE (processor.enginePersistenceState().contains ("userSamples"));
+    const auto dir = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
+    if (dir.isNotEmpty())
+    {
+        auto stream = juce::File (dir).getChildFile ("samples.png").createOutputStream();
+        REQUIRE (stream);
+        REQUIRE (juce::PNGImageFormat().writeImageToStream (browser.createComponentSnapshot (browser.getLocalBounds()), *stream));
+    }
+    browser.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+    CHECK_FALSE (controller.canUndo());
+    browser.open (0);
+    drain();
+    browser.keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+    browser.keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+    browser.keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+    drain();
+    CHECK_FALSE (browser.isVisible());
+    CHECK (controller.state.playback.channels[0].userSample.name == "Kick 10");
+    controller.undo();
+    CHECK_FALSE (controller.state.playback.channels[0].userSample.audio);
+    CHECK_FALSE (controller.canUndo());
+    browser.open (0, kicks.getChildFile ("Kick 2.wav"));
+    drain();
+    CHECK (controller.state.playback.channels[0].userSample.name == "Kick 2");
 }

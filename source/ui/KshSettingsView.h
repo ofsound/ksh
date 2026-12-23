@@ -52,7 +52,7 @@ namespace ksh::ui
 
         struct Section final : juce::Component
         {
-            Section (const juce::String& label, phoneMenu::Icon glyph) : icon (glyph) { setTitle (label); }
+            explicit Section (const juce::String& label) { setTitle (label); }
 
             void paint (juce::Graphics& g) override
             {
@@ -62,26 +62,24 @@ namespace ksh::ui
                 g.setColour (Palette::border.withAlpha (0.6f));
                 g.drawRoundedRectangle (bounds.reduced (0.5f), 8, 1);
                 auto bar = bounds.reduced (20, 0).withHeight (54);
-                phoneMenu::drawIcon (g, icon, bar.removeFromLeft (26).withSizeKeepingCentre (26, 26), Palette::accent);
-                text (g, getTitle(), bar.withTrimmedLeft (10), 23, Palette::text, true, juce::Justification::centredLeft);
+                text (g, getTitle(), bar, 23, Palette::text, true, juce::Justification::centredLeft);
                 g.setColour (Palette::border.withAlpha (0.7f));
                 g.drawHorizontalLine (53, 20, bounds.getRight() - 20);
                 if (paintDetails) paintDetails (g);
             }
 
             juce::Rectangle<int> body() const { return getLocalBounds().reduced (22, 0).withTrimmedTop (60).withTrimmedBottom (12); }
-            phoneMenu::Icon icon;
             std::function<void (juce::Graphics&)> paintDetails;
         };
 
         juce::Viewport viewport;
         juce::Component content;
-        Section tracks { "Tracks & Grid", phoneMenu::tracks }, recording { "Recording", phoneMenu::clock },
-                colors { "Colors", phoneMenu::palette }, window { "Window", phoneMenu::grid },
-                devices { "Audio & MIDI", phoneMenu::midi }, controls { "Controls", phoneMenu::keyboard };
+        Section tracks { "Tracks & Grid" }, recording { "Recording" }, colors { "Colors" },
+                window { "Window" }, devices { "Audio & MIDI" }, controls { "Help & Controls" };
 
     public:
-        Switch expanded { "Show 16 Tracks", "Include all tracks in Pads and Generate" },
+        Switch expanded { "Show 16 Tracks", "Include all tracks in the grid and Generate" },
+               visiblePads { "Show pads for visible tracks", "Follow the tracks on screen" },
                reverse { "Reverse track order", "Place Track 1 at the bottom" }, values { "Show values", "Display numbers on steps" },
                lock { "Lock Scale", "Keep track assignments across projects" },
                channelColors { "Track colors", "Use a separate color for each track" },
@@ -91,7 +89,7 @@ namespace ksh::ui
                wheel { "Flip scrollwheel direction", "Reverse wheel adjustments" },
                tips { "Show tooltips", "Show control hints in the footer" };
         juce::TextButton close { "Done" }, openColors { "Open" }, saveColors { "Save As..." }, midi { "MIDI routing" },
-                         audio { "Audio/MIDI Settings" }, melodic { "Melodic" }, earlier { juce::String::fromUTF8 ("−") }, later { "+" };
+                         link { "Ableton Link" }, audio { "Audio/MIDI Settings" }, melodic { "Melodic" }, earlier { juce::String::fromUTF8 ("−") }, later { "+" };
         std::array<juce::TextButton, 5> quantize;
         ValueControl offset;
 
@@ -104,12 +102,12 @@ namespace ksh::ui
             addAndMakeVisible (viewport);
             viewport.setViewedComponent (&content, false);
             viewport.setScrollBarsShown (true, false);
-            for (auto* section : { &tracks, &recording, &colors, &window, &devices, &controls })
+            for (auto* section : { &tracks, &recording, &controls, &colors, &window, &devices })
                 content.addAndMakeVisible (*section);
 
-            for (auto* item : { &expanded, &reverse, &values, &lock }) tracks.addAndMakeVisible (*item);
+            for (auto* item : { &expanded, &visiblePads, &reverse, &values, &lock }) tracks.addAndMakeVisible (*item);
             for (auto* item : { &tall, &wide, &zen }) window.addAndMakeVisible (*item);
-            for (auto* item : { &shortcuts, &wheel, &tips }) controls.addAndMakeVisible (*item);
+            for (auto* item : { &tips, &shortcuts, &wheel }) controls.addAndMakeVisible (*item);
             const auto action = [] (juce::Component& parent, juce::TextButton& button, const juce::String& title)
             {
                 parent.addAndMakeVisible (button);
@@ -125,7 +123,7 @@ namespace ksh::ui
             midi.getProperties().set ("dropdown", true);
             devices.paintDetails = [this] (juce::Graphics& g)
             {
-                if (midi.isVisible() && !melodic.isVisible())
+                if (midi.isVisible() && !melodic.isVisible() && !link.isVisible())
                 {
                     auto header = devices.body().withBottom (midi.getY()).toFloat();
                     header = header.withSizeKeepingCentre (header.getWidth(), 46);
@@ -133,6 +131,7 @@ namespace ksh::ui
                     text (g, "Choose an output or configure MIDI Thru", header, 16, Palette::muted, false, juce::Justification::centredLeft);
                 }
             };
+            action (devices, link, "Ableton Link");
             action (devices, audio, audio.getButtonText());
             action (devices, melodic, "Melodic");
             for (size_t i = 0; i < quantize.size(); ++i)
@@ -201,22 +200,22 @@ namespace ksh::ui
             if (viewport.getWidth() < 1) return;
             window.setVisible (tall.isVisible() || wide.isVisible() || zen.isVisible());
             controls.setVisible (shortcuts.isVisible() || wheel.isVisible() || tips.isVisible());
-            devices.setVisible (midi.isVisible() || audio.isVisible() || melodic.isVisible());
+            devices.setVisible (link.isVisible() || midi.isVisible() || audio.isVisible() || melodic.isVisible());
             // Four groups fit a 2 x 2 layout. With more groups, keep the three
             // primary sections together and centre the remaining ones below.
             const int extras = window.isVisible() + devices.isVisible() + controls.isVisible();
             const int columns = extras == 1 ? 2 : 3;
             const int rows = extras == 0 ? 1 : 2;
             constexpr int gap = 20;
-            const int lines = rows == 1 ? 4 : columns == 2 ? 8 : 7;
+            const int lines = rows == 1 ? 5 : 9;
             const int unit = juce::jlimit (Layout::touchTarget, 84, (viewport.getHeight() - rows * (72 + gap)) / lines);
             const int height = rows * (72 + gap) + lines * unit;
             const int width = viewport.getWidth() - (height > viewport.getHeight() ? viewport.getScrollBarThickness() : 0);
             content.setSize (width, juce::jmax (height, viewport.getHeight()));
             const int top = (content.getHeight() - height) / 2;
-            const int firstHeight = 72 + 4 * unit;
+            const int firstHeight = 72 + 5 * unit;
             int index = 0;
-            for (auto* section : { &tracks, &recording, &colors, &window, &devices, &controls })
+            for (auto* section : { &tracks, &recording, &controls, &colors, &window, &devices })
             {
                 if (!section->isVisible()) continue;
                 const bool second = index >= columns;
@@ -229,7 +228,7 @@ namespace ksh::ui
             const auto stack = [this, unit] (Section& section)
             {
                 auto body = section.body();
-                if (&section == &devices && midi.isVisible() && !melodic.isVisible())
+                if (&section == &devices && midi.isVisible() && !melodic.isVisible() && !link.isVisible())
                     body.removeFromTop (unit);
                 for (auto* child : section.getChildren())
                     if (child->isVisible())
@@ -244,15 +243,16 @@ namespace ksh::ui
             stack (controls);
             stack (devices);
             auto body = recording.body();
-            body.removeFromTop (unit);
-            auto buttons = body.removeFromTop (unit).withSizeKeepingCentre (body.getWidth(), Layout::touchTarget);
+            const int recordingLine = body.getHeight() / 4;
+            body.removeFromTop (recordingLine);
+            auto buttons = body.removeFromTop (recordingLine).withSizeKeepingCentre (body.getWidth(), Layout::touchTarget);
             for (int i = 0; i < 5; ++i)
             {
                 const int x = buttons.getWidth() * i / 5;
                 const int end = buttons.getWidth() * (i + 1) / 5;
                 quantize[static_cast<size_t> (i)].setBounds (buttons.withTrimmedLeft (x).withWidth (end - x - (i == 4 ? 0 : 5)));
             }
-            body.removeFromTop (unit);
+            body.removeFromTop (recordingLine);
             body = body.withSizeKeepingCentre (body.getWidth(), Layout::touchTarget);
             earlier.setBounds (body.removeFromLeft (Layout::touchTarget));
             later.setBounds (body.removeFromRight (Layout::touchTarget));

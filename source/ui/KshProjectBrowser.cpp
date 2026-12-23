@@ -201,15 +201,6 @@ namespace ksh::ui
         addAndMakeVisible (list);
         list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         list.setTitle (presets ? "Presets and folders" : "Projects and folders");
-        addChildComponent (restore);
-        restore.getProperties().set ("insetProjectArtwork", true);
-        restore.setTooltip ("Recover the last replaced project as an unsaved copy");
-        restore.onClick = [this]
-        {
-            if (busy || !onRestore) return;
-            dismiss();
-            onRestore();
-        };
        #if JUCE_IOS
         addChildComponent (share);
         share.getProperties().set ("insetProjectArtwork", true);
@@ -394,7 +385,7 @@ namespace ksh::ui
         if (details)
         {
             name.setText (details->name, false);
-            author.setText (details->author, false);
+            author.setText (details->author.isEmpty() && currentFile == juce::File() ? preferences.getValue ("lastAuthor") : details->author, false);
             description.setText (details->description, false);
         }
         favoritePaths.clear();
@@ -606,13 +597,9 @@ namespace ksh::ui
         const int cancelWidth = buttonWidth (cancel.getButtonText(), 94);
         primary.setBounds (actions.removeFromRight (saving ? 104 : buttonWidth (primary.getButtonText(), cancelWidth)));
         cancel.setBounds (actions.removeFromRight (cancelWidth));
-        if (saving)
-        {
-            if (restore.isVisible()) restore.setBounds (actions.removeFromLeft (buttonWidth (restore.getButtonText(), 104)));
-           #if JUCE_IOS
-            if (share.isVisible()) share.setBounds (actions.removeFromLeft (buttonWidth (share.getButtonText(), 76)));
-           #endif
-        }
+       #if JUCE_IOS
+        if (saving && share.isVisible()) share.setBounds (actions.removeFromLeft (buttonWidth (share.getButtonText(), 76)));
+       #endif
         const auto statusRow = content.removeFromBottom (compact ? 24 : 28);
         status.setBounds (statusRow);
         juce::Rectangle<int> contents;
@@ -1218,7 +1205,6 @@ namespace ksh::ui
             setBrowserControl (*crumb);
         if (!breadcrumbs.empty()) breadcrumbs.back()->setEnabled (false);
         setBrowserControl (list);
-        setBrowserControl (restore);
         back.setEnabled (canBrowse && historyIndex > 0);
         forward.setEnabled (canBrowse && historyIndex + 1 < history.size());
         home.setToggleState (location.place == Place::local, juce::dontSendNotification);
@@ -1227,7 +1213,6 @@ namespace ksh::ui
         newFolder.setEnabled (canBrowse && !showingFavorites());
         import.setVisible (!saving && static_cast<bool> (onImportExternal));
         import.setEnabled (canBrowse);
-        restore.setVisible (!formOnly() && !presets && saving && processor.canRestorePreviousProject());
        #if JUCE_IOS
         share.setVisible (!formOnly() && saving && static_cast<bool> (onShare));
         setBrowserControl (share);
@@ -1342,12 +1327,17 @@ namespace ksh::ui
         updateActions();
         const SafePointer<ProjectBrowser> safe (this);
         const auto action = onSubmit;
-        action (destination, details, [safe, destination] (juce::String error)
+        action (destination, details, [safe, destination, submittedAuthor = details.author] (juce::String error)
         {
             if (safe == nullptr) return;
             safe->busy = false;
             if (error.isEmpty())
             {
+                if (safe->saving)
+                {
+                    safe->preferences.setValue ("lastAuthor", submittedAuthor);
+                    safe->preferences.saveIfNeeded();
+                }
                 if (safe->saving && safe->saveFavorite)
                     safe->setFavorite (destination, *safe->saveFavorite);
                 safe->dismiss();

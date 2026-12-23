@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/KshSampleBrowser.h"
 #include "engine/KshMath.h"
 #include "engine/KshPersistence.h"
 #include "ui/KshDrumComputerImport.h"
@@ -73,12 +74,21 @@ PluginEditor::PluginEditor (PluginProcessor& p, bool fitStandaloneToViewport, st
    #endif
     nativeView = std::make_unique<ksh::ui::NativeEditor> (p, std::move (preferences), !fitViewport);
     addAndMakeVisible (*nativeView);
+    sampleBrowser = std::make_unique<ksh::ui::SampleBrowser> (nativeView->controller, nativeView->samplePreferences(), fileImportPool());
+    sampleBrowser->report = [this] (const juce::String& message) { showFileDropStatus (message); };
+    sampleBrowser->onDismiss = [this] { if (nativeView->isShowing()) nativeView->grabKeyboardFocus(); };
+    sampleBrowser->setLookAndFeel (&nativeView->getLookAndFeel());
+    addChildComponent (*sampleBrowser);
+    nativeView->addMouseListener (sampleBrowser.get(), true);
+    nativeView->controller.browseSamples = [this] (int track) { sampleBrowser->open (track); };
    #if JUCE_IOS
-    iosFileDrop = std::make_unique<ksh::IOSFileDrop> (*this, [this]
+    iosFileDrop = std::make_unique<ksh::IOSFileDrop> (*this, [this] (juce::Point<int> point)
     {
+        const int track = sampleTarget (point.x, point.y);
+        const bool rack = nativeView->isRackOpen();
         const auto drop = beginFileDrop();
         const juce::Component::SafePointer<PluginEditor> safe (this);
-        return [safe, drop] (std::shared_ptr<juce::TemporaryFile> staged, juce::String originalName)
+        return [safe, drop, track, rack] (std::shared_ptr<juce::TemporaryFile> staged, juce::String originalName)
         {
             if (safe == nullptr || drop.request != safe->fileDropRequest)
                 return;
@@ -88,6 +98,23 @@ PluginEditor::PluginEditor (PluginProcessor& p, bool fitStandaloneToViewport, st
                 return;
             }
             const auto file = staged->getFile();
+            if (safe->sampleBrowser->isVisible())
+            {
+                safe->showFileDropStatus ({});
+                return;
+            }
+            if ((rack || track >= 0) && (file.hasFileExtension ("audio") || ksh::ui::isDrumAudioFile (file)))
+            {
+                if (track < 0)
+                {
+                    safe->showFileDropStatus ("Drop the sample on a drum track.");
+                    return;
+                }
+                safe->showFileDropStatus ({});
+                if (drop.document == safe->processorRef.getUiBridge().getDocumentEpoch())
+                    safe->sampleBrowser->open (track, file, std::move (staged), originalName);
+                return;
+            }
             safe->analyseFileDrop (drop, file, originalName, std::move (staged));
         };
     });
@@ -106,7 +133,12 @@ PluginEditor::PluginEditor (PluginProcessor& p, bool fitStandaloneToViewport, st
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "KSH project", error);
             safe->nativeView->controller.refresh();
             if ((action == 0 || action == restoreAction) && static_cast<bool> (result["success"]))
+            {
+                auto& layout = safe->nativeView->layout;
+                if (action == 0 && layout.phoneTrackControls)
+                    layout.firstTrack = layout.reverseTracks ? layout.maxFirstTrack() : 0;
                 safe->nativeView->returnToPhoneGrid();
+            }
             if ((action == 2 || action == 5) && static_cast<bool> (result["success"]))
                 safe->nativeView->showProjectSaved();
             safe->updateNativeSize();
@@ -172,6 +204,8 @@ PluginEditor::~PluginEditor()
     iosFileDrop.reset();
     iosLibrary->cancel (false);
    #endif
+    nativeView->removeMouseListener (sampleBrowser.get());
+    sampleBrowser.reset();
     nativeView.reset();
 }
 void PluginEditor::setZenMode (bool enabled)
@@ -393,7 +427,13 @@ void PluginEditor::paintOverChildren (juce::Graphics& g)
     if (fileDragOver)
     {
         g.setColour (Palette::accent.withAlpha (0.65f));
-        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (3.0f), 6.0f, 2.0f);
+        const auto area = (sampleDropBounds.isEmpty() ? getLocalBounds() : sampleDropBounds).toFloat().reduced (3.0f);
+        g.drawRoundedRectangle (area, 6.0f, 2.0f);
+        if (!sampleDropBounds.isEmpty())
+        {
+            g.setColour (Palette::accent.withAlpha (0.15f));
+            g.fillRoundedRectangle (area, 6.0f);
+        }
     }
     if (fileDropStatus.isNotEmpty())
     {
@@ -419,31 +459,69 @@ void PluginEditor::paintOverChildren (juce::Graphics& g)
 
 bool PluginEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    if (files.size() != 1)
+    if (files.size() != 1 || sampleBrowser->isVisible())
         return false;
     const juce::File file (files[0]);
-    return file.hasFileExtension ("kshproject;sbb") || ksh::ui::isDrumAudioFile (file)
+    return file.isDirectory() || file.hasFileExtension ("kshproject;sbb") || ksh::ui::isDrumAudioFile (file)
         || ksh::ui::swingFileType (file) == ksh::ui::SwingFileType::midi;
 }
 
-void PluginEditor::fileDragEnter (const juce::StringArray&, int, int)
+int PluginEditor::sampleTarget (int x, int y, juce::Rectangle<int>* bounds)
+{
+    for (auto* target = getComponentAt (x, y); target && target != this; target = target->getParentComponent())
+    {
+        auto* panel = dynamic_cast<ksh::ui::SoundPanel*> (target);
+        if (!panel) panel = ksh::ui::ModuleView::stripPanel (*target);
+        if (panel && !panel->melodic && panel->isEnabled())
+        {
+            auto* row = panel->getParentComponent();
+            if (!row || ksh::ui::ModuleView::stripPanel (*row) != panel) row = panel;
+            if (bounds) *bounds = getLocalArea (row, row->getLocalBounds());
+            return panel->sampleTrack;
+        }
+    }
+    return -1;
+}
+
+void PluginEditor::fileDragEnter (const juce::StringArray& files, int x, int y)
+{
+    fileDragMove (files, x, y);
+}
+
+void PluginEditor::fileDragMove (const juce::StringArray& files, int x, int y)
 {
     fileDragOver = true;
+    sampleDropBounds = {};
+    if (files.size() == 1 && (ksh::ui::isDrumAudioFile (juce::File (files[0])) || juce::File (files[0]).isDirectory()))
+        sampleTarget (x, y, &sampleDropBounds);
     repaint();
 }
 
 void PluginEditor::fileDragExit (const juce::StringArray&)
 {
     fileDragOver = false;
+    sampleDropBounds = {};
     repaint();
 }
 
-void PluginEditor::filesDropped (const juce::StringArray& files, int, int)
+void PluginEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
     fileDragExit (files);
     if (isInterestedInFileDrag (files))
     {
         const juce::File file (files[0]);
+        if (sampleBrowser->isVisible()) return;
+        const int track = sampleTarget (x, y);
+        if (track >= 0 && (file.isDirectory() || ksh::ui::isDrumAudioFile (file)))
+        {
+            sampleBrowser->open (track, file);
+            return;
+        }
+        if (file.isDirectory() || (nativeView->isRackOpen() && ksh::ui::isDrumAudioFile (file)))
+        {
+            showFileDropStatus ("Drop the sample or folder on a drum track.");
+            return;
+        }
         if (file.hasFileExtension ("kshproject"))
             openDroppedProject (file);
         else
@@ -766,7 +844,9 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
         available = available.reduced (6.0f);
     if (compact && onPhone)
     {
-        available.removeFromTop (juce::jmin (10.0f, available.getHeight() * 0.05f));
+        // Leave room for the system gesture strip on home-button phones.
+        const float topInset = available.getHeight() <= 375.0f && available.getY() < 1.0f ? 20.0f : 10.0f;
+        available.removeFromTop (topInset);
         // Centre within the full viewport without crossing either edge of the safe area.
         const float centreY = getLocalBounds().toFloat().getCentreY();
         const float halfHeight = juce::jmin (centreY - available.getY(), available.getBottom() - centreY);
@@ -788,6 +868,12 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
     const float compactScale = juce::jmin (available.getWidth() / static_cast<float> (compactWidth),
                                            available.getHeight() / static_cast<float> (compactHeight));
     nativeView->setCompactViewport (compact, compactWidth, compactHeight, onPhone, available.getWidth(), compactScale);
+    const bool portrait = mobile && !compact && !onPhone && processorRef.hasStandaloneTransport()
+        && available.getHeight() > available.getWidth();
+    // Allocate the extra portrait space to the grid while retaining the toolbar and inspector scale.
+    const int portraitHeight = portrait ? juce::roundToInt (ksh::ui::Layout::fullWidth
+        * std::min (1.5f, available.getHeight() / available.getWidth())) : 0;
+    nativeView->setTabletPortraitHeight (portraitHeight);
     const auto& layout = nativeView->layout;
     const int nativeWidth = juce::roundToInt (layout.width()), nativeHeight = juce::roundToInt (layout.height());
     const float width = static_cast<float> (nativeWidth), height = static_cast<float> (nativeHeight);
@@ -803,6 +889,11 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
     const auto offset = (centered || mobile) ? available.getCentre() - juce::Point<float> (width * scale, height * scale) * 0.5f : available.getPosition();
     nativeView->setTransform (juce::AffineTransform::scale (scale).translated (offset));
     nativeView->setBounds (0, 0, nativeWidth, nativeHeight);
+    if (sampleBrowser)
+    {
+        sampleBrowser->setTransform (nativeView->getTransform());
+        sampleBrowser->setBounds (nativeView->mainContentBounds());
+    }
 }
 
 void PluginEditor::confirmDiscardingChanges (std::function<void()> proceed)

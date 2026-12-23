@@ -433,6 +433,24 @@ TEST_CASE ("Page follow works with host playback and waits for an active grid ed
     CHECK (grid.layout.firstStep == 32);
     playAt (0);
     CHECK (grid.layout.firstStep == 0);
+    editor.controller.command ("channel_sound", { 1, 0, 0 }, "Add kick");
+    phoneButton (editor, "Mod track 1").onClick();
+    phoneButton (editor, "Filter").onClick();
+    REQUIRE (grid.drawCanFollow());
+    playAt (16);
+    REQUIRE (grid.layout.firstStep == 16);
+    REQUIRE (grid.drawCanFollow());
+    const auto point = grid.velocityDrawingBounds().getCentre();
+    grid.mouseDown (phoneEvent (grid, point, point));
+    playAt (32);
+    CHECK (grid.layout.firstStep == 16);
+    grid.mouseUp (phoneEvent (grid, point, point, 0));
+    playAt (33);
+    CHECK (grid.layout.firstStep == 32);
+    CHECK (grid.drawCanFollow());
+    playAt (0);
+    CHECK (grid.layout.firstStep == 0);
+    grid.finishVelocityDrawing();
     toggle();
     playAt (16);
     CHECK (grid.layout.firstStep == 0);
@@ -2489,6 +2507,11 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         CHECK (editor.layout.channels == 12);
         CHECK (editor.layout.visibleTracks() == 6);
     }
+    else if (hasPatternRail)
+    {
+        CHECK (editor.layout.channels == 10);
+        CHECK (editor.layout.visibleTracks() == 5);
+    }
     ValueControl* probability = nullptr;
     for (auto* child : editor.getChildren())
         if (auto* inspector = dynamic_cast<PreviewPanel*> (child))
@@ -2689,7 +2712,15 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         CHECK (editor.controller.source() == 3);
         CHECK (performancePad.isVisible());
     }
-    CHECK_FALSE (visible ("Generate"));
+    CHECK (visible ("Generate") == !standalone);
+    if (!standalone)
+    {
+        auto& generate = phoneButton (editor, "Generate");
+        CHECK (generate.getRight() < padsToggle.getX());
+        for (auto* button : editor.getChildren())
+            if (button->isVisible() && button->getProperties()["icon"].toString() == "redo")
+                CHECK (generate.getX() > button->getRight());
+    }
     phoneButton (editor, "Open pattern settings").onClick();
     auto& generateToggle = phoneButton (editor, "Generate");
     CHECK_FALSE (generateToggle.getBounds().intersects (phoneButton (editor, "Clear pattern").getBounds()));
@@ -3857,10 +3888,10 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     const auto& melodic = phoneButton (editor, "Melodic");
     const auto& song = phoneButton (editor, "Song");
     const auto& mainGrid = phoneButton (editor, "Grid");
-    CHECK (mainGrid.getBottom() < song.getY());
-    CHECK (song.getBottom() < moduleView.getY());
+    CHECK (mainGrid.getBottom() < moduleView.getY());
     CHECK (moduleView.getBottom() < melodic.getY());
-    for (const auto* mode : { &mainGrid, &song, &moduleView, &melodic })
+    CHECK (melodic.getBottom() < song.getY());
+    for (const auto* mode : { &mainGrid, &moduleView, &melodic, &song })
     {
         CHECK (mode->getRight() == editor.getWidth());
         CHECK (mode->getHeight() >= 42);
@@ -4506,8 +4537,18 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
         CHECK (dial.getHeight() >= 42);
         CHECK (editor.getComponentAt (editor.getLocalPoint (&dial, dial.getLocalBounds().getCentre())) == &dial);
     }
-    for (const auto& dial : panel->dials)
-        CHECK (dial.getBounds().getCentreY() == selector.getBounds().getCentreY());
+    CHECK (panel->dials[0].getBounds().getCentreY() == selector.getBounds().getCentreY());
+    CHECK (panel->dials.back().getY() >= selector.getBottom());
+    CHECK (panel->dials[1].getWidth() >= 72);
+    auto& tuning = panel->dials[1];
+    tuning.chooseType (1);
+    tuning.setValue (37, juce::sendNotificationSync);
+    CHECK (editor.controller.state.playback.channels[0].sound.current().cents == 37);
+    tuning.chooseType (0);
+    CHECK (juce::roundToInt (tuning.getValue()) == 0);
+    tuning.setValue (-3, juce::sendNotificationSync);
+    CHECK (editor.controller.state.playback.channels[0].sound.current().cents == 37);
+    CHECK (editor.controller.state.playback.channels[0].sound.current().semitones == -3);
     auto& phoneSolo = phoneButton (editor, "Track solo");
     CHECK (editor.getComponentAt (phoneSolo.getBounds().getCentre()) == &phoneSolo);
     // Show both directions and a neutral pan in the dial captures.
@@ -4593,12 +4634,12 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     CHECK (editor.controller.state.playback.channels[0].sound.current().sampleIndex == 3);
     for (const auto& dial : module->dials)
         checkDial (dial);
-    auto& exitRack = phoneButton (editor, "Sound modules");
-    CHECK (exitRack.getToggleState());
-    CHECK (editor.getComponentAt (editor.getLocalPoint (&exitRack, exitRack.getLocalBounds().getCentre())) == &exitRack);
-    exitRack.onClick();
+    for (auto* child : editor.getChildren())
+        if (dynamic_cast<juce::Button*> (child) && child->getTitle() == "Sound modules") CHECK_FALSE (child->isVisible());
+    phoneButton (editor, "Open menu").onClick();
     CHECK_FALSE (module->findParentComponentOfClass<ModuleView>()->isVisible());
-    CHECK_FALSE (exitRack.isVisible());
+    phoneButton (editor, "Grid").onClick();
+    CHECK (phoneGrid (editor).isVisible());
 }
 
 TEST_CASE ("New audio projects start with eight sounds and follow grid order", "[native-ui][sound][starter-kit]")

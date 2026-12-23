@@ -1552,7 +1552,20 @@ namespace ksh::ui
         }
         if (drag == Drag::soundDraw && (selectedLock.channel < 0 || patternChanged || layoutChanged || !controller.editing()))
             cancelGesture();
-        if (drag == Drag::velocityDraw && (patternChanged || layoutChanged || !controller.editing()))
+        // Follow may turn the page between strokes without ending the Draw session.
+        bool followed = false;
+        if (layoutChanged && drawCanFollow())
+        {
+            auto previous = laidOut->first;
+            previous.firstStep = layout.firstStep;
+            followed = previous == layout;
+            if (followed)
+            {
+                anchor.step = layout.firstStep;
+                velocityDrawTouchTap = false;
+            }
+        }
+        if (drag == Drag::velocityDraw && (patternChanged || (layoutChanged && !followed) || !controller.editing()))
             finishVelocityDrawing();
         if (presetMenu != nullptr)
             presetMenu->refresh();
@@ -2388,7 +2401,13 @@ namespace ksh::ui
                     controller.commit();
                 }
                 else
-                    return showSoundLane (ch, id == 20 ? 0 : id);
+                {
+                    if (id == 20) return showSoundLane (ch, 0);
+                    if (hasActiveGesture()) return;
+                    showSoundLane (ch, id);
+                    if (lockLanes[idx] == id) beginVelocityDrawing (ch);
+                    return;
+                }
                 sync();
                 repaint();
             }, static_cast<int> (lanes.size()));
@@ -3118,6 +3137,7 @@ namespace ksh::ui
             return;
         clearCyclePreview();
         gesturePointer = e.source;
+        valueDistance = {};
         revealHeaderOnRelease = false;
 
         const bool popup = e.mods.isPopupMenu();
@@ -3640,6 +3660,7 @@ namespace ksh::ui
         }
         if (canSetPreset (splitPress->target))
         {
+            const float travel = valueDistance.update (-delta.y, hasSecondTouch (event));
             if (dragLayer == Layer::velocity)
             {
                 if (splitPress->focused)
@@ -3648,7 +3669,7 @@ namespace ksh::ui
                     const auto height = layout.cellArtwork (cellBounds (location)).getHeight();
                     const bool cc = controller.isControllerTrack (location.channel);
                     auto cell = controller.cell (location);
-                    const int value = juce::jlimit (cc ? 0 : 1, 127, splitPress->value + dragOffset (-delta.y, height / 127.0f));
+                    const int value = juce::jlimit (cc ? 0 : 1, 127, splitPress->value + dragOffset (travel, height / 127.0f));
                     setSplitValue (cell, splitPress->index, value, cc);
                     controller.editCell (location, cell);
                     controller.notify();
@@ -3658,7 +3679,7 @@ namespace ksh::ui
                 const auto location = cellAt (event.position.withY (track.getCentreY()));
                 const auto step = location.valid() ? location.step : event.position.x < layout.gridLeft() ? 0 : layout.steps - 1;
                 const int minimum = controller.isControllerTrack (splitPress->target.location.channel) ? 0 : 1;
-                dragVelocityValues (event.position.x, step, juce::jlimit (minimum, 127, splitPress->value + dragOffset (-delta.y, 1.25f)));
+                dragVelocityValues (event.position.x, step, juce::jlimit (minimum, 127, splitPress->value + dragOffset (travel, 1.25f)));
                 controller.notify();
             }
             else
@@ -3669,7 +3690,7 @@ namespace ksh::ui
                 if (splitPress->focused && layout.usesTouchInspector())
                 {
                     // Pointer deltas are already in grid coordinates. One visible bar spans 0–100%.
-                    const int value = juce::jlimit (0, 100, splitPress->value + juce::roundToInt (-delta.y * 100.0f / juce::jmax (1.0f, track.getHeight())));
+                    const int value = juce::jlimit (0, 100, splitPress->value + juce::roundToInt (travel * 100.0f / juce::jmax (1.0f, track.getHeight())));
                     if (split)
                         setSplitProbability (location, splitPress->index, value);
                     else
@@ -3682,7 +3703,7 @@ namespace ksh::ui
                     return;
                 }
                 const float sensitivity = juce::jmax (0.30f, track.getHeight() / 100.0f);
-                setSplitProbability (splitPress->target.location, splitPress->index, splitPress->value + dragOffset (-delta.y, sensitivity));
+                setSplitProbability (splitPress->target.location, splitPress->index, splitPress->value + dragOffset (travel, sensitivity));
             }
         }
     }
@@ -4086,7 +4107,7 @@ namespace ksh::ui
         else if (drag == Drag::value)
         {
             const float sensitivity = dragLayer == Layer::velocity ? 1.25f : 2.0f;
-            const int offset = dragOffset (origin.y - current.y, sensitivity);
+            const int offset = dragOffset (valueDistance.update (origin.y - current.y, hasSecondTouch (e)), sensitivity);
             const bool cc = controller.isControllerTrack (anchor.channel);
             if (dragLayer == Layer::velocity && !selectedAtStart)
                 dragVelocityValues (current.x, target.step, juce::jlimit (cc ? 0 : 1, 127, cellValue (original, dragLayer, cc) + offset));

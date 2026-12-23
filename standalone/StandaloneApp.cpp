@@ -182,7 +182,10 @@ private:
             plugin->setTimestampedStandaloneMidiInput (true);
            #if defined (KSH_STANDALONE_LINK)
             if (link != nullptr)
+            {
                 plugin->setStandaloneSync (link.get());
+                plugin->showLinkSettings = [this] (Component& anchor) { link->openSettings (anchor); };
+            }
            #endif
            #if JUCE_IOS || defined (KSH_STANDALONE_LINK)
             updateMidiOutput();
@@ -209,11 +212,12 @@ private:
             plugin->showStandaloneMidiOutputMenu = {};
             plugin->standaloneMidiMenuItems = {};
             plugin->showStandaloneAudioSettings = {};
+            plugin->showLinkSettings = {};
             plugin->standaloneMidiOutputName = {};
         }
     }
 
-    PopupMenu midiOutputItems (Component& target, bool popup)
+    PopupMenu midiOutputItems (Component& target, [[maybe_unused]] bool popup)
     {
         auto destinations = MidiOutput::getAvailableDevices();
         auto localSelected = true;
@@ -243,26 +247,6 @@ private:
         if (destinations.isEmpty())
             menu.addItem ("No connected MIDI destinations", false, false, [] {});
 
-        const auto addLink = [&]
-        {
-           #if defined (KSH_STANDALONE_LINK)
-            if (link != nullptr)
-            {
-                link->addMidiMenuSection (menu, target);
-                return;
-            }
-           #endif
-           #if JUCE_IOS
-            if (!popup)
-            {
-                menu.addSeparator();
-                menu.addSectionHeader ("Ableton Link");
-                menu.addItem ("Unavailable in this build", false, false, [] {});
-            }
-           #endif
-        };
-        if (!popup)
-            addLink();
         menu.addSeparator();
         menu.addSectionHeader ("MIDI routing");
         if (auto* plugin = dynamic_cast<PluginProcessor*> (processor.get()))
@@ -294,8 +278,6 @@ private:
                                                  "Could not open the Bluetooth MIDI device picker.");
         });
        #endif
-        if (popup)
-            addLink();
         return menu;
     }
 

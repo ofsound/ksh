@@ -163,7 +163,7 @@ private:
         const MelodicSettings settings { true, rendering };
         const auto& values = rendering.values;
         const double tail = std::max (values[Patch::reverb] ? 2.0 : 0.0,
-            values[Patch::delay] ? 4.0 * TrackSound::beats[static_cast<size_t> (values[Patch::division])] * 60.0 / renderBpm : 0.0);
+            values[Patch::delay] ? 4.0 * TrackSound::delaySeconds (renderBpm, values[Patch::division]) : 0.0);
         const int frames = gate + juce::roundToInt (rate * (rendering.seconds (Patch::release) + tail + 0.025));
         MelodicSynth synth;
         synth.prepare (rate);
@@ -210,12 +210,12 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         lastFolder = folder;
         if (isShowing()) grabKeyboardFocus();
     };
-    for (auto* button : { &power, &solo, &recordMod, &undo, &redo, &previousPreset, &nextPreset, &presets, &load, &save, &back })
+    for (auto* button : std::initializer_list<juce::TextButton*> { &power, &solo, &recordMod, &undo, &redo, &previousPreset, &nextPreset, &presets, &load, &save, &back })
     {
         addAndMakeVisible (button);
         button->setTitle (button->getButtonText());
     }
-    for (auto* button : { &power, &solo, &recordMod, &previousPreset, &nextPreset, &presets, &load, &save, &back })
+    for (auto* button : { &recordMod, &previousPreset, &nextPreset, &presets, &load, &save, &back })
         button->getProperties().set ("gridToolbarAction", true);
     undo.getProperties().set ("historySegment", 0);
     redo.getProperties().set ("historySegment", 1);
@@ -223,6 +223,9 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     recordMod.setClickingTogglesState (true);
     recordMod.setColour (juce::TextButton::buttonOnColourId, Palette::recording);
     recordMod.setTooltip ("Record shared modulation during playback, including ADSR and both Noise Spectrum axes.");
+    power.getProperties().set ("icon", "power");
+    power.getProperties().set ("rackSwitch", true);
+    solo.getProperties().set ("rackSwitch", true);
     power.setToggleable (true);
     power.setTooltip ("Play all Note tracks and incoming MIDI through Melodic.");
     power.onClick = [this]
@@ -265,6 +268,8 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     undo.onClick = [this] { controller.undo(); sync(); };
     redo.onClick = [this] { controller.redo(); sync(); };
     back.onClick = [this] { setVisible (false); };
+    previousPreset.getProperties().set ("icon", "projectPrevious");
+    nextPreset.getProperties().set ("icon", "projectNext");
     previousPreset.setTitle ("Previous factory preset");
     nextPreset.setTitle ("Next factory preset");
     previousPreset.onClick = [this] { stepFactory (-1); };
@@ -334,8 +339,6 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         };
         if (spec.menu != Patch::count)
             dial.chooseType = [change, spec] (int value) { change (spec.menu, value, spec.label); };
-        if (spec.value == Patch::filter)
-            dial.chooseResonance = [change] (int value) { change (Patch::filterResonance, value * 25, "filter resonance"); };
         dial.setDoubleClickReturnValue (true, Patch {}.values[controls[i].value]);
         dial.wheelController = &controller;
         dial.onDragStart = [this, i] { controller.begin ("Melodic " + juce::String (controls[i].label)); };
@@ -385,7 +388,7 @@ void MelodicView::sync()
         epoch = controller.state.documentEpoch;
         current = juce::File();
         selected = {};
-        xyPointer.reset();
+        xyDrag.pointer.reset();
         envelopeDrag.reset();
     }
     browser.refreshCurrentProject();
@@ -400,7 +403,7 @@ void MelodicView::sync()
         pitchButtons[i].setEnabled (i < 2 ? value > -limit : value < limit);
     }
     power.setToggleState (settings.enabled, juce::dontSendNotification);
-    power.setButtonText (settings.enabled ? "Melodic On" : "Melodic Off");
+    power.setDescription (settings.enabled ? "Melodic On" : "Melodic Off");
     undo.setEnabled (controller.canUndo());
     redo.setEnabled (controller.canRedo());
     juce::String title = "Custom";
@@ -537,10 +540,12 @@ void MelodicView::resized()
         button.getProperties().set ("gridToolbarAction", !compact);
         button.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 18.0f);
     }
+    if (!compact) area.setTop (Layout::toolbarPadding + Layout::toolbarCaptionSpace);
     auto header = area.removeFromTop (side);
     const auto place = [&] (juce::TextButton& button, int w) { button.setBounds (header.removeFromLeft (w).reduced (2, 0)); };
-    place (power, narrow ? 84 : compact ? 96 : 112);
-    place (solo, compact ? 50 : 76);
+    place (power, side + 4);
+    place (solo, side + 4);
+    header.removeFromLeft (compact ? 4 : 12);
     recordMod.setButtonText (compact ? "Rec Mod" : "Record Mod");
     place (recordMod, narrow ? 74 : compact ? 84 : 122);
     auto history = header.removeFromLeft (2 * side + 8).reduced (2, 0);
@@ -560,6 +565,7 @@ void MelodicView::resized()
     if (wrap) header = presetRow;
     for (auto* button : { &back, &save, &load })
         if (button->isVisible()) button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
+    header = header.withTrimmedLeft (std::max (0, header.getWidth() - 2 * (side + 4) - 252));
     place (previousPreset, side + 4);
     nextPreset.setBounds (header.removeFromRight (side + 4).reduced (2, 0));
     presets.setBounds (header.reduced (narrow ? 2 : 4, 0));
@@ -779,7 +785,7 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
     if (!envelopeDrag)
     {
         controller.finishWheelEdit();
-        if (xyPointer || controller.editing()) return;
+        if (xyDrag.pointer || controller.editing()) return;
         const bool readout = envelopeValues.contains (e.position);
         int handle = -1;
         if (readout)
@@ -856,6 +862,18 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
 void MelodicView::paint (juce::Graphics& g)
 {
     g.fillAll (Palette::shell);
+    if (power.getY() >= 22)
+    {
+        const auto caption = [&g] (const juce::String& label, juce::Rectangle<int> buttons)
+        {
+            text (g, label, buttons.withY (Layout::toolbarPadding + 1).withHeight (18).toFloat(), labelFontSize, Palette::muted, true, juce::Justification::centredLeft);
+        };
+        caption ("Power", power.getBounds());
+        caption ("Solo", solo.getBounds());
+        caption ("History", undo.getBounds().getUnion (redo.getBounds()));
+        caption ("Transpose", pitchButtons.front().getBounds().getUnion (pitchButtons.back().getBounds()));
+        caption ("Preset", previousPreset.getBounds().getUnion (nextPreset.getBounds()));
+    }
     paintEnvelope (g);
     const auto& p = displayedPatch.values;
     const auto accent = Palette::accent;
@@ -936,8 +954,8 @@ void MelodicView::mouseDown (const juce::MouseEvent& e)
     if (spectrum.contains (e.position))
     {
         controller.finishWheelEdit();
-        if (xyPointer || controller.editing()) return;
-        xyPointer = e.source.getIndex();
+        if (xyDrag.pointer || controller.editing()) return;
+        xyDrag.start (e);
         controller.begin ("Noise Spectrum");
     }
     mouseDrag (e);
@@ -950,12 +968,13 @@ void MelodicView::mouseDrag (const juce::MouseEvent& e)
         editEnvelope (e);
         return;
     }
-    if (xyPointer == e.source.getIndex())
+    if (xyDrag.pointer == e.source)
     {
         auto settings = controller.state.playback.melodic;
         auto& p = settings.patch.values;
-        p[Patch::tilt] = std::clamp (juce::roundToInt (100 * (e.position.x - spectrum.getX()) / spectrum.getWidth()), 0, 100);
-        p[Patch::focus] = std::clamp (juce::roundToInt (100 * (spectrum.getBottom() - e.position.y) / spectrum.getHeight()), 0, 100);
+        const auto point = xyDrag.position (e);
+        p[Patch::tilt] = std::clamp (juce::roundToInt (100 * (point.x - spectrum.getX()) / spectrum.getWidth()), 0, 100);
+        p[Patch::focus] = std::clamp (juce::roundToInt (100 * (spectrum.getBottom() - point.y) / spectrum.getHeight()), 0, 100);
         if (captureControls && captureControls (settings.patch, { Patch::tilt, Patch::focus }))
             updatePlayback();
         else
@@ -965,10 +984,10 @@ void MelodicView::mouseDrag (const juce::MouseEvent& e)
 
 void MelodicView::mouseUp (const juce::MouseEvent& e)
 {
-    if (xyPointer == e.source.getIndex() || (envelopeDrag && envelopeDrag->pointer == e.source.getIndex()))
+    if (xyDrag.pointer == e.source || (envelopeDrag && envelopeDrag->pointer == e.source.getIndex()))
     {
         envelopeDrag.reset();
-        xyPointer.reset();
+        xyDrag.pointer.reset();
         if (endControlGesture) endControlGesture(); else controller.commit();
         sync();
         mouseMove (e);
@@ -989,10 +1008,10 @@ void MelodicView::visibilityChanged()
         recordMod.setToggleState (false, juce::dontSendNotification);
         hoveredNode = -1;
         controller.processor.setMelodicSolo (false);
-        if (xyPointer || envelopeDrag)
+        if (xyDrag.pointer || envelopeDrag)
         {
             envelopeDrag.reset();
-            xyPointer.reset();
+            xyDrag.pointer.reset();
             controller.cancel();
         }
     }

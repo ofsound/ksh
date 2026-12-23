@@ -7,7 +7,7 @@
 {
 @public
     juce::Component::SafePointer<juce::Component> target;
-    std::function<ksh::IOSFileDrop::FileReady()> begin;
+    std::function<ksh::IOSFileDrop::FileReady (juce::Point<int>)> begin;
 }
 @end
 
@@ -63,12 +63,15 @@ namespace
 
 - (void)dropInteraction:(UIDropInteraction*)interaction performDrop:(id<UIDropSession>)session
 {
-    (void) interaction;
     const auto drop = droppedType (session);
     if (target == nullptr || drop.type == nil)
         return;
 
-    const auto ready = begin();
+    auto* peer = target->getPeer();
+    UIView* view = interaction.view;
+    if (!peer || view == nil) return;
+    const auto point = [session locationInView:view];
+    const auto ready = begin (target->getLocalPoint (&peer->getComponent(), juce::Point<int> (juce::roundToInt (point.x), juce::roundToInt (point.y))));
     const juce::String extension = drop.extension;
     auto* provider = session.items.firstObject.itemProvider;
     const auto suggestedName = juce::String::fromUTF8 (provider.suggestedName.UTF8String);
@@ -94,6 +97,31 @@ namespace
 
 namespace ksh
 {
+    juce::File IOSFileDrop::sampleFolder (juce::PropertiesFile& prefs, juce::URL folder, std::shared_ptr<void>& access)
+    {
+        juce::MemoryBlock bookmark;
+        if (folder.isEmpty())
+        {
+            if (!bookmark.fromBase64Encoding (prefs.getValue ("sampleFolderBookmark"))) return {};
+        }
+        else
+        {
+            auto* bytes = (__bridge NSData*) getURLBookmark (folder);
+            if (!bytes) return {};
+            bookmark.append (bytes.bytes, bytes.length);
+        }
+        auto* data = [NSData dataWithBytes:bookmark.getData() length:bookmark.getSize()];
+        auto* url = [NSURL URLByResolvingBookmarkData:data options:0 relativeToURL:nil bookmarkDataIsStale:nil error:nil];
+        if (!url || ![url startAccessingSecurityScopedResource]) return {};
+        access = { (__bridge_retained void*) url, [] (void* pointer)
+        {
+            auto* held = (__bridge_transfer NSURL*) pointer;
+            [held stopAccessingSecurityScopedResource];
+        } };
+        prefs.setValue ("sampleFolderBookmark", bookmark.toBase64Encoding());
+        return juce::File (juce::String::fromUTF8 (url.fileSystemRepresentation));
+    }
+
     struct IOSFileDrop::Native
     {
         KSHFileDropDelegate* delegate = [[KSHFileDropDelegate alloc] init];
@@ -110,7 +138,7 @@ namespace ksh
         }
     };
 
-    IOSFileDrop::IOSFileDrop (juce::Component& component, std::function<FileReady()> begin)
+    IOSFileDrop::IOSFileDrop (juce::Component& component, std::function<FileReady (juce::Point<int>)> begin)
         : ComponentMovementWatcher (&component), native (std::make_unique<Native>())
     {
         native->delegate->target = &component;

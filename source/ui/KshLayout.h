@@ -77,6 +77,7 @@ namespace ksh::ui
         int compactHeaderTopInset = 0;
         bool settingsInHeader = false;
         bool tallMode = false, wideMode = false;
+        int tabletPortraitHeight = 0;
         int compactVisibleTracks = defaultVisibleTracks, firstTrack = 0;
         // The zoom canvas may extend past the current page without changing the cell pitch.
         struct GridExtent
@@ -147,6 +148,8 @@ namespace ksh::ui
                 return gridExtent->trackHeight;
             if (compact)
                 return (gridHeight() - cellsY() - compactInspectorGap) / static_cast<float> (compactVisibleTracks);
+            if (tabletPortraitHeight > 0)
+                return (gridHeight() - cellsY()) / static_cast<float> (juce::jmax (1, visibleTracks()));
             return static_cast<float> (fullGridWidth) / compactStepsPerPage - 2.0f * (fullCellInsetX - cellInsetY);
         }
         bool clearInTrackSettings() const { return compact && phoneTrackControls; }
@@ -197,6 +200,8 @@ namespace ksh::ui
         {
             if (compact)
                 return compactHeight - gridY() - (compactGridZen ? 0 : compactInspectorHeight);
+            if (tabletPortraitHeight > 0)
+                return static_cast<float> (tabletPortraitHeight) - gridY() - inspectorHeight() - footerHeight;
             return fullHeight - gridY() - inspectorHeight() - footerHeight - static_cast<float> (defaultVisibleTracks - visibleTracks()) * trackHeight();
         }
         float previewY() const { return gridY() + gridHeight(); }

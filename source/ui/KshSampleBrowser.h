@@ -1,6 +1,9 @@
 #pragma once
-#include "KshProjectDetails.h"
+#include "KshProjectBrowser.h"
 #include "KshSwingImport.h"
+#if JUCE_IOS
+ #include "../platform/KshIOSFileDrop.h"
+#endif
 #include "KshEditorController.h"
 
 namespace ksh::ui
@@ -28,38 +31,57 @@ namespace ksh::ui
             {
                 return juce::isPositiveAndBelow (row, getNumRows()) ? entries[static_cast<size_t> (row)].getFileName() : juce::String();
             }
-            void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+            void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool highlighted) override
             {
                 if (!juce::isPositiveAndBelow (row, getNumRows())) return;
                 auto area = juce::Rectangle<float> (static_cast<float> (w), static_cast<float> (h)).reduced (12, 0);
-                if (selected) g.fillAll (Palette::accent.withAlpha (0.16f));
+                if (highlighted) g.fillAll (Palette::accent.withAlpha (0.16f));
                 if (folders)
                     phoneMenu::drawIcon (g, phoneMenu::folder, area.removeFromLeft (26).withSizeKeepingCentre (17, 17), Palette::accent);
                 else
                 {
                     const auto dot = area.removeFromLeft (18).withSizeKeepingCentre (6, 6);
-                    g.setColour (selected ? Palette::accent : Palette::controls.border);
+                    g.setColour (highlighted ? Palette::accent : Palette::controls.border);
                     g.fillEllipse (dot);
                 }
-                text (g, getNameForRow (row), area, 16, selected ? Palette::accent : Palette::text, true, juce::Justification::centredLeft);
+                text (g, getNameForRow (row), area, 16, highlighted ? Palette::accent : Palette::text, true, juce::Justification::centredLeft);
             }
-            void listBoxItemClicked (int row, const juce::MouseEvent&) override
+            void selectedRowsChanged (int row) override
             {
                 if (!juce::isPositiveAndBelow (row, getNumRows())) return;
                 const auto file = entries[static_cast<size_t> (row)];
+                if (!folders)
+                {
+                    owner.listen (file);
+                    return;
+                }
+                if (file == owner.folder) return;
+                // JUCE also selects rows via accessibility. Replace the list only
+                // after the current input event has finished using its row.
+                juce::MessageManager::callAsync ([safe = SafePointer<SampleBrowser> (&owner), id = owner.scan, row, file]
+                {
+                    if (safe && id == safe->scan && safe->folders.list.getSelectedRow() == row)
+                    {
+                        safe->grabFocus();
+                        safe->navigate (file);
+                    }
+                });
+            }
+            void listBoxItemClicked (int row, const juce::MouseEvent&) override
+            {
                 owner.grabFocus();
-                if (folders) owner.navigate (file);
-                else owner.listen (file);
+                if (!folders && juce::isPositiveAndBelow (row, getNumRows()) && owner.replay.isEnabled())
+                    owner.audition();
             }
             void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override
             {
                 if (!folders && juce::isPositiveAndBelow (row, getNumRows()) && owner.selected == entries[static_cast<size_t> (row)])
                     owner.accept();
             }
-            void replace (std::vector<juce::File> files)
+            void replace (std::vector<juce::File> items)
             {
                 list.deselectAllRows();
-                entries = std::move (files);
+                entries = std::move (items);
                 list.updateContent();
                 list.setVerticalPosition (0);
                 list.repaint();
@@ -70,6 +92,7 @@ namespace ksh::ui
         SampleBrowser (EditorController& c, juce::PropertiesFile& settings, juce::ThreadPool& pool)
             : controller (c), prefs (settings), workers (pool)
         {
+            setTitle ("Sample browser");
             setWantsKeyboardFocus (true);
             for (auto* b : { &rootButton, &up, &factory, &replay, &cancel, &use })
             {
@@ -78,12 +101,18 @@ namespace ksh::ui
                 b->getProperties().set ("insetProjectArtwork", true);
             }
             use.setToggleState (true, juce::dontSendNotification);
+            addAndMakeVisible (autoPlay);
+            autoPlay.setClickingTogglesState (true);
+            autoPlay.setWantsKeyboardFocus (false);
+            autoPlay.setToggleState (prefs.getBoolValue ("auditionSamples", true), juce::dontSendNotification);
+            autoPlay.setTooltip ("Play a hit on selection. Turn off to hear just the running pattern.");
+            autoPlay.onClick = [this] { prefs.setValue ("auditionSamples", autoPlay.getToggleState()); };
             addAndMakeVisible (search);
             search.setIndents (10, 0);
             search.setJustification (juce::Justification::centredLeft);
             search.setTextToShowWhenEmpty ("Filter samples", Palette::faint);
             search.setTitle ("Filter samples in this folder");
-            search.onTextChange = [this] { filter(); };
+            search.onTextChange = [this] { resetSelection(); filter(); };
             search.onEscapeKey = [this] { search.clear(); grabFocus(); };
             search.onReturnKey = [this] { grabFocus(); step (1); };
             rootButton.onClick = [this] { chooseFolder(); };
@@ -93,15 +122,25 @@ namespace ksh::ui
             use.onClick = [this] { accept(); };
             factory.onClick = [this]
             {
-                ++request;
-                selected = juce::File();
+                resetSelection();
                 files.list.deselectAllRows();
                 candidate = {};
                 showCandidate ("Built-in " + juce::String (slot + 1));
             };
         }
 
+        std::function<void (juce::String)> report;
+        std::function<void()> onDismiss;
         ~SampleBrowser() override { controller.processor.clearSamplePreview(); }
+
+        // The header and footer stay live. Leave the browser when navigating away,
+        // while letting transport controls audition the pattern against a candidate.
+        void mouseDown (const juce::MouseEvent& event) override
+        {
+            if (!isVisible() || event.originalComponent == this || isParentOf (event.originalComponent)) return;
+            const auto icon = event.originalComponent->getProperties()["icon"].toString();
+            if (icon != "play" && icon != "stop") close();
+        }
 
         void open (int index, juce::File dropped = {}, std::shared_ptr<juce::TemporaryFile> staged = {}, juce::String original = {})
         {
@@ -110,6 +149,8 @@ namespace ksh::ui
             if (controller.editing() || !juce::isPositiveAndBelow (index, controller.state.playback.channelCount)) return;
             const auto& channel = controller.state.playback.channels[static_cast<size_t> (index)];
             if (!channel.sound.enabled) return;
+            ++scan;
+            resetSelection();
             track = index;
             epoch = controller.state.documentEpoch;
             module = channel.sound.selected;
@@ -117,6 +158,11 @@ namespace ksh::ui
             initial = channel.userSample;
             title = "Track " + juce::String (index + 1) + "  /  " + channel.sound.name() + "  /  Sample " + juce::String (slot + 1);
             factory.setEnabled (initial.matches (channel.sound));
+            if (dropped != juce::File() && !dropped.isDirectory())
+            {
+                listen (dropped, true, std::move (staged), original);
+                return;
+            }
             setVisible (true);
             toFront (false);
             grabFocus();
@@ -142,12 +188,8 @@ namespace ksh::ui
                 const auto last = prefs.getValue ("sampleFolder");
                 if (juce::File::isAbsolutePath (last) && juce::File (last).isAChildOf (root)) folder = juce::File (last);
             }
-            if (dropped.isDirectory()) setRoot (dropped);
-            else
-            {
-                navigate (folder);
-                if (dropped != juce::File()) listen (dropped, true, std::move (staged), original);
-            }
+            if (dropped != juce::File() && dropped.isDirectory()) setRoot (dropped);
+            else navigate (folder);
         }
 
         bool keyPressed (const juce::KeyPress& key) override
@@ -169,10 +211,12 @@ namespace ksh::ui
             rootButton.setBounds (header.removeFromLeft (152));
             up.setBounds (header.removeFromLeft (66));
             heading = header;
-            path = area.removeFromTop (36);
+            path = area.removeFromTop (42);
+            layoutPath();
             auto actions = area.removeFromBottom (48);
             factory.setBounds (actions.removeFromLeft (124));
-            replay.setBounds (actions.removeFromLeft (100));
+            replay.setBounds (actions.removeFromLeft (94));
+            autoPlay.setBounds (actions.removeFromLeft (std::clamp (actions.getWidth() - 244, 0, 128)));
             use.setBounds (actions.removeFromRight (144));
             cancel.setBounds (actions.removeFromRight (100));
             footer = area.removeFromBottom (getHeight() > 500 ? 84 : 48);
@@ -189,7 +233,10 @@ namespace ksh::ui
             paintProjectPane (g, getLocalBounds().toFloat());
             const auto left = juce::Justification::centredLeft;
             text (g, title, heading.toFloat(), getWidth() > 900 ? 23 : 17, Palette::text, true, juce::Justification::centredRight);
-            text (g, pathText, path.toFloat(), 16, Palette::muted, true, left);
+            for (const auto& button : breadcrumbs)
+                if (button->isVisible() && button->getX() > path.getX())
+                    text (g, "/", button->getBounds().toFloat().withX (static_cast<float> (button->getX() - 12)).withWidth (12),
+                          16, Palette::muted, true, juce::Justification::centred);
             text (g, "Folders", foldersHeading.toFloat(), 17, Palette::text, true, left);
             for (auto* rows : { &folders, &files })
             {
@@ -217,9 +264,11 @@ namespace ksh::ui
         juce::ThreadPool& workers;
         Rows folders { *this, true }, files { *this, false };
         juce::TextButton rootButton { "Choose Folder" }, up { "Up" }, factory { "Built-in" }, replay { "Replay" }, cancel { "Cancel" }, use { "Use Sample" };
+        juce::TextButton autoPlay { "Auto Play" };
         juce::TextEditor search;
         juce::Rectangle<int> heading, path, foldersHeading, footer;
-        juce::String title, pathText, message;
+        juce::String title, message;
+        std::vector<std::unique_ptr<ProjectBrowser::BrowserButton>> breadcrumbs;
         juce::File root, folder, selected;
         std::vector<juce::File> allFiles;
         std::unique_ptr<juce::FileChooser> chooser;
@@ -229,6 +278,7 @@ namespace ksh::ui
         std::shared_ptr<void> access;
        #endif
         int track = -1, module = 0, slot = 0;
+        std::shared_ptr<std::atomic<bool>> pending;
         uint64_t epoch = 0, scan = 0, request = 0;
         UserSample candidate, initial;
         std::array<float, 256> peaks {};
@@ -244,9 +294,12 @@ namespace ksh::ui
             stopTimer();
             ++scan;
             ++request;
+            if (pending) pending->store (false);
             controller.processor.clearSamplePreview();
             candidate = initial = {};
+            const bool restoreFocus = isVisible();
             setVisible (false);
+            if (restoreFocus && onDismiss) onDismiss();
         }
         void chooseFolder()
         {
@@ -265,7 +318,7 @@ namespace ksh::ui
             const auto restored = access.restoreBookmark (bookmark);
             if (restored != juce::File()) dir = restored;
            #elif JUCE_IOS
-            dir = IOSFileDrop::sampleFolder (prefs, dir, access);
+            dir = IOSFileDrop::sampleFolder (prefs, chooser->getURLResult(), access);
             if (dir == juce::File()) return;
            #endif
             prefs.setValue ("sampleRoot", dir.getFullPathName());
@@ -279,6 +332,7 @@ namespace ksh::ui
         void resetSelection()
         {
             ++request;
+            if (pending) pending->store (false);
             commitWhenReady = false;
             selected = juce::File();
             candidate = {};
@@ -286,13 +340,42 @@ namespace ksh::ui
             replay.setEnabled (false);
             controller.processor.clearSamplePreview();
         }
+        void layoutPath()
+        {
+            // Keep the deepest folders available even in a compact host.
+            int space = path.getWidth();
+            for (auto& button : breadcrumbs)
+            {
+                const int width = button->preferredWidth (std::min (320, path.getWidth()));
+                button->setVisible (width <= space);
+                button->setSize (width, path.getHeight());
+                space -= width + 12;
+            }
+            int x = path.getX();
+            for (auto it = breadcrumbs.rbegin(); it != breadcrumbs.rend(); ++it)
+                if ((*it)->isVisible())
+                {
+                    (*it)->setTopLeftPosition (x, path.getY());
+                    x += (*it)->getWidth() + 12;
+                }
+        }
         void navigate (juce::File dir)
         {
             resetSelection();
             folder = dir;
             up.setEnabled (folder != root);
-            pathText = root.getFileName();
-            if (folder != root) pathText += "  /  " + folder.getRelativePathFrom (root).replace ("/", "  /  ");
+            breadcrumbs.clear();
+            for (auto part = folder; ; part = part.getParentDirectory())
+            {
+                auto& button = *breadcrumbs.emplace_back (std::make_unique<ProjectBrowser::BrowserButton> (
+                    part.getFileName(), ProjectBrowser::Glyph::none, true));
+                button.setWantsKeyboardFocus (false);
+                button.setToggleState (part == folder, juce::dontSendNotification);
+                button.onClick = [this, part] { grabFocus(); navigate (part); };
+                addChildComponent (button);
+                if (part == root || part == part.getParentDirectory()) break;
+            }
+            layoutPath();
             prefs.setValue ("sampleFolder", folder.getFullPathName());
             allFiles.clear();
             search.setText ({}, false);
@@ -300,7 +383,7 @@ namespace ksh::ui
             files.replace ({});
             message = "Reading folder...";
             repaint();
-            workers.addJob ([safe = SafePointer<SampleBrowser> (this), dir, id = ++scan]
+            workers.addJob ([safe = SafePointer<SampleBrowser> (this), dir, atRoot = dir == root, id = ++scan]
             {
                 std::vector<juce::File> dirs, audio;
                 for (const auto& item : juce::RangedDirectoryIterator (dir, false, "*", juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles))
@@ -308,14 +391,20 @@ namespace ksh::ui
                     if (item.isDirectory()) dirs.push_back (item.getFile());
                     else if (isDrumAudioFile (item.getFile())) audio.push_back (item.getFile());
                 }
+                if (dirs.empty() && !atRoot)
+                    for (const auto& sibling : dir.getParentDirectory().findChildFiles (juce::File::findDirectories | juce::File::ignoreHiddenFiles, false))
+                        dirs.push_back (sibling);
                 const auto order = [] (const auto& a, const auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; };
                 std::sort (dirs.begin(), dirs.end(), order);
                 std::sort (audio.begin(), audio.end(), order);
-                juce::MessageManager::callAsync ([safe, id, dirs = std::move (dirs), audio = std::move (audio)] () mutable
+                juce::MessageManager::callAsync ([safe, id, children = std::move (dirs), hits = std::move (audio)] () mutable
                 {
                     if (!safe || id != safe->scan) return;
-                    safe->folders.replace (std::move (dirs));
-                    safe->allFiles = std::move (audio);
+                    safe->folders.replace (std::move (children));
+                    const auto& visible = safe->folders.entries;
+                    const auto it = std::find (visible.begin(), visible.end(), safe->folder);
+                    if (it != visible.end()) safe->folders.list.selectRow (static_cast<int> (it - visible.begin()));
+                    safe->allFiles = std::move (hits);
                     safe->filter();
                 });
             });
@@ -325,7 +414,7 @@ namespace ksh::ui
             const auto query = search.getText().trim();
             std::vector<juce::File> matches;
             for (const auto& file : allFiles)
-                if (file.getFileName().containsIgnoreCase (query)) matches.push_back (file);
+                if (query.isEmpty() || file.getFileName().containsIgnoreCase (query)) matches.push_back (file);
             files.replace (std::move (matches));
             if (selected == juce::File() && !use.isEnabled())
                 message = files.entries.empty() ? "No samples here. Open a folder or choose another library."
@@ -337,13 +426,12 @@ namespace ksh::ui
             if (files.entries.empty()) return;
             const int current = files.list.getSelectedRow();
             const int row = std::clamp (current < 0 ? 0 : current + delta, 0, files.getNumRows() - 1);
-            files.list.selectRow (row);
+            if (current == row) audition();
+            else files.list.selectRow (row);
             files.list.scrollToEnsureRowIsOnscreen (row);
-            listen (files.entries[static_cast<size_t> (row)]);
         }
         void listen (juce::File file, bool direct = false, std::shared_ptr<juce::TemporaryFile> staged = {}, juce::String original = {})
         {
-            if (file == selected && replay.isEnabled()) { audition(); return; }
             selected = file;
             commitWhenReady = direct;
             candidate = {};
@@ -351,19 +439,24 @@ namespace ksh::ui
             replay.setEnabled (false);
             message = "Loading " + file.getFileName();
             repaint();
-            workers.addJob ([safe = SafePointer<SampleBrowser> (this), id = ++request, file, staged, original]
+            if (pending) pending->store (false);
+            pending = std::make_shared<std::atomic<bool>> (true);
+            workers.addJob ([safe = SafePointer<SampleBrowser> (this), id = ++request, file, staged, original, active = pending]
             {
+                if (!active->load()) return;
                 juce::ignoreUnused (staged);
-                UserSample sample;
-                const auto result = SoundEngine::readOneShot (file, sample);
-                if (original.isNotEmpty()) sample.name = original.upToLastOccurrenceOf (".", false, true).substring (0, 120).toStdString();
-                juce::MessageManager::callAsync ([safe, id, sample = std::move (sample), result] () mutable
+                UserSample decoded;
+                const auto result = SoundEngine::readOneShot (file, decoded);
+                if (original.isNotEmpty()) decoded.name = (original.containsChar ('.') ? original.upToLastOccurrenceOf (".", false, true) : original).substring (0, 120).toStdString();
+                juce::MessageManager::callAsync ([safe, id, sample = std::move (decoded), result] () mutable
                 {
                     if (!safe || safe->request != id) return;
                     if (result.failed())
                     {
                         safe->resetSelection();
+                        safe->files.list.deselectAllRows();
                         safe->message = result.getErrorMessage();
+                        if (!safe->isVisible() && safe->report) safe->report (safe->message);
                         safe->repaint();
                         return;
                     }
@@ -378,6 +471,8 @@ namespace ksh::ui
         {
             message = label;
             peaks.fill (0);
+            if (candidate.audio && initial.audio && !initial.matches (controller.state.playback.channels[static_cast<size_t> (track)].sound))
+                message = "Replaces " + juce::String (initial.name) + " on this track";
             if (candidate.audio)
             {
                 const auto& data = candidate.audio->samples;
@@ -390,7 +485,7 @@ namespace ksh::ui
             if (!controller.processor.setTrackSample (track, epoch, candidate, true)) { close(); return; }
             use.setEnabled (true);
             replay.setEnabled (true);
-            audition();
+            if (autoPlay.getToggleState() || !isVisible()) audition();
             repaint();
             if (commitWhenReady) accept();
         }
@@ -411,9 +506,11 @@ namespace ksh::ui
             {
                 resetSelection();
                 message = "Track changed. Reopen the sample browser.";
+                if (!isVisible() && report) report (message);
                 repaint();
                 return;
             }
+            if (!isVisible() && report) report ("Track " + juce::String (track + 1) + "  /  " + juce::String (candidate.name));
             close();
         }
     };

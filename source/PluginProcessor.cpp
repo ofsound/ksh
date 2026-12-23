@@ -150,10 +150,9 @@ double clampStandaloneTempoBpm (double bpm)
     return std::clamp (bpm, 20.0, 300.0);
 }
 
-void assignStarterKit (ksh::KickSnareHatEngine& engine, bool phone)
+void assignStarterKit (ksh::KickSnareHatEngine& engine, int bankSize)
 {
     constexpr std::array minorPentatonic { 48, 51, 53, 55, 58, 60, 63, 65 };
-    const int bankSize = phone ? 6 : 8;
     engine.setMelodic ({ true, {} });
     for (int track = 0; track < bankSize; ++track)
     {
@@ -244,11 +243,16 @@ PluginProcessor::PluginProcessor()
     for (size_t track = 0; track < hostTrackMuteParameters.size(); ++track)
         hostTrackMuteParameters[track] = static_cast<juce::AudioParameterBool*> (parameters.getParameter (trackMuteParameterID (static_cast<int> (track))));
    #if JUCE_IOS
-    phoneStarterKit = juce::SystemStats::getDeviceDescription().startsWithIgnoreCase ("iPhone");
+    if (juce::SystemStats::getDeviceDescription().startsWithIgnoreCase ("iPhone"))
+        starterBankSize = 6;
    #endif
     initializeDefaultPattern();
     if (usesStarterKit())
-        assignStarterKit (engine, phoneStarterKit);
+    {
+        assignStarterKit (engine, starterBankSize);
+        if (starterBankSize == 8)
+            initialKitVersion = engine.playbackSnapshotVersion();
+    }
     syncMacroParametersFromEngineLocked();
     addMacroParameterListeners();
     publishPlaybackSnapshot();
@@ -293,6 +297,7 @@ bool PluginProcessor::setTrackSample (int track, uint64_t epoch, const ksh::User
     if (!preview)
     {
         engine.setUserSample (track, sample);
+        uiBridge.invalidate();
         markDocumentModified();
     }
     publishPlaybackSnapshotLocked();
@@ -1871,6 +1876,7 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         patternRecordingEdits.armed = false;
         patternRecordingEdits.cells.clear();
         recordingMonitorSession.store (0, std::memory_order_release);
+        initialKitVersion.reset();
         uiBridge.documentReplaced();
         publishPlaybackSnapshotLocked();
     }
@@ -2475,6 +2481,27 @@ void PluginProcessor::applyProjectMetadataFromState (const nlohmann::json& state
     }
 }
 
+bool PluginProcessor::setStarterLayout (bool onPhone, bool compactTablet)
+{
+    std::scoped_lock lock { engineStateMutex };
+    starterBankSize = onPhone ? 6 : compactTablet ? 5 : 8;
+    // AUv3 reports its preferred full size before the host supplies the actual pane.
+    // Adapt the untouched factory kit once. Later resizes only affect New Project.
+    if (!initialKitVersion || starterBankSize == 8)
+        return false;
+    const auto initial = std::exchange (initialKitVersion, std::nullopt);
+    if (engine.playbackSnapshotVersion() != *initial || isDocumentModified() || isScaleLocked()
+        || !unsupportedProjectState.isEmpty())
+        return false;
+
+    for (int track = starterBankSize; track < 8; ++track)
+        engine.setChannelController (track, false, engine.channelAt (track).ccNumber, engine.channelAt (track).ccChannel);
+    assignStarterKit (engine, starterBankSize);
+    publishPlaybackSnapshotLocked();
+    uiBridge.invalidate();
+    return true;
+}
+
 void PluginProcessor::resetProject()
 {
     uint32_t changedMacros = 0;
@@ -2490,7 +2517,7 @@ void PluginProcessor::resetProject()
             if (resetOk && lockedScale)
                 engine.setScaleMapping (*lockedScale);
             else if (resetOk && usesStarterKit())
-                assignStarterKit (engine, phoneStarterKit);
+                assignStarterKit (engine, starterBankSize);
         }
         catch (...)
         {
@@ -2508,6 +2535,7 @@ void PluginProcessor::resetProject()
         patternRecordingEdits.armed = false;
         patternRecordingEdits.cells.clear();
         recordingMonitorSession.store (0, std::memory_order_release);
+        initialKitVersion.reset();
         uiBridge.documentReplaced();
         publishPlaybackSnapshotLocked();
     }

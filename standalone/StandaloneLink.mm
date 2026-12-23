@@ -259,22 +259,18 @@ namespace
             return result;
         }
 
-        void addMidiMenuSection (juce::PopupMenu& menu, [[maybe_unused]] juce::Component& target) override
+        void openSettings (juce::Component& target) override
         {
+           #if JUCE_IOS
+            showSettings (target);
+           #else
+            juce::PopupMenu menu;
+            menu.setLookAndFeel (&target.getLookAndFeel());
             const bool enabled = session.enabled();
             const auto peers = session.peers();
             const auto state = enabled ? juce::String (peers) + (peers == 1 ? " peer" : " peers") : "Disabled";
-            menu.addSeparator();
             menu.addSectionHeader (juce::String::fromUTF8 ("Ableton Link · ") + state);
             const juce::WeakReference<LinkClock> weak (this);
-           #if JUCE_IOS
-            const juce::Component::SafePointer<juce::Component> anchor (&target);
-            menu.addItem (juce::String::fromUTF8 ("Link Settings…"), [weak, anchor]
-            {
-                if (auto* clock = weak.get(); clock != nullptr && anchor != nullptr && anchor->isShowing())
-                    clock->showSettings (*anchor);
-            });
-           #else
             menu.addItem ("Enable Ableton Link", true, enabled, [weak]
             {
                 if (auto* clock = weak.get())
@@ -295,6 +291,7 @@ namespace
                         clock->settings->setValue ("linkStartStopSync", sync);
                 }
             });
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target).withDeletionCheck (target));
            #endif
         }
 

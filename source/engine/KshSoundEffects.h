@@ -52,8 +52,7 @@ struct Drive
 
 inline size_t delaySamples (double rate, double bpm, int division)
 {
-    return static_cast<size_t> (std::max (1.0, std::round (rate * 60.0 / std::clamp (bpm, 20.0, 300.0)
-        * TrackSound::beats[static_cast<size_t> (division)])));
+    return static_cast<size_t> (std::max (1.0, std::round (rate * TrackSound::delaySeconds (bpm, division))));
 }
 
 template <size_t channels>
