@@ -507,6 +507,12 @@ void KickSnareHatEngine::setChannelLock (int channel, int lock)
 void KickSnareHatEngine::setChannelSound (int channel, int control, int value)
 {
     auto& track = channels[static_cast<size_t> (clampChannel (channel))];
+    if (control == TrackSound::module && track.userSample.audio)
+    {
+        const bool user = value == UserSample::moduleIndex;
+        track.userSample.active = user;
+        if (user) value = track.userSample.module;
+    }
     track.sound.set (control, value);
     if (track.sound.enabled)
         track.controller = false;
@@ -1421,8 +1427,12 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     {
         const auto& sample = settingsIn.channels[i].userSample;
         if (sample.audio)
+        {
+            // Keep the six-field v:1 audio record readable by earlier builds.
             state["userSamples"].push_back ({ i, sample.module, sample.slot, sample.name,
                                              static_cast<int> (sample.audio->sampleRate), sample.audio->pcm });
+            if (sample.active.has_value()) state["userSampleModes"][i] = *sample.active;
+        }
     }
     if (!soundTracks.empty())
         state["soundRows"] = std::move (soundTracks);
@@ -1460,6 +1470,13 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
                 || !item[5].is_string() || item[5].get_ref<const std::string&>().size() > UserSample::maxFrames * 8 / 3
                 || std::exchange (seen[item[0].get<size_t>()], true)) return false;
         }
+    }
+
+    if (const auto modes = state.find ("userSampleModes"); modes != state.end())
+    {
+        if (!modes->is_array() || modes->size() > Constants::maxChannels) return false;
+        for (const auto& mode : *modes)
+            if (!mode.is_null() && !mode.is_boolean()) return false;
     }
 
     const auto keyIs = [&state] (const char* key, bool (nlohmann::json::*predicate)() const noexcept)
@@ -1623,7 +1640,10 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
             auto audio = previous && static_cast<int> (previous->sampleRate) == rateIn && previous->pcm == pcm
                 ? previous : UserSample::decode (rateIn, pcm);
             if (!audio) return false;
-            restoredSamples[i] = { entry[1].get<int>(), entry[2].get<int>(), entry[3].get<std::string>(), std::move (audio) };
+            std::optional<bool> active;
+            if (const auto modes = state.find ("userSampleModes"); modes != state.end() && i < modes->size() && (*modes)[i].is_boolean())
+                active = (*modes)[i].get<bool>();
+            restoredSamples[i] = { entry[1].get<int>(), entry[2].get<int>(), entry[3].get<std::string>(), std::move (audio), active };
         }
 
     stepCount = clampInt (state["stepCount"].get<int>(), 1, Constants::maxSteps);

@@ -97,6 +97,36 @@ namespace ksh::ui
 
     class NoteChooser : public juce::Component, private juce::Timer
     {
+        struct SoundAction final : juce::TextButton
+        {
+            explicit SoundAction (bool record) : juce::TextButton (record ? "Mod" : "S"), showRecord (record) {}
+
+            void paintButton (juce::Graphics& g, bool hover, bool down) override
+            {
+                const auto bounds = getLocalBounds().toFloat();
+                const auto accent = findColour (juce::TextButton::buttonOnColourId);
+                const bool active = getToggleState();
+                if (!isEnabled()) g.beginTransparencyLayer (0.4f);
+                LookAndFeel::paintToolbarSegment (g, bounds.reduced (0.5f), true, true,
+                                                  hover || down || hasKeyboardFocus (false), active, accent);
+                if (!showRecord)
+                {
+                    ksh::ui::text (g, getButtonText(), bounds, 18, active ? accent : Palette::text, true);
+                }
+                else
+                {
+                    auto group = bounds.withSizeKeepingCentre (58, bounds.getHeight());
+                    g.setColour (active ? accent : Palette::text);
+                    g.fillEllipse (group.removeFromLeft (14).withSizeKeepingCentre (14, 14));
+                    group.removeFromLeft (8);
+                    ksh::ui::text (g, getButtonText(), group, 16, Palette::text, true);
+                }
+                if (!isEnabled()) g.endTransparencyLayer();
+            }
+
+            const bool showRecord;
+        };
+
     public:
         NoteChooser()
         {
@@ -126,8 +156,9 @@ namespace ksh::ui
             addChildComponent (soundSolo);
             soundSolo.setTitle ("Solo sound track");
             soundSolo.setToggleable (true);
+            soundSolo.setTooltip ("Solo this track. Hold Shift or Select to add or remove it from the solo group.");
             soundMode.setTitle ("Sound mode");
-            soundMode.onClick = [this] { soundPanel.change (TrackSound::module, sound.selected); };
+            soundMode.onClick = [this] { soundPanel.change (TrackSound::module, soundPanel.userSample.matches (sound) ? UserSample::moduleIndex : sound.selected); };
             noteMode.setTitle ("Note mode");
             ccMode.setTitle ("CC mode");
             noteMode.setToggleState (true, juce::dontSendNotification);
@@ -183,7 +214,7 @@ namespace ksh::ui
         std::function<void (int)> onChoose, onNavigate;
         std::function<void (bool, int, int)> onControllerChange;
         std::function<void()> onDismiss;
-        juce::TextButton soundSolo { "Solo" }, recordMod { "Record Mod" };
+        SoundAction soundSolo { false }, recordMod { true };
         SoundPanel soundPanel { SoundPanel::Mode::singleTrack };
         TrackSound displayedSound;
         void showPlaybackSound (const TrackSound& value)
@@ -369,11 +400,14 @@ namespace ksh::ui
             else
             {
                 const auto area = gridCells.isEmpty() ? getLocalBounds().toFloat() : gridCells;
-                const int width = juce::jlimit (0, 1000, juce::roundToInt (area.getWidth()) - 24);
-                constexpr int noteHeight = 244, modeGap = 8, overlayMargin = 4;
-                const auto room = getLocalBounds().withTrimmedTop (overlayMargin + modeHeight + modeGap).withTrimmedBottom (overlayMargin);
-                const int height = std::min (room.getHeight(), juce::jlimit (noteHeight - 32, noteHeight, juce::roundToInt (area.getHeight()) - 12));
-                panel = area.withSizeKeepingCentre (static_cast<float> (width), static_cast<float> (height)).toNearestInt().constrainedWithin (room);
+                // Centre the whole chooser, including the toolbar, independently of the active mode.
+                constexpr int modeGap = 8, toolbarHeight = modeHeight + modeGap;
+                const auto room = getLocalBounds().reduced (0, 4);
+                const int width = std::clamp (juce::roundToInt (area.getWidth()) - 12, 0, 1200);
+                const int height = std::clamp (juce::roundToInt (area.getHeight()) - 12, toolbarHeight + 212, toolbarHeight + 356);
+                const auto frame = area.withSizeKeepingCentre (static_cast<float> (width), static_cast<float> (height))
+                                       .toNearestInt().constrainedWithin (room);
+                panel = frame.withTrimmedTop (toolbarHeight);
                 panelOutline = popupPanelOutline (panel.toFloat().reduced (0.5f), 9.0f);
                 modeBounds = { panel.getX(), panel.getY() - modeGap - modeHeight, std::min (modeWidth, panel.getWidth()), modeHeight };
             }
@@ -386,18 +420,15 @@ namespace ksh::ui
             noteMode.setBounds (modeBounds.withWidth (std::min (modeBounds.getWidth(), segmentWidth + 1)));
             ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth).withWidth (segmentWidth));
             soundMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth * 2 + 4));
-            auto header = menuPage ? content.withTrimmedLeft (modeBounds.getWidth() + 8).withHeight (42)
-                                   : content.withTrimmedTop (8).withHeight (42);
-            soundSolo.setVisible (sound.enabled && !menuPage);
+            auto header = (menuPage ? content : panel).withY (modeBounds.getY()).withHeight (modeBounds.getHeight());
+            header.setLeft (modeBounds.getRight() + 8);
+            soundSolo.setVisible (sound.enabled);
             recordMod.setVisible (sound.enabled);
             if (!sound.enabled) recordMod.setToggleState (false, juce::dontSendNotification);
-            if (!menuPage)
-            {
-                soundSolo.setBounds (header.removeFromLeft (96));
-                header.removeFromLeft (16);
-            }
-            recordMod.setBounds (header.removeFromLeft (menuPage ? 116 : 144));
-            soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.withTrimmedTop (54).withTrimmedBottom (8));
+            recordMod.setBounds (header.removeFromRight (std::clamp (header.getWidth() - header.getHeight() - 8, 72, menuPage ? 90 : 100)));
+            header.removeFromRight (8);
+            soundSolo.setBounds (header.removeFromRight (header.getHeight()));
+            soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.reduced (0, 10));
             const int controlsWidth = std::min (304, content.getWidth());
             auto controls = menuPage ? content.withY (modeBounds.getBottom() + 26).withSize (controlsWidth, 77)
                                      : content.withSizeKeepingCentre (controlsWidth, 77);
@@ -405,9 +436,10 @@ namespace ksh::ui
             ccChannel.setBounds (controls.reduced (5, 0));
             constexpr int octaveButtonSize = 42;
             constexpr int octaveButtonGap = 8;
+            const int desktopKeyHeight = std::clamp (panel.getHeight() - 112, whiteKeyHeight, 204);
             const int keyY = menuPage ? modeBounds.getBottom() + 12 + octaveButtonSize + octaveButtonGap
-                                      : panel.getBottom() - contentInset - whiteKeyHeight;
-            const int keyHeight = menuPage ? juce::jmax (0, panel.getBottom() - menuInset - keyY) : whiteKeyHeight;
+                                      : panel.getCentreY() + (64 - desktopKeyHeight) / 2;
+            const int keyHeight = menuPage ? juce::jmax (0, panel.getBottom() - menuInset - keyY) : desktopKeyHeight;
             const int octaveButtonY = keyY - octaveButtonGap - octaveButtonSize;
             previous.setBounds (content.getX(), octaveButtonY, octaveButtonSize, octaveButtonSize);
             next.setBounds (content.getRight() - octaveButtonSize, octaveButtonY, octaveButtonSize, octaveButtonSize);

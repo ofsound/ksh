@@ -290,7 +290,7 @@ bool PluginProcessor::setTrackSample (int track, uint64_t epoch, const ksh::User
     std::scoped_lock lock { engineStateMutex };
     if (epoch != uiBridge.getDocumentEpoch() || !juce::isPositiveAndBelow (track, engine.getChannelCount())) return false;
     const auto& sound = engine.channelAt (track).sound;
-    if (!sound.enabled || (sample.audio && !sample.matches (sound))) return false;
+    if (!sound.enabled || (sample.audio && (sample.module != sound.selected || sample.slot != sound.current().sampleIndex))) return false;
     samplePreviewTrack = preview ? track : -1;
     samplePreviewEpoch = epoch;
     samplePreview = preview ? sample : ksh::UserSample {};

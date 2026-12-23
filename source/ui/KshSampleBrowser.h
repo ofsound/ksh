@@ -125,7 +125,7 @@ namespace ksh::ui
                 resetSelection();
                 files.list.deselectAllRows();
                 candidate = {};
-                showCandidate ("Built-in " + juce::String (slot + 1));
+                showCandidate (juce::String (TrackSound::names[static_cast<size_t> (module)]) + " " + juce::String (slot + 1));
             };
         }
 
@@ -156,7 +156,7 @@ namespace ksh::ui
             module = channel.sound.selected;
             slot = channel.sound.current().sampleIndex;
             initial = channel.userSample;
-            title = "Track " + juce::String (index + 1) + "  /  " + channel.sound.name() + "  /  Sample " + juce::String (slot + 1);
+            title = "Track " + juce::String (index + 1) + "  /  User Sample";
             factory.setEnabled (initial.matches (channel.sound));
             if (dropped != juce::File() && !dropped.isDirectory())
             {

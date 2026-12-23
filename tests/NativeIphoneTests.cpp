@@ -4538,7 +4538,8 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
         CHECK (editor.getComponentAt (editor.getLocalPoint (&dial, dial.getLocalBounds().getCentre())) == &dial);
     }
     CHECK (panel->dials[0].getBounds().getCentreY() == selector.getBounds().getCentreY());
-    CHECK (panel->dials.back().getY() >= selector.getBottom());
+    CHECK (panel->dials[3].getY() >= selector.getBottom());
+    CHECK (panel->filterEG.getY() == panel->dials[3].getY());
     CHECK (panel->dials[1].getWidth() >= 72);
     auto& tuning = panel->dials[1];
     tuning.chooseType (1);
@@ -4549,8 +4550,12 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     tuning.setValue (-3, juce::sendNotificationSync);
     CHECK (editor.controller.state.playback.channels[0].sound.current().cents == 37);
     CHECK (editor.controller.state.playback.channels[0].sound.current().semitones == -3);
-    auto& phoneSolo = phoneButton (editor, "Track solo");
-    CHECK (editor.getComponentAt (phoneSolo.getBounds().getCentre()) == &phoneSolo);
+    auto& phoneSolo = phoneButton (editor, "Solo sound track");
+    auto& mod = phoneButton (editor, "Record sound modulation");
+    CHECK (phoneSolo.getRight() < mod.getX());
+    CHECK (mod.getY() == phoneButton (editor, "Sound mode").getY());
+    for (auto* action : { &phoneSolo, &mod })
+        CHECK (editor.getComponentAt (editor.getLocalArea (action, action->getLocalBounds()).getCentre()) == action);
     // Show both directions and a neutral pan in the dial captures.
     panel->dials[1].setValue (-12, juce::sendNotificationSync);
     panel->dials[3].setValue (65, juce::sendNotificationSync);

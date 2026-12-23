@@ -1482,7 +1482,7 @@ TEST_CASE ("Select modifier supports tap latch momentary use and physical Shift 
         release (100);
         CHECK_FALSE (editor.controller.shiftDown ({}));
     }
-    SECTION ("Physical Shift lights Select and release preserves a latch")
+    SECTION ("Physical Shift lights Select and a solo tap exits latched Select")
     {
         editor.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
         CHECK (select->getToggleState());
@@ -1490,11 +1490,18 @@ TEST_CASE ("Select modifier supports tap latch momentary use and physical Shift 
         CHECK_FALSE (select->getToggleState());
         press();
         release();
+        editor.controller.layer = Layer::chance;
+        editor.controller.selected.set (0);
         editor.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
+        editor.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::shiftModifier | juce::ModifierKeys::leftButtonModifier));
         editor.modifierKeysChanged ({});
         CHECK (select->getToggleState());
-        editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        editor.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
+        editor.modifierKeysChanged ({});
+        CHECK (editor.controller.selected.none());
+        CHECK_FALSE (select->getToggleState());
         CHECK_FALSE (editor.controller.shiftDown ({}));
+        CHECK (editor.controller.layer == Layer::velocity);
     }
     SECTION ("Releasing outside cancels a tap")
     {
@@ -8693,6 +8700,22 @@ TEST_CASE ("MPC swing input converts decimal percentages and preserves undo", "[
     CHECK (editor.controller.state.playback.swing == 28);
 }
 
+TEST_CASE ("Single track controls fit two rows on phones and tablets", "[native-ui][sound]")
+{
+    SoundPanel panel (SoundPanel::Mode::singleTrack);
+    const auto width = GENERATE (480, 640, 814, 1150);
+    panel.setSize (width, width < 900 ? 146 : 336);
+    CHECK (panel.dials[3].getX() == 0);
+    CHECK (panel.dials[3].getY() == panel.dials[2].getBottom());
+    CHECK (panel.delaySync.getRight() == width);
+    for (const auto& dial : panel.dials)
+    {
+        CHECK (panel.getLocalBounds().contains (dial.getBounds()));
+        CHECK (dial.getWidth() >= Layout::touchTarget);
+        CHECK (dial.getHeight() >= Layout::touchTarget);
+    }
+}
+
 TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments", "[native-ui][sound]")
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -8745,9 +8768,32 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
             REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds()), *file));
         }
     };
-    click ("Sound mode");
+    const auto frame = chooser->soundPanel.getBounds();
+    const auto tabs = chooserButton (*chooser, "Note mode")->getBounds();
+    for (const auto* mode : { "CC mode", "Note mode", "Sound mode" })
+    {
+        click (mode);
+        CHECK (chooser->soundPanel.getBounds() == frame);
+        CHECK (chooserButton (*chooser, "Note mode")->getBounds() == tabs);
+    }
     auto& panel = chooser->soundPanel;
     REQUIRE (panel.isVisible());
+    CHECK (panel.dials[3].getY() >= panel.dials[2].getBottom());
+    CHECK (panel.filterEG.getY() == panel.dials[3].getY());
+    CHECK (panel.filterEG.getX() == panel.dials[3].getRight());
+    CHECK (panel.dials[3].getHeight() > 112);
+    ControlPreview* singlePreview = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* candidate = dynamic_cast<ControlPreview*> (child)) singlePreview = candidate;
+    REQUIRE (singlePreview);
+    for (auto* dial : { &panel.dials[3], &panel.filterEG })
+    {
+        REQUIRE (dial->preview);
+        dial->preview();
+        CHECK (singlePreview->isVisible());
+        CHECK (editor.getIndexOfChildComponent (singlePreview) > editor.getIndexOfChildComponent (chooser));
+        singlePreview->setVisible (false);
+    }
     panel.dials[0].setValue (7, juce::sendNotificationSync);
     panel.dials[1].setValue (-7, juce::sendNotificationSync);
     panel.dials[2].setValue (45, juce::sendNotificationSync);
@@ -9963,6 +10009,14 @@ TEST_CASE ("Record Mod works in individual editors and shared Mod appears on eve
     REQUIRE (input);
     input->onChoose();
     REQUIRE (chooser->isVisible());
+    auto* mode = chooserButton (*chooser, "Sound mode");
+    REQUIRE (mode);
+    CHECK (chooser->soundSolo.getButtonText() == "S");
+    CHECK (chooser->recordMod.getButtonText() == "Mod");
+    CHECK (chooser->soundSolo.getX() > mode->getRight());
+    CHECK (chooser->recordMod.getY() == mode->getY());
+    CHECK (chooser->recordMod.getHeight() == mode->getHeight());
+    CHECK (chooser->recordMod.getRight() >= chooser->soundPanel.getRight());
     CHECK (chooser->recordMod.getY() == chooser->soundSolo.getY());
     CHECK (chooser->recordMod.getX() > chooser->soundSolo.getRight());
     CHECK (chooser->recordMod.getBottom() <= chooser->soundPanel.getY());
@@ -10178,7 +10232,24 @@ TEST_CASE ("The rack sample control opens the browser and accepts audio drops on
     CHECK (processor.getUiBridge().getDocumentEpoch() == epoch);
     CHECK (view->controller.state.playback.channels[index].userSample.name == "User hit");
     CHECK (dial.sampleTitle == "User hit");
+    CHECK (target->moduleSelector.getButtonText() == "User");
+    CHECK (dial.displayValue() == "User hit");
+    const int slot = juce::roundToInt (dial.getValue());
+    dial.stepSample (slot == 0 ? 1 : -1);
+    CHECK (juce::roundToInt (dial.getValue()) == slot);
+    for (auto* child : dial.getChildren())
+        if (child->getTitle() == "Next sample" || child->getTitle() == "Previous sample")
+            CHECK_FALSE (child->isVisible());
     CHECK_FALSE (browser->isVisible());
+    const auto originalModule = target->userSample.module;
+    target->selectModule (originalModule);
+    CHECK (dial.sampleTitle.isEmpty());
+    target->selectModule (UserSample::moduleIndex);
+    CHECK (dial.sampleTitle == "User hit");
+    view->controller.undo();
+    CHECK (dial.sampleTitle.isEmpty());
+    view->controller.undo();
+    CHECK (dial.sampleTitle == "User hit");
     view->controller.undo();
     CHECK (dial.sampleTitle.isEmpty());
 }

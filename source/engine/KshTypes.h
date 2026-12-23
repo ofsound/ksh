@@ -9,6 +9,7 @@
 #include <cmath>
 #include <string>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace ksh
@@ -421,13 +422,17 @@ struct UserSample
     std::string name;
     std::shared_ptr<const Audio> audio;
 
+    // Older projects associated the file with one factory slot, including Sample Mod.
+    std::optional<bool> active = true;
+    static constexpr int moduleIndex = static_cast<int> (TrackSound::names.size());
+
     bool matches (const TrackSound& patch) const
     {
-        return audio && module == patch.selected && slot == patch.current().sampleIndex;
+        return audio && active.value_or (module == patch.selected && slot == patch.current().sampleIndex);
     }
     bool operator== (const UserSample& other) const
     {
-        return module == other.module && slot == other.slot && name == other.name
+        return active == other.active && module == other.module && slot == other.slot && name == other.name
             && (audio == other.audio || (audio && other.audio && static_cast<int> (audio->sampleRate) == static_cast<int> (other.audio->sampleRate) && audio->pcm == other.audio->pcm));
     }
     static std::shared_ptr<const Audio> decode (int rate, const std::string& pcm);
@@ -444,6 +449,8 @@ struct Channel
     bool controller = false;
     TrackSound sound {};
     UserSample userSample;
+    const char* soundName() const { return userSample.matches (sound) ? "User" : sound.name(); }
+    const char* shortSoundName() const { return userSample.matches (sound) ? "U" : sound.shortName(); }
     int ccNumber = 1;
     int ccChannel = Constants::defaultMidiChannel;
 

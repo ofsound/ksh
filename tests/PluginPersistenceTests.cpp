@@ -893,7 +893,7 @@ TEST_CASE ("The project browser remembers favorites and protects unsaved changes
     {
         return directory.findChildFiles (juce::File::findFiles, false, "*.kshproject");
     };
-    const auto findButton = [] (ProjectBrowser& browser, const juce::String& label) -> juce::Button*
+    const auto findButton = [] (juce::Component& browser, const juce::String& label) -> juce::Button*
     {
         for (auto* child : browser.getChildren())
             if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->getButtonText() == label)
@@ -957,15 +957,23 @@ TEST_CASE ("The project browser remembers favorites and protects unsaved changes
     const auto openBounds = open->getBounds();
     open->onClick();
     CHECK (opened == juce::File());
-    CHECK (open->getButtonText() == "DISCARD AND OPEN");
-    CHECK (open->getWidth() > cancel->getWidth());
-    CHECK (open->getRight() == openBounds.getRight());
-    const int selectedRow = list->getSelectedRow();
-    list->deselectAllRows();
+    ksh::ui::DiscardChanges* dialog = nullptr;
+    for (auto* child : browser.getChildren())
+        if (auto* candidate = dynamic_cast<ksh::ui::DiscardChanges*> (child)) dialog = candidate;
+    REQUIRE (dialog);
+    REQUIRE (dialog->isVisible());
+    CHECK (dialog->getBounds() == browser.getLocalBounds());
+    CHECK (open->getButtonText() == "OPEN");
     CHECK (open->getBounds() == openBounds);
-    list->selectRow (selectedRow);
+    CHECK (browser.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    CHECK_FALSE (dialog->isVisible());
+    CHECK (browser.isVisible());
+    CHECK (opened == juce::File());
     open->onClick();
-    open->onClick();
+    REQUIRE (dialog->isVisible());
+    auto* discard = findButton (*dialog, "DISCARD AND OPEN");
+    REQUIRE (discard);
+    discard->onClick();
     CHECK (opened == project);
     CHECK_FALSE (browser.isVisible());
 }

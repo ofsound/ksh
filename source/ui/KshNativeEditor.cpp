@@ -1577,7 +1577,10 @@ namespace ksh::ui
         const bool touch = layout.usesTouchInspector();
         controller.keyboardModifiersEnabled = !touch && uiPreferences->getBoolValue ("keyboardModifiersEnabled", true);
         if (!controller.keyboardModifiersEnabled)
+        {
             optionTapStarted.reset();
+            shiftTapStarted.reset();
+        }
         undoButton.setTooltip (touch ? juce::String ("Undo") : juce::String::fromUTF8 ("Undo • Cmd-Z"));
         redoButton.setTooltip (touch ? juce::String ("Redo") : juce::String::fromUTF8 ("Redo • Cmd-Shift-Z"));
         const auto& p = controller.state.playback;
@@ -2338,6 +2341,7 @@ namespace ksh::ui
         captureFineTouch (event);
         controller.finishWheelEdit();
         optionTapStarted.reset();
+        shiftTapStarted.reset();
         if (!scaleInspector.trackRange.isEmpty() && event.originalComponent != &scaleInspector
             && !scaleInspector.isParentOf (event.originalComponent) && !scaleInspector.isPresetMenuTarget (event.originalComponent)
             && event.originalComponent != &selectMode && dynamic_cast<NoteInput*> (event.originalComponent) == nullptr)
@@ -2459,6 +2463,7 @@ namespace ksh::ui
     bool NativeEditor::keyPressed (const juce::KeyPress& key)
     {
         optionTapStarted.reset();
+        shiftTapStarted.reset();
         if (handleJamStopKey (key))
             return true;
         if (grid.choicePanel.isVisible())
@@ -2741,22 +2746,31 @@ namespace ksh::ui
     }
     void NativeEditor::modifierKeysChanged (const juce::ModifierKeys& mods)
     {
-        const bool wasOptionDown = std::exchange (lastOptionDown, mods.isAltDown());
-        const bool optionAlone = !mods.isShiftDown() && !mods.isCtrlDown() && !mods.isCommandDown() && !mods.isAnyMouseButtonDown();
-        if (!optionAlone || !controller.keyboardModifiersEnabled || controller.layer != Layer::chance
-            || !hasKeyboardFocus (true) || isProjectDialogOpen() || settingsView.isVisible() || noteChooser.isVisible() || textFocused())
-            optionTapStarted.reset();
-        else if (mods.isAltDown() && !wasOptionDown)
-            optionTapStarted = juce::Time::getMillisecondCounterHiRes();
-        else if (!mods.isAltDown() && wasOptionDown)
+        const bool canTap = controller.keyboardModifiersEnabled && (getPeer() == nullptr || hasKeyboardFocus (true))
+            && !mods.isCtrlDown() && !mods.isCommandDown() && !mods.isAnyMouseButtonDown()
+            && !isProjectDialogOpen() && !settingsView.isVisible() && !noteChooser.isVisible() && !textFocused();
+        const auto tapped = [canTap] (bool down, bool& lastDown, std::optional<double>& started, bool eligible)
         {
-            const auto started = std::exchange (optionTapStarted, std::nullopt);
-            if (started && juce::Time::getMillisecondCounterHiRes() - *started < 300.0)
+            const bool wasDown = std::exchange (lastDown, down);
+            if (!canTap || !eligible)
+                started.reset();
+            else if (down && !wasDown)
+                started = juce::Time::getMillisecondCounterHiRes();
+            else if (!down && wasDown)
             {
-                controller.layer = Layer::velocity;
-                controller.notify();
+                const auto start = std::exchange (started, std::nullopt);
+                return start && juce::Time::getMillisecondCounterHiRes() - *start < 300.0;
             }
+            return false;
+        };
+        if (tapped (mods.isAltDown(), lastOptionDown, optionTapStarted, hasKeyboardFocus (true) && !mods.isShiftDown() && controller.layer == Layer::chance))
+        {
+            controller.layer = Layer::velocity;
+            controller.notify();
         }
+        if (tapped (mods.isShiftDown(), lastShiftDown, shiftTapStarted, !mods.isAltDown() && grid.isVisible()
+                && !grid.isMuteMode() && !controller.selectHeld && (controller.selectLatched || (!gridViewport.isZoomed() && controller.selected.any()))))
+            velocityLayer.onClick();
         grid.updateModifiers (mods);
         duplicate.setToggleState (grid.isCopyMode(), juce::dontSendNotification);
         updateLayerHeading();

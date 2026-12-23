@@ -145,7 +145,8 @@ namespace ksh::ui
         Submit onSubmit;
         std::function<void()> onImportExternal;
         StorageLocations locations;
-        juce::File libraryRoot, currentFile, pendingOpen;
+        juce::File libraryRoot, currentFile;
+        DiscardChanges discardChanges { true };
         Location location;
         std::vector<Visit> history;
         size_t historyIndex = 0;

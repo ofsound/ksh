@@ -1632,9 +1632,9 @@ namespace ksh::ui
             updateTrackControlColours (ch);
             r.note.setVisible (visible && !layout.compact && !muteMode);
             r.more.setVisible (visible && layout.compact && !muteMode);
-            r.note.setTitle ((channel.sound.enabled ? juce::String (channel.sound.name()) + " sound track "
+            r.note.setTitle ((channel.sound.enabled ? juce::String (channel.soundName()) + " sound track "
                                                    : channel.controller ? "MIDI CC track " : "MIDI note channel ") + juce::String (ch + 1));
-            r.note.setSoundName (channel.sound.enabled ? channel.sound.shortName() : "");
+            r.note.setSoundName (channel.sound.enabled ? channel.shortSoundName() : "");
             r.note.setValue (channel.controller ? channel.ccNumber : channel.note);
             const int ccMode = channel.controller ? 1 + static_cast<int> (channel.playbackMode) : 0;
             if (displayedCcModes[static_cast<size_t> (ch)] != ccMode)
@@ -1663,9 +1663,9 @@ namespace ksh::ui
             if (r.more.getProperties().set ("trackCcNumber", layout.phoneTrackControls && channel.controller))
                 r.more.repaint();
             if (layout.phoneTrackControls)
-                r.more.setButtonText (channel.sound.enabled ? channel.sound.shortName() : channel.controller ? "CC " + juce::String (channel.ccNumber) : r.note.format (channel.note));
+                r.more.setButtonText (channel.sound.enabled ? channel.shortSoundName() : channel.controller ? "CC " + juce::String (channel.ccNumber) : r.note.format (channel.note));
             else
-                r.more.setButtonText (channel.sound.enabled ? channel.sound.shortName() : channel.controller ? "CC" : "...");
+                r.more.setButtonText (channel.sound.enabled ? channel.shortSoundName() : channel.controller ? "CC" : "...");
             if (displayedNames != controller.noteNames)
                 r.note.repaint();
             r.direction.showDirection (channel.playbackMode);

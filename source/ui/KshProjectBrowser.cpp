@@ -198,6 +198,8 @@ namespace ksh::ui
         setAlwaysOnTop (true);
         setWantsKeyboardFocus (true);
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+        addChildComponent (discardChanges);
+        discardChanges.onClose = [this] { if (list.isShowing()) list.grabKeyboardFocus(); };
         addAndMakeVisible (list);
         list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         list.setTitle (presets ? "Presets and folders" : "Projects and folders");
@@ -381,7 +383,7 @@ namespace ksh::ui
         cloud.setTooltip (locations.chooseCloudFolder ? "Choose a folder in iCloud Drive" : "Show the shared KSH folder in iCloud Drive");
         import.setTooltip ("Open a project from Files, including iCloud Drive");
         confirmOpen = !saving && protectEdits;
-        pendingOpen = juce::File();
+        if (discardChanges.isVisible()) discardChanges.dismiss();
         if (details)
         {
             name.setText (details->name, false);
@@ -421,6 +423,7 @@ namespace ksh::ui
     void ProjectBrowser::dismiss()
     {
         if (busy || !isVisible()) return;
+        if (discardChanges.isVisible()) discardChanges.dismiss();
         setVisible (false);
         onSubmit = {};
         listProjects = {};
@@ -558,6 +561,7 @@ namespace ksh::ui
 
     void ProjectBrowser::resized()
     {
+        discardChanges.setBounds (getLocalBounds());
         const int target = targetSize();
         const bool compact = target == browserTarget;
         const int gap = compact ? 8 : 16;
@@ -688,6 +692,7 @@ namespace ksh::ui
 
     bool ProjectBrowser::keyPressed (const juce::KeyPress& key)
     {
+        if (discardChanges.isVisible()) return discardChanges.keyPressed (key);
         if (key == juce::KeyPress::escapeKey)
         {
             if (addingFolder) setFolderEditing (false);
@@ -819,11 +824,6 @@ namespace ksh::ui
     void ProjectBrowser::selectedRowsChanged (int row)
     {
         const auto* entry = entryAt (row);
-        if (pendingOpen != juce::File() && (entry == nullptr || entry->path != pendingOpen))
-        {
-            pendingOpen = juce::File();
-            showStatus ({});
-        }
         updatePreview (entry);
         updateActions();
     }
@@ -1167,11 +1167,13 @@ namespace ksh::ui
             if (entry->folder) navigateToFolder (entry->path);
             else if (!saving)
             {
-                if (confirmOpen && pendingOpen != entry->path)
+                if (confirmOpen)
                 {
-                    pendingOpen = entry->path;
-                    showStatus ("Opening this project will discard your unsaved changes.");
-                    updateActions();
+                    discardChanges.open (processor.getProjectName(), [this, path = entry->path]
+                    {
+                        if (isVisible() && documentEpoch == processor.getUiBridge().getDocumentEpoch())
+                            submit (path);
+                    });
                     return;
                 }
                 submit (entry->path);
@@ -1186,7 +1188,7 @@ namespace ksh::ui
         const bool isFavorite = canFavorite && (saving
             ? saveFavorite.value_or (favoritePaths.contains (saveDestination().getFullPathName()))
             : favoritePaths.contains (entry->path.getFullPathName()));
-        const juce::String primaryLabel = saving ? "SAVE" : pendingOpen == juce::File() ? "OPEN" : "DISCARD AND OPEN";
+        const juce::String primaryLabel = saving ? "SAVE" : "OPEN";
         favorite.setVisible (canFavorite);
         favorite.setToggleState (isFavorite, juce::dontSendNotification);
         favorite.setTooltip (saving ? (isFavorite ? "Remove from favorites on save" : "Add to favorites on save")

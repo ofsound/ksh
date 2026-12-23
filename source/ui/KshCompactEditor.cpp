@@ -1065,7 +1065,7 @@ namespace ksh::ui
     {
         selectedChannel = juce::jlimit (0, layout.channels - 1, selectedChannel);
         const auto& channel = controller.state.playback.channels[static_cast<size_t> (selectedChannel)];
-        channelNote.setSoundName (channel.sound.enabled ? channel.sound.shortName() : "");
+        channelNote.setSoundName (channel.sound.enabled ? channel.shortSoundName() : "");
         const juce::String caption = channel.sound.enabled ? "Sound" : channel.controller ? "MIDI CC" : "MIDI note";
         if (channelNote.caption != caption)
         {
@@ -1509,8 +1509,6 @@ namespace ksh::ui
                 };
                 if (soundStrip)
                 {
-                    auto top = content.reduced (14, 0).removeFromTop (42);
-                    placeControl (channelSolo, top.removeFromRight (std::min (150, top.getWidth() - 342)));
                     settingsArea = settingsArea.reduced (14, 0);
                     auto direction = settingsArea.removeFromRight (settingsArea.getWidth() / 3);
                     channelOverlay.playModeLabel = channelOverlay.getLocalArea (this, direction.removeFromTop (20));

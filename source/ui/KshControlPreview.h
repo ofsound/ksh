@@ -8,6 +8,7 @@ namespace ksh::ui
     public:
         ControlPreview (EditorController& c, ModuleView& rack) : controller (c), modules (rack)
         {
+            setAlwaysOnTop (true);
             setInterceptsMouseClicks (false, false);
             setAccessible (false);
             modules.previewDial = [this] (SoundDial& target, size_t row, int control)

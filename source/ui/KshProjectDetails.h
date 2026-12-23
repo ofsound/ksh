@@ -15,8 +15,9 @@ namespace ksh::ui
     class DiscardChanges : public juce::Component
     {
     public:
-        DiscardChanges()
+        explicit DiscardChanges (bool openingProject = false) : overlay (openingProject)
         {
+            if (openingProject) discard.setButtonText ("DISCARD AND OPEN");
             setTitle ("Unsaved changes");
             setAlwaysOnTop (true);
             setWantsKeyboardFocus (true);
@@ -76,7 +77,13 @@ namespace ksh::ui
         }
         void paint (juce::Graphics& g) override
         {
-            paintProjectPane (g, getLocalBounds().toFloat());
+            if (overlay)
+            {
+                g.fillAll (juce::Colours::black.withAlpha (0.55f));
+                paintProjectPane (g, card.toFloat());
+            }
+            else
+                paintProjectPane (g, getLocalBounds().toFloat());
             const auto content = card.toFloat().reduced (24, 0);
             text (g, "Unsaved changes", content.withY (content.getY() + 20).withHeight (26), 20, Palette::text, true, juce::Justification::centredLeft);
             g.setColour (Palette::text);
@@ -85,6 +92,7 @@ namespace ksh::ui
         }
 
     private:
+        const bool overlay;
         juce::Rectangle<int> card;
         juce::String message;
         std::function<void()> onDiscard;

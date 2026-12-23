@@ -308,8 +308,8 @@ namespace ksh::ui
         uint64_t gridLengthEpoch = 0;
         void setGridLengthOpen (bool);
         void layoutGridLengthPopup();
-        std::optional<double> optionTapStarted;
-        bool lastOptionDown = false;
+        std::optional<double> optionTapStarted, shiftTapStarted;
+        bool lastOptionDown = false, lastShiftDown = false;
         bool warnedUnsupportedProjectVersion = false;
         static constexpr int minimumTempoBpm = 20, maximumTempoBpm = 300;
         struct TempoTaps

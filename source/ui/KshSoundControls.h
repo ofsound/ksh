@@ -38,6 +38,7 @@ namespace ksh::ui
         std::function<bool()> hasMod;
         std::function<void()> jumpToMod;
         std::function<void()> preview, openSamples;
+        static constexpr auto factorySampleTip = "Click the folder to browse your sounds or drop audio here. Drag vertically or use +/- to change slots.";
         juce::String sampleTitle;
         int coarsePitch = 0, finePitch = 0;
         bool pitchDial() const { return control == TrackSound::tune || control == TrackSound::fineTune; }
@@ -70,7 +71,7 @@ namespace ksh::ui
             setTitle (title);
             setName (title);
             setWantsKeyboardFocus (id == TrackSound::sample);
-            setTooltip (id == TrackSound::sample ? "Click the folder to browse your sounds or drop audio here. Drag vertically or use +/- to change slots."
+            setTooltip (id == TrackSound::sample ? factorySampleTip
                                                  : "Double-click to reset.");
             setSliderStyle (RotaryVerticalDrag);
             setTextBoxStyle (NoTextBox, false, 0, 0);
@@ -145,6 +146,7 @@ namespace ksh::ui
 
         void stepSample (int delta)
         {
+            if (sampleTitle.isNotEmpty()) return;
             if (wheelController)
                 wheelController->finishWheelEdit();
             setValue (getValue() + delta, juce::sendNotificationSync);
@@ -152,6 +154,7 @@ namespace ksh::ui
 
         bool keyPressed (const juce::KeyPress& key) override
         {
+            if (sampleTitle.isNotEmpty()) return false;
             if (control != TrackSound::sample || !isEnabled() || isMouseButtonDown()
                 || (key != juce::KeyPress::upKey && key != juce::KeyPress::downKey))
                 return juce::Slider::keyPressed (key);
@@ -212,7 +215,7 @@ namespace ksh::ui
                     showTypes();
                 return;
             }
-            if (pressed && preview) preview();
+            if (pressed && preview && sampleTitle.isEmpty()) preview();
             // Let a click browse without starting a rack edit or capturing the pointer.
             if (pressed && (openSamples || ((event.source.isTouch() || ((chooseType || modMenu) && !event.source.isMouse()))
                                            && event.getNumberOfClicks() == 1)))
@@ -225,7 +228,7 @@ namespace ksh::ui
         }
         void mouseDrag (const juce::MouseEvent& event) override
         {
-            if (!touchDrag.accepts (event) || menuPress || (pendingPress && event.getDistanceFromDragStart() < 4))
+            if (sampleTitle.isNotEmpty() || !touchDrag.accepts (event) || menuPress || (pendingPress && event.getDistanceFromDragStart() < 4))
                 return;
             if (pendingPress)
             {
@@ -242,7 +245,7 @@ namespace ksh::ui
             if (!touchDrag.accepts (event)) return;
             touchDrag.pointer.reset();
             stopTimer();
-            const bool browse = pressed && openSamples && pendingPress && !menuPress && getLocalBounds().contains (event.getPosition());
+            const bool browse = pressed && openSamples && pendingPress && !event.mouseWasDraggedSinceMouseDown() && !menuPress && getLocalBounds().contains (event.getPosition());
             pressed = false;
             repaint();
             if (!menuPress && !pendingPress)
@@ -257,7 +260,7 @@ namespace ksh::ui
         {
             if (!WheelSteps::adjustment (event, wheel))
                 return juce::Component::mouseWheelMove (event, wheel);
-            if (!isEnabled() || wheelController == nullptr || isMouseButtonDown())
+            if (sampleTitle.isNotEmpty() || !isEnabled() || wheelController == nullptr || isMouseButtonDown())
                 return;
             const int delta = wheelSteps.readContinuous (event, wheel, juce::roundToInt (getMaximum() - getMinimum()), 0, linearWheel);
             if (delta != 0)
@@ -302,6 +305,7 @@ namespace ksh::ui
 
         juce::String displayValue() const
         {
+            if (sampleTitle.isNotEmpty()) return sampleTitle;
             const int value = juce::roundToInt (getValue());
             const bool bipolar = getMinimum() < 0;
             if (control == TrackSound::division) return TrackSound::divisions[static_cast<size_t> (value)];
@@ -388,6 +392,13 @@ namespace ksh::ui
             }
             if (sample)
             {
+                if (sampleTitle.isNotEmpty())
+                {
+                    g.setColour (pressed ? Palette::text : accent);
+                    g.setFont (font (compact ? 13.0f : 16.0f, true));
+                    g.drawText (sampleTitle, area.reduced (3, 0), juce::Justification::centred, true);
+                    return;
+                }
                 const auto number = area.reduced (static_cast<float> (sampleButtonWidth()), 0);
                 const auto type = font (std::min (24.0f, number.getWidth() * 0.50f), true);
                 g.setFont (label.length() > 1 ? type.withExtraKerningFactor (0.05f) : type);
@@ -649,6 +660,7 @@ namespace ksh::ui
             {
                 juce::StringArray items;
                 for (auto name : TrackSound::names) items.add (name);
+                if (userSample.audio) items.add ("User");
                 moduleList.open (std::move (items), selectedModule, [this] (int index) { selectModule (index); });
             };
             if (melodic)
@@ -750,8 +762,11 @@ namespace ksh::ui
         }
         void sync (const TrackSound& sound, juce::Colour colour)
         {
-            selectedModule = sound.selected;
-            moduleSelector.setButtonText (sound.name());
+            const bool user = userSample.matches (sound);
+            selectedModule = user ? UserSample::moduleIndex : sound.selected;
+            moduleSelector.setButtonText (user ? "User" : sound.name());
+            previousSample.setVisible (!user);
+            nextSample.setVisible (!user);
             moduleSelector.setColour (juce::TextButton::buttonOnColourId, colour);
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             const auto& p = sound.current();
@@ -760,8 +775,17 @@ namespace ksh::ui
             delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (p.filterEnvelope, juce::dontSendNotification);
             delaySync.setValue (sound.sync, juce::dontSendNotification);
-            dials.front().sampleTitle = userSample.matches (sound) ? juce::String (userSample.name) : juce::String();
-            browseButton.setTooltip (dials.front().sampleTitle.isEmpty() ? "Browse and audition samples on this track" : dials.front().sampleTitle);
+            auto& sample = dials.front();
+            const juce::String filename = user ? juce::String (userSample.name.empty() ? "User" : userSample.name) : juce::String();
+            if (sample.sampleTitle != filename)
+            {
+                sample.sampleTitle = filename;
+                sample.setTooltip (user ? filename : juce::String (SoundDial::factorySampleTip));
+                sample.setMouseCursor (user ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::UpDownResizeCursor);
+                sample.setDoubleClickReturnValue (!user, 0);
+                browseButton.setTooltip (user ? filename : juce::String ("Browse and audition samples on this track"));
+                sample.repaint();
+            }
             dials[1].setColour (juce::PopupMenu::highlightedTextColourId, colour);
             dials[1].coarsePitch = p.semitones;
             dials[1].finePitch = p.cents;
@@ -792,17 +816,24 @@ namespace ksh::ui
             const bool singleTrack = dials.size() == 9;
             const std::array<SoundDial*, 11> ordered { &dials[0], &dials[1], &dials[2], &dials[3], &filterEG, &dials[4],
                 &dials[5], &dials[6], &delaySync, singleTrack ? &dials[7] : nullptr, singleTrack ? &dials[8] : nullptr };
-            if (singleTrack && area.getWidth() < 790 && area.getHeight() >= 134)
+            if (singleTrack && area.getHeight() >= 134)
             {
-                // Two banks on small phones. Keep the module and sample selectors in the first bank.
                 auto top = area.removeFromTop (area.getHeight() / 2);
-                auto selector = top.removeFromLeft (top.getWidth() / 5);
+                auto selector = top.removeFromLeft (std::clamp (top.getWidth() / 6, 76, 166));
                 moduleSelector.setBounds (selector.withSizeKeepingCentre (selector.getWidth() - 6, Layout::touchTarget));
-                placeSample (top.removeFromLeft (std::max (minimumSampleWidth, top.getWidth() / 3)));
-                for (int i = 1; i <= 4; ++i)
-                    ordered[static_cast<size_t> (i)]->setBounds (top.removeFromLeft (top.getWidth() / (5 - i)));
-                for (int i = 5; i <= 10; ++i)
-                    ordered[static_cast<size_t> (i)]->setBounds (area.removeFromLeft (area.getWidth() / (11 - i)));
+                placeSample (top.removeFromLeft (std::max (minimumSampleWidth, top.getWidth() / 5)));
+                const int gap = std::clamp (top.getWidth() - 4 * Layout::touchTarget, 0, 16);
+                const int pairWidth = (top.getWidth() - gap) / 2;
+                auto tuning = top.removeFromLeft (pairWidth);
+                dials[1].setBounds (tuning.removeFromLeft (pairWidth / 2));
+                dials[2].setBounds (tuning);
+                top.removeFromLeft (gap);
+                dials[7].setBounds (top.removeFromLeft (top.getWidth() / 2));
+                dials[8].setBounds (top);
+
+                // Filter, Env, Drive, Reverb, Delay and Sync.
+                for (size_t i = 3; i < 9; ++i)
+                    ordered[i]->setBounds (area.removeFromLeft (area.getWidth() / static_cast<int> (9 - i)));
                 return;
             }
             if (!singleTrack || area.getWidth() >= 88 + minimumSampleWidth + 10 * 42)
@@ -860,7 +891,7 @@ namespace ksh::ui
         }
         void selectModule (int index)
         {
-            if (index != selectedModule && juce::isPositiveAndBelow (index, static_cast<int> (TrackSound::names.size())) && change)
+            if (index != selectedModule && juce::isPositiveAndBelow (index, UserSample::moduleIndex + (userSample.audio ? 1 : 0)) && change)
                 change (TrackSound::module, index);
         }
 
@@ -892,9 +923,11 @@ namespace ksh::ui
         struct BrowseButton final : juce::Button
         {
             BrowseButton() : Button ("Browse samples") {}
+            int artworkInset = 0;
+
             void paintButton (juce::Graphics& g, bool hover, bool down) override
             {
-                const auto face = getLocalBounds().toFloat().reduced (1);
+                const auto face = getLocalBounds().withTrimmedTop (artworkInset).toFloat().reduced (1);
                 const auto colour = static_cast<SoundDial*> (getParentComponent())->accent;
                 g.setColour (colour.withAlpha (down ? 0.30f : hover || hasKeyboardFocus (false) ? 0.20f : 0.09f));
                 g.fillRoundedRectangle (face, 5);
@@ -912,6 +945,11 @@ namespace ksh::ui
             sample.setBounds (bounds);
             const int width = sample.sampleButtonWidth();
             auto buttons = sample.getLocalBounds();
+            // Match the rack selector's painted edge while keeping the full folder hit area.
+            // Its border starts 1.5 px inside the button, versus 0.5 px for the folder.
+            browseButton.artworkInset = sample.rackDial
+                ? std::clamp (moduleSelector.getY() - bounds.getY() + 1, 0, sample.folderHeight() - 20)
+                : 0;
             browseButton.setBounds (buttons.removeFromTop (sample.folderHeight()).reduced (12, 0));
             buttons = buttons.withSizeKeepingCentre (bounds.getWidth(), std::min (width, buttons.getHeight()));
             previousSample.setBounds (buttons.removeFromLeft (width));
