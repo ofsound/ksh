@@ -448,6 +448,15 @@ void MelodicView::browse (bool saving)
                   lastFolder == juce::File() ? local : lastFolder, { {}, cloud, {}, false });
 }
 
+void MelodicView::setPhoneHeader (bool phone)
+{
+    const int height = phone ? Layout::compactHeaderHeight : 0;
+    for (auto* button : std::initializer_list<juce::Button*> { &power, &solo, &recordMod, &undo, &redo, &load, &save, &back })
+        button->getProperties().set ("toolbarArtworkHeight", height);
+    for (auto& button : pitchButtons)
+        button.getProperties().set ("toolbarArtworkHeight", height);
+}
+
 void MelodicView::resized()
 {
     auto area = getLocalBounds().reduced (getHeight() < 500 ? 8 : 18);
@@ -471,7 +480,8 @@ void MelodicView::resized()
     auto history = header.removeFromLeft (2 * side + 8).reduced (2, 0);
     undo.setBounds (history.removeFromLeft (side + 2));
     redo.setBounds (history.withTrimmedLeft (-1));
-    const int fileWidth = narrow ? 46 : compact ? 54 : 76;
+    const bool phone = static_cast<int> (load.getProperties()["toolbarArtworkHeight"]) > 0;
+    const int fileWidth = phone ? 58 : narrow ? 46 : compact ? 54 : 76;
     const int pitchWidth = 4 * side + 4 + 2 * groupGap;
     const bool wrap = header.getWidth() < pitchWidth + 90 + fileWidth * (back.isVisible() ? 3 : 2);
     auto presetRow = wrap ? area.removeFromTop (side + 4).withTrimmedTop (4) : juce::Rectangle<int>();

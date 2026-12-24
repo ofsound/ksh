@@ -2412,11 +2412,11 @@ namespace ksh::ui
             const int id = static_cast<int> (i + 1);
             choicePanel.add (id, lanes[i].label, currentLane == id, used);
         }
-        choicePanel.add (20, "Steps", currentLane == 0);
+        if (!currentLane || layout.phoneTrackControls) choicePanel.add (23, "Clear track");
+        if (currentLane) choicePanel.add (22, "Clear lane");
         if (layout.phoneTrackControls) choicePanel.add (25, "Loop / Play");
         else if (currentLane) choicePanel.add (21, "Draw " + juce::String (lanes[static_cast<size_t> (currentLane - 1)].label));
-        if (currentLane) choicePanel.add (22, "Clear lane");
-        if (!currentLane || layout.phoneTrackControls) choicePanel.add (23, "Clear track");
+        choicePanel.add (20, "Steps", currentLane == 0);
         choicePanel.open (button, button.getLocalBounds(), 4, static_cast<int> ((lanes.size() + 3) / 4),
             [this, ch, idx, synth, currentLane, epoch = controller.state.documentEpoch, source = controller.source()](int id)
             {

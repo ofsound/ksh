@@ -12,7 +12,7 @@ namespace ksh::ui
 
         void paintButton (juce::Graphics& g, bool hover, bool down) override
         {
-            const auto bounds = getLocalBounds().toFloat();
+            const auto bounds = buttonArtworkBounds (*this);
             const auto accent = findColour (juce::TextButton::buttonOnColourId);
             const bool active = getToggleState();
             if (!isEnabled()) g.beginTransparencyLayer (0.4f);
@@ -24,11 +24,13 @@ namespace ksh::ui
             }
             else
             {
-                auto group = bounds.withSizeKeepingCentre (58, bounds.getHeight());
+                const bool small = bounds.getHeight() <= Layout::compactHeaderHeight;
+                const float dot = small ? 12.0f : 14.0f;
+                auto group = bounds.withSizeKeepingCentre (small ? 50 : 58, bounds.getHeight());
                 g.setColour (active ? accent : Palette::text);
-                g.fillEllipse (group.removeFromLeft (14).withSizeKeepingCentre (14, 14));
-                group.removeFromLeft (8);
-                ksh::ui::text (g, getButtonText(), group, 16, Palette::text, true);
+                g.fillEllipse (group.removeFromLeft (dot).withSizeKeepingCentre (dot, dot));
+                group.removeFromLeft (small ? 6 : 8);
+                ksh::ui::text (g, getButtonText(), group, small ? 14 : 16, Palette::text, true);
             }
             if (!isEnabled()) g.endTransparencyLayer();
         }

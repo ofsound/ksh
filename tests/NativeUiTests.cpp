@@ -974,7 +974,7 @@ TEST_CASE ("Project name opens the save form and Load previews selected projects
     {
         if (auto* candidate = dynamic_cast<ProjectHeader*> (child)) header = candidate;
         if (auto* candidate = dynamic_cast<ProjectBrowser*> (child)) browser = candidate;
-        if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->getButtonText() == (viewport == 0 ? "LOAD" : "Open"))
+        if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->getButtonText() == (viewport == 0 ? "LOAD" : "Load"))
             load = button;
     }
     REQUIRE (header != nullptr);
@@ -9700,6 +9700,7 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         CHECK (control->getY() == button->getY());
         CHECK (control->getWidth() >= (phone ? 42 : Layout::touchTarget));
         CHECK (control->getHeight() >= (phone ? 42 : Layout::touchTarget));
+        if (phone) CHECK (buttonArtworkBounds (*control).getHeight() == Catch::Approx (Layout::compactHeaderHeight));
     }
     solo->onClick();
     CHECK (processor.isMelodicSolo());
@@ -9877,6 +9878,11 @@ TEST_CASE ("Compact parameter menu survives a refresh and cancels without edits"
     editor.sync();
     REQUIRE (grid->choicePanel.isVisible());
     captureMainView (editor, "lock-options-phone.png");
+    auto* steps = chooserButton (grid->choicePanel, "Steps");
+    REQUIRE (steps);
+    for (auto* choice : grid->choicePanel.getChildren())
+        if (choice != steps && choice->getY() == steps->getY())
+            CHECK (choice->getRight() <= steps->getX());
     CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK_FALSE (grid->choicePanel.isVisible());
     CHECK (processor.editorDocument() == before);

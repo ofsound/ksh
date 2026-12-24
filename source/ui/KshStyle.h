@@ -422,6 +422,20 @@ namespace ksh::ui
     inline constexpr float footerArtworkScale = 0.85f;
     inline constexpr int footerArtworkInset = 5;
 
+    // Keep the full hit area while matching the visible height of the phone navigation.
+    inline juce::Rectangle<float> buttonArtworkBounds (const juce::Button& button)
+    {
+        const auto bounds = button.getLocalBounds().toFloat();
+        const auto height = static_cast<float> (button.getProperties()["toolbarArtworkHeight"]);
+        if (height <= 0 || height >= bounds.getHeight()) return bounds;
+        auto face = bounds.withSizeKeepingCentre (bounds.getWidth(), height);
+        const float inset = std::min (4.0f, (bounds.getHeight() - height) * 0.5f);
+        if (button.getProperties().contains ("historySegment"))
+            return static_cast<int> (button.getProperties()["historySegment"]) == 0
+                       ? face.withTrimmedLeft (inset) : face.withTrimmedRight (inset);
+        return face.reduced (inset, 0);
+    }
+
     inline juce::Rectangle<float> patternButtonFace (const juce::Button& button)
     {
         return button.getLocalBounds().toFloat().reduced (0.5f);
@@ -962,7 +976,7 @@ namespace ksh::ui
         {
             hover = hover && b.isEnabled();
             down = down && b.isEnabled();
-            auto r = patternButtonFace (b);
+            auto r = buttonArtworkBounds (b).reduced (0.5f);
             const bool patternCell = static_cast<bool> (b.getProperties()["patternCellBackground"]);
             if (static_cast<bool> (b.getProperties()["squareTrackClear"]))
                 r = r.withSizeKeepingCentre (r.getWidth(), r.getWidth());
@@ -1247,7 +1261,7 @@ namespace ksh::ui
                                                                                                            : Palette::text);
                 if (footerControl)
                     g.setColour (footerInk (b.getToggleState(), b.isEnabled()));
-                auto r = b.getLocalBounds().toFloat();
+                auto r = buttonArtworkBounds (b);
                 if (insetFooterArtwork)
                 {
                     r = footerArtworkBounds (r);
@@ -1320,7 +1334,7 @@ namespace ksh::ui
                                                 : juce::jmin (30.0f, r.getWidth() * 0.84f);
                 const float editScale = !patternEditIcon ? 1.0f : icon == "clear" ? 0.96f : 0.91f;
                 const float size = iconSize * editScale * (insetFooterArtwork ? footerArtworkScale : 1.0f);
-                // Align the painted right edge of each compact mode glyph with the menu bars.
+                // Align the painted right edge of each compact mode glyph with the menu button border.
                 float left = r.getCentreX() - size / 2;
                 if (b.getProperties().contains ("menuGlyphInset"))
                 {
@@ -2086,7 +2100,7 @@ namespace ksh::ui
 
         void paintButton (juce::Graphics& g, bool hover, bool down) override
         {
-            const auto face = static_cast<bool> (getProperties()["rackSwitch"]) ? getLocalBounds().toFloat().reduced (1)
+            const auto face = static_cast<bool> (getProperties()["rackSwitch"]) ? buttonArtworkBounds (*this).reduced (1)
                                                                                  : trackControlFace (getLocalBounds().toFloat());
             if (face.isEmpty())
                 return;

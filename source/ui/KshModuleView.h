@@ -365,8 +365,11 @@ namespace ksh::ui
         void layoutHeader()
         {
             const bool compact = getHeight() < 500;
-            auto header = getLocalBounds().reduced (compact ? 4 : 16, compact ? 0 : 10)
-                                          .removeFromTop (grid.layout.touchTracks && !compact ? Layout::touchTarget : 44);
+            const bool phone = grid.layout.compactOnPhone;
+            auto header = getLocalBounds().reduced (phone ? 8 : compact ? 4 : 16, compact ? 0 : 10)
+                                          .removeFromTop (phone ? 50 : grid.layout.touchTracks && !compact ? Layout::touchTarget : 44);
+            for (auto* button : std::initializer_list<juce::Button*> { &select, &deselect, &undo, &redo, &recordLocks })
+                button->getProperties().set ("toolbarArtworkHeight", phone ? Layout::compactHeaderHeight : 0);
             select.setBounds (header.removeFromLeft (94));
             if (deselect.isVisible())
             {
@@ -374,7 +377,7 @@ namespace ksh::ui
                 deselect.setBounds (header.removeFromLeft (98));
             }
             header.removeFromLeft (8);
-            const int side = header.getHeight();
+            const int side = phone ? 44 : header.getHeight();
             undo.setBounds (header.removeFromLeft (side));
             redo.setBounds (header.removeFromLeft (side - 1).withTrimmedLeft (-1));
             header.removeFromLeft (6);

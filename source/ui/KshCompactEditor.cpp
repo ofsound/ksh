@@ -534,6 +534,7 @@ namespace ksh::ui
         noteChooser.setMenuPage (usePhoneLayout);
         layout.compactOnPhone = onPhone;
         controlPreview.largeReadout = onPhone;
+        melodicView.setPhoneHeader (onPhone);
         layout.compactHeaderTopInset = usePhoneLayout && auv3 ? 4 : 0;
         padVelocityMode.phonePadStyle = onPhone;
         fullTabletPlugin = fullTablet;
@@ -632,7 +633,7 @@ namespace ksh::ui
         preview.setCompact (compact, usePhoneLayout, onPhone);
         muteModeButton.setTitle (compact ? "Exit Mute Mode" : "Mute Mode");
         velocityLayer.setButtonText (compact ? "Vel" : "Velocity");
-        const std::array<juce::String, 6> compactLabels { "New", "Open", "Save", "Previous project", "Next project", "Save as" };
+        const std::array<juce::String, 6> compactLabels { "New", "Load", "Save", "Previous project", "Next project", "Save as" };
         const std::array<juce::String, 6> desktopLabels { "NEW", "LOAD", "SAVE", juce::String::fromUTF8 ("◀"), juce::String::fromUTF8 ("▶"), "SAVE AS" };
         for (size_t i = 0; i < compactLabels.size(); ++i)
             projectButtons[i].setButtonText (compact ? compactLabels[i] : desktopLabels[i]);
@@ -1709,7 +1710,7 @@ namespace ksh::ui
             for (int i = 0; i < count; ++i)
             {
                 auto& button = *buttons[static_cast<size_t> (i)];
-                button.getProperties().set ("menuGlyphInset", static_cast<float> (modes.getRight()) - controls.getBounds().toFloat().getCentreX() - 8.0f);
+                button.getProperties().set ("menuGlyphInset", static_cast<float> (modes.getRight() - controls.getRight()) + 0.5f);
                 place (button, modes.removeFromTop (height));
                 modes.removeFromTop (6);
             }

@@ -12,6 +12,7 @@ public:
     ~MelodicView() override;
     void open();
     void bindDials (const std::function<void (SoundDial&, int)>&);
+    void setPhoneHeader (bool);
     void setBackVisible (bool visible) { back.setVisible (visible); }
     void sync();
     void updatePlayback (bool force = false);

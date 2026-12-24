@@ -58,7 +58,8 @@ namespace ksh::ui
             if (!anchor) return;
             const auto accent = melodic() ? Palette::accent : Palette::channel (static_cast<int> (track), controller.drumColors);
             auto body = getLocalBounds().toFloat().reduced (12);
-            paintPopupPanel (g, popupPanelOutline (body, 8, getLocalArea (anchor, anchor->getLocalBounds()).toFloat()), accent, glow);
+            const auto target = getLocalArea (anchor, anchor->getLocalBounds()).toFloat();
+            paintPopupPanel (g, fixedRackReadout() ? popupPanelOutline (body, 8) : popupPanelOutline (body, 8, target), accent, glow);
             body.reduce (10, 6);
             if (largeReadout)
                 if (auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent()))
@@ -119,6 +120,11 @@ namespace ksh::ui
             auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent());
             return dial && dial->previewActive();
         }
+        bool fixedRackReadout() const
+        {
+            return largeReadout && anchor && modules.isParentOf (anchor.getComponent());
+        }
+
         void show()
         {
             auto* parent = getParentComponent();
@@ -127,14 +133,16 @@ namespace ksh::ui
             expires = juce::Time::getMillisecondCounterHiRes() + 450;
             const auto target = parent->getLocalArea (anchor, anchor->getLocalBounds());
             const int rows = std::min (2, static_cast<int> (std::ranges::count_if (values, [] (auto v) { return v != 0; })));
-            const bool opposite = largeReadout && dynamic_cast<SoundDial*> (anchor.getComponent());
-            const int height = 36 + (opposite ? 76 : 0) + (filter ? 88 : 0) + 72 * rows;
+            const bool showValue = largeReadout && dynamic_cast<SoundDial*> (anchor.getComponent());
+            const int height = 36 + (showValue ? 76 : 0) + (filter ? 88 : 0) + 72 * rows;
             const int width = std::min (parent->getWidth(), rows ? 400 : 300);
             const int y = target.getY() >= height ? target.getY() - height : target.getBottom();
             const int x = target.getCentreX() < parent->getWidth() / 2 ? parent->getWidth() - width : 0;
             const int oppositeY = target.getY() >= height ? target.getY() - height : (parent->getHeight() - height) / 2;
-            const auto bounds = opposite ? juce::Rectangle<int> (x, oppositeY, width, height)
-                                         : juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height);
+            const auto leftQuarter = parent->getLocalBounds().removeFromLeft (parent->getWidth() / 4);
+            const auto bounds = fixedRackReadout() ? leftQuarter.withSizeKeepingCentre (std::min (width, leftQuarter.getWidth()), height)
+                              : showValue ? juce::Rectangle<int> (x, oppositeY, width, height)
+                                          : juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height);
             setBounds (bounds.constrainedWithin (parent->getLocalBounds()));
             setVisible (true);
             toFront (false);
@@ -188,9 +196,10 @@ namespace ksh::ui
             const bool bypass = !band && juce::approximatelyEqual (tone, 0.0);
             const double base = Ladder::frequency (mode, tone);
             const double hz = std::clamp (base * std::exp2 (0.05 * env * controller.processor.filterLevelForUi (track)), 20.0, 20000.0);
-            const auto title = plot.removeFromTop (22);
-            text (g, TrackSound::filterNames[static_cast<size_t> (mode)], title, 14, Palette::text, true, juce::Justification::centredLeft);
-            text (g, bypass ? juce::String ("Bypass") : juce::String (juce::roundToInt (hz)) + " Hz", title, 14, accent, true, juce::Justification::centredRight);
+            auto title = plot.removeFromTop (22);
+            const auto frequency = title.removeFromRight (64);
+            text (g, TrackSound::filterNames[static_cast<size_t> (mode)], title.withTrimmedRight (4), 14, Palette::text, true, juce::Justification::centredLeft);
+            text (g, bypass ? juce::String ("Bypass") : juce::String (juce::roundToInt (hz)) + " Hz", frequency, 14, accent, true, juce::Justification::centredRight);
             plot.removeFromBottom (4);
             g.setColour (Palette::app.withAlpha (0.6f));
             g.fillRoundedRectangle (plot, 4);

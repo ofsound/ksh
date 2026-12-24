@@ -628,6 +628,8 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     for (const auto* tab : { "Project", "Feel", "Settings", "About" })
     {
         phoneButton (editor, tab).onClick();
+        if (juce::String (tab) == "Project")
+            CHECK (phoneButton (editor, "Load").getButtonText() == "Load");
         CHECK (menu.getBounds() == menuBounds);
         CHECK (menu.getToggleState());
         CHECK (menu.getButtonText().isEmpty());
@@ -4596,6 +4598,14 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     mute.onClick();
     secondSolo.onClick();
     capturePhone (editor, "phone-modules");
+    auto& rackSelect = phoneButton (editor, "Select module controls");
+    auto& rackRecord = phoneButton (editor, "Record Mod");
+    for (auto* action : { &rackSelect, &rackRecord })
+    {
+        CHECK (action->getHeight() >= 42);
+        CHECK (buttonArtworkBounds (*action).getHeight() == Catch::Approx (Layout::compactHeaderHeight));
+        CHECK (editor.getComponentAt (editor.getLocalPoint (action, juce::Point<int> (4, 1))) == action);
+    }
     solo.onClick();
     CHECK (editor.controller.soloedChannels().count() == 2);
     secondSolo.onClick();
@@ -4608,6 +4618,18 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     const auto chooserBounds = mute.getParentComponent()->getLocalArea (&module->moduleSelector, module->moduleSelector.getLocalBounds());
     CHECK (chooserBounds.getY() == mute.getY());
     CHECK (chooserBounds.getHeight() == solo.getHeight());
+    ControlPreview* readout = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* candidate = dynamic_cast<ControlPreview*> (child)) readout = candidate;
+    REQUIRE (readout);
+    for (auto* dial : { &module->dials[1], &module->dials[3], &module->dials.back() })
+    {
+        dial->preview();
+        REQUIRE (readout->isVisible());
+        CHECK (readout->getBounds().getCentreX() == editor.getWidth() / 8);
+        CHECK (readout->getBounds().getCentreY() == editor.getHeight() / 2);
+        if (dial == &module->dials[3]) capturePhone (editor, "phone-rack-filter");
+    }
     CHECK (module->dials[3].getX() > module->dials[2].getRight());
     CHECK (module->dials[5].getX() > module->dials[4].getRight());
     REQUIRE (module->dials.front().getRight() <= module->dials.back().getX());
@@ -4736,4 +4758,60 @@ TEST_CASE ("Phone menu slides directly into rack and New Project restores the si
     menu.mouseUp (phoneEvent (menu, end, start, 0));
     CHECK_FALSE (menu.getToggleState());
     CHECK_FALSE (grid.isShowing());
+}
+
+TEST_CASE ("iPhone Project New replaces chromatic assignments with six drums and six pentatonic notes", "[native-ui][iphone][phone-new]")
+{
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    juce::TemporaryFile file (".settings");
+    auto prefs = std::make_shared<juce::PropertiesFile> (file.getFile(), juce::PropertiesFile::Options {});
+    prefs->setValue ("compactTracks", 16);
+    prefs->setValue ("iphoneVisibleTracks", 8);
+    const bool locked = GENERATE (false, true);
+    processor.setScaleLocked (locked);
+    for (int i = 0; i < 16; ++i)
+    {
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { i + 1, 0, 1, 1 }));
+        REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { i + 1, 36 + i }));
+    }
+    processor.markDocumentClean();
+    PluginEditor window (processor, false, prefs);
+    auto* view = dynamic_cast<NativeEditor*> (window.getChildComponent (0));
+    REQUIRE (view);
+    auto& editor = *view;
+    editor.layout.touchTracks = true;
+    editor.setCompactViewport (true, 814, 390, true);
+    editor.setSize (814, 390);
+    phoneButton (editor, "Open menu").onClick();
+    phoneButton (editor, "Project").onClick();
+    phoneButton (editor, "New").onClick();
+    // The desktop wrapper reapplies its own viewport after completing a project operation.
+    editor.setCompactViewport (true, 814, 390, true);
+    editor.setSize (814, 390);
+    const auto& state = editor.controller.state.playback;
+    CHECK (state.channelCount == 12);
+    CHECK (editor.layout.channels == 12);
+    CHECK (editor.layout.visibleTracks() == 6);
+    CHECK (state.melodic.enabled);
+    CHECK (processor.isScaleLocked() == locked);
+    CHECK_FALSE (processor.isDocumentModified());
+    constexpr std::array notes { 48, 51, 53, 55, 58, 60 };
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        CHECK (editor.layout.channelVisible (static_cast<int> (i)));
+        const auto& drum = state.channels[i];
+        CHECK (drum.sound.enabled);
+        CHECK (drum.sound.selected == std::min (3, static_cast<int> (i)));
+        const auto& pitch = state.channels[i + 6];
+        CHECK_FALSE (pitch.sound.enabled);
+        CHECK_FALSE (pitch.controller);
+        CHECK (pitch.note == notes[i]);
+    }
+    capturePhone (editor, "phone-new-drums");
+    editor.layout.firstTrack = editor.layout.reverseTracks ? 0 : 6;
+    editor.resized();
+    capturePhone (editor, "phone-new-notes");
 }
