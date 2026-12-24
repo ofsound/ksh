@@ -15,11 +15,23 @@ struct MelodicPatch
     // Normalised integer controls keep project equality and undo exact.
     std::array<int, count> values { 50, 50, 70, 32, 12, 32, 16, 24, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 2 };
     int filterTimeIndex = 2;
+    std::array<int8_t, count> fine {};
+    double precise (Control key) const { return values[key] + fine[key] * 0.1; }
+    void set (Control key, double input)
+    {
+        const int tenths = static_cast<int> (std::round (input * 10));
+        values[key] = static_cast<int> (std::round (tenths * 0.1));
+        fine[key] = static_cast<int8_t> (tenths - 10 * values[key]);
+    }
+    void writeFine (nlohmann::json& doc) const
+    {
+        if (fine != decltype (fine) {}) doc["fine"] = fine;
+    }
     bool operator== (const MelodicPatch&) const = default;
 
     float seconds (Control stage) const
     {
-        const float x = static_cast<float> (values[stage]) * 0.01f;
+        const float x = static_cast<float> (precise (stage)) * 0.01f;
         const float maximum = stage == attack ? 3 : stage == decay ? 4 : 6;
         return (stage == attack ? 0.0005f * std::min (1.0f, x * 10) : 0.002f) + maximum * x * x * x;
     }
@@ -46,6 +58,20 @@ struct MelodicPatch
             if (!time.is_number_integer() || time < 0 || time > 4) return {};
             patch->filterTimeIndex = time.get<int>();
         }
+        if (patch && document.contains ("fine"))
+        {
+            const auto& offsets = document["fine"];
+            if (!offsets.is_array() || offsets.size() != count) return {};
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (!offsets[i].is_number_integer() || offsets[i] < -5 || offsets[i] > 5) return {};
+                if (offsets[i] == 0) continue;
+                if (!((i >= impact && i <= level) || i == filter || i == reverb || i == delay || i == filterResonance || i == motion || i == filterEnv)) return {};
+                patch->fine[i] = offsets[i].get<int8_t>();
+                const auto value = patch->precise (static_cast<Control> (i));
+                if (value > 100 || value < (i == filter || i == motion || i == filterEnv ? -100 : 0)) return {};
+            }
+        }
         return patch;
     }
 
@@ -68,7 +94,7 @@ struct MelodicPatch
                 continue;
             }
             const size_t i = !old || index < 24 ? index : index == 24 ? impact : index - 2;
-            const int limit = i == octaveShift || i == delayFeedback ? 3 : i == semitones ? 12 : i == division ? TrackSound::freeDelay
+            const int limit = i == octaveShift || i == delayFeedback ? 3 : i == semitones ? 12 : i == division ? TrackSound::lastDivision
                             : i == filterResonance && size == motion ? 4 : i == filterType ? TrackSound::lastFilter
                             : i == driveType ? TrackSound::bitcrusher : i == reverbType ? 2 : 100;
             const int minimum = i == octaveShift || i == semitones || i == filter || i == motion || i == filterEnv || (i >= attackSlope && i <= releaseSlope) ? -limit : 0;
@@ -106,7 +132,7 @@ struct MelodicRack
     static void apply (MelodicPatch& patch, const SoundLocks& locks)
     {
         for (size_t i = 0; i < lanes.size(); ++i)
-            if (locks[i]) patch.values[controls[i]] = lanes[i].decode (locks[i]);
+            if (locks[i]) patch.set (controls[i], lanes[i].decode (locks[i]));
     }
     static size_t storedLane (size_t lane, bool old)
     {
@@ -139,6 +165,7 @@ struct MelodicSettings
     nlohmann::json json() const
     {
         nlohmann::json result { { "enabled", enabled }, { "patch", patch.values } };
+        patch.writeFine (result);
         if (patch.filterTimeIndex != 2) result["filterTime"] = patch.filterTimeIndex;
         if (muted) result["muted"] = true;
         return result;

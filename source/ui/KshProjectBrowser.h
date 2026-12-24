@@ -79,6 +79,12 @@ namespace ksh::ui
             bool breadcrumb;
             juce::String folderPath;
         };
+        class FavoriteButton final : public juce::Button
+        {
+        public:
+            explicit FavoriteButton (const juce::String& label = "Favorite project");
+            void paintButton (juce::Graphics&, bool hovered, bool down) override;
+        };
     private:
         class ProjectList : public juce::ListBox
         {
@@ -93,12 +99,6 @@ namespace ksh::ui
         private:
             ProjectBrowser& owner;
             int hover = -1;
-        };
-        class FavoriteButton final : public juce::Button
-        {
-        public:
-            FavoriteButton();
-            void paintButton (juce::Graphics&, bool hovered, bool down) override;
         };
         int getNumRows() override;
         juce::String getNameForRow (int) override;

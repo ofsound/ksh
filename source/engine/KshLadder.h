@@ -10,7 +10,7 @@ namespace ksh
 class Ladder final : private juce::dsp::LadderFilter<float>
 {
 public:
-    static double frequency (int style, int tone)
+    static double frequency (int style, double tone)
     {
         const double amount = tone * 0.01;
         // Bandpass spans eight octaves without the DJ filter's centre detent.
@@ -32,7 +32,7 @@ public:
         reset();
     }
 
-    bool configure (int style, int tone, double rate, float resonanceValue = 0.22f)
+    bool configure (int style, double tone, double rate, float resonanceValue = 0.22f)
     {
         if (style >= TrackSound::firstBandpass && style <= TrackSound::lastFilter)
         {
@@ -46,7 +46,7 @@ public:
             return true;
         }
         if (bandpass) clear();
-        if (style == 0 || tone == 0)
+        if (style == 0 || juce::approximatelyEqual (tone, 0.0))
         {
             if (active) clear();
             return false;

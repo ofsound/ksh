@@ -8,6 +8,7 @@
 #include <ui/KshEditorController.h>
 #include <ui/KshLayout.h>
 #include <ui/KshUiScale.h>
+#include <ui/KshSampleBrowser.h>
 #include <engine/KshMath.h>
 #include "../standalone/StandalonePreferences.h"
 
@@ -583,6 +584,33 @@ TEST_CASE ("Hosted plugins do not expose or enter Zen", "[native-ui][zen]")
     for (auto* child : view->getChildren())
         if (child->getTitle() == "Zen mode" || child->getTitle() == "UI scale percent")
             CHECK_FALSE (child->isVisible());
+}
+
+TEST_CASE ("Portrait iPad limits tracks to square cells and balances spare height", "[native-ui][ipad][layout]")
+{
+    Layout layout;
+    layout.standalone = layout.touchTracks = layout.tallMode = true;
+    layout.tabletPortraitHeight = GENERATE (1410, 1867, 2100);
+    layout.channels = GENERATE (8, 16);
+    layout.steps = GENERATE (16, 32, 64);
+    layout.stepPageSpan = GENERATE (0, 1);
+    const auto last = layout.cell ({ layout.channels - 1, 0 });
+    const auto face = layout.cellArtwork (last);
+    CHECK (face.getHeight() <= face.getWidth() + 0.001f);
+    CHECK (std::abs (layout.gridHeight() - last.getBottom()) < 0.01f);
+    CHECK (layout.at (last.getCentre()) == Location { layout.channels - 1, 0 });
+    CHECK (layout.channelAtY (last.getBottom() + 1) == -1);
+    CHECK (juce::roundToInt (layout.height()) == layout.tabletPortraitHeight);
+    const float above = layout.gridY() - layout.fullGridTop();
+    const float below = layout.height() - Layout::footerHeight - layout.inspectorHeight() - layout.gridY() - layout.gridHeight();
+    CHECK (std::abs (above - below) < 0.01f);
+    if (above > 0.01f)
+    {
+        CHECK (std::abs (face.getHeight() - face.getWidth()) < 0.001f);
+        CHECK (layout.toolbarY() > Layout::headerHeight);
+        CHECK (layout.previewY() > layout.gridY() + layout.gridHeight());
+        CHECK (layout.previewY() + layout.inspectorHeight() < layout.height() - Layout::footerHeight);
+    }
 }
 
 TEST_CASE ("Fullscreen standalone fits small viewports despite saved zoom", "[native-ui][render]")
@@ -5688,6 +5716,10 @@ TEST_CASE ("Piano note chooser switches tracks with one outside click", "[native
     };
     const auto trackOutline = trackOutlineAtPoint();
     inputs[0]->onChoose();
+    REQUIRE (chooser->isVisible());
+    inputs[0]->onChoose();
+    REQUIRE_FALSE (chooser->isVisible());
+    inputs[0]->onChoose();
     CHECK (trackOutlineAtPoint() != trackOutline);
     const auto withChooser = editor.createComponentSnapshot (editor.getLocalBounds());
     CHECK (withChooser.getPixelAt (gridPoint.x, gridPoint.y).getBrightness()
@@ -9205,7 +9237,9 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     juce::MouseWheelDetails fine {};
     fine.deltaX = WheelSteps::flipped (amount) ? -0.15f : 0.15f;
     amount.mouseWheelMove (gridEvent (amount, {}, {}, juce::ModifierKeys::shiftModifier), fine);
-    CHECK (editor.controller.state.playback.channels[15].sound.echo == 1);
+    const auto& preciseSound = editor.controller.state.playback.channels[15].sound;
+    CHECK (preciseSound.precise (TrackSound::delay, preciseSound.echo) == Catch::Approx (0.1));
+    CHECK (amount.displayValue() == "0.1%");
     editor.controller.finishWheelEdit();
     editor.controller.undo();
     CHECK (pan->getRight() <= fader->getX());
@@ -9653,23 +9687,14 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     REQUIRE ((solo && octave && semitone));
     CHECK (octave->getButtonText() == juce::String::fromUTF8 ("−12"));
     CHECK (semitone->getButtonText() == "+1");
-    auto* previousPreset = chooserButton (*view, "Previous factory preset");
-    auto* nextPreset = chooserButton (*view, "Next factory preset");
-    auto* presets = chooserButton (*view, "Factory presets");
-    REQUIRE ((previousPreset && nextPreset && presets));
-    CHECK (previousPreset->getProperties()["icon"].toString() == "projectPrevious");
-    CHECK (nextPreset->getProperties()["icon"].toString() == "projectNext");
+    CHECK_FALSE (chooserButton (*view, "Previous factory preset"));
+    CHECK_FALSE (chooserButton (*view, "Next factory preset"));
+    CHECK_FALSE (chooserButton (*view, "Factory presets"));
+    REQUIRE (chooserButton (*view, "Load"));
+    REQUIRE (chooserButton (*view, "Save"));
+    CHECK (before.patch == MelodicPatch {});
     CHECK (button->getProperties()["icon"].toString() == "power");
     CHECK (solo->getButtonText() == "S");
-    CHECK (previousPreset->getRight() <= presets->getX());
-    CHECK (nextPreset->getX() >= presets->getRight());
-    CHECK (presets->getWidth() > 75);
-    nextPreset->onClick();
-    const auto nextName = presets->getButtonText();
-    previousPreset->onClick();
-    CHECK (presets->getButtonText() != nextName);
-    nextPreset->onClick();
-    CHECK (presets->getButtonText() == nextName);
     for (auto* control : { solo, octave, semitone })
     {
         CHECK (control->getY() == button->getY());
@@ -10252,4 +10277,205 @@ TEST_CASE ("The rack sample control opens the browser and accepts audio drops on
     CHECK (dial.sampleTitle == "User hit");
     view->controller.undo();
     CHECK (dial.sampleTitle.isEmpty());
+}
+
+TEST_CASE ("Plain wheel scrolls over active steps and Mod lanes", "[native-ui][wheel]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    juce::TemporaryFile file (".settings");
+    auto prefs = std::make_shared<juce::PropertiesFile> (file.getFile(), juce::PropertiesFile::Options {});
+    prefs->setValue ("reverseTracks", false);
+    prefs->setValue ("show16Tracks", true);
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 3, 1, 80 }));
+    NativeEditor editor (processor, prefs);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    REQUIRE (grid->layout.maxFirstTrack() > 0);
+    const auto tick = [&] (int track, float direction, bool smooth)
+    {
+        auto point = grid->cellBounds ({ track, 2 }).getCentre();
+        juce::MouseWheelDetails wheel {};
+        wheel.deltaY = direction;
+        wheel.isSmooth = smooth;
+        grid->mouseWheelMove (gridEvent (*grid, point, point, 0), wheel);
+    };
+    tick (0, -0.1f, false);
+    CHECK (editor.controller.cell ({ 0, 2 }).velocity == 80);
+    CHECK (editor.layout.firstTrack == 1);
+    grid->showSoundLane (1, 2);
+    tick (1, 0.1f, true);
+    CHECK (editor.layout.firstTrack == 0);
+}
+
+TEST_CASE ("Sample folder favorites survive reopening in another library", "[native-ui][sample-browser]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    EditorController controller (processor);
+    juce::TemporaryFile settings (".settings");
+    juce::PropertiesFile prefs (settings.getFile(), juce::PropertiesFile::Options {});
+    const auto library = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("sample-favorites", {});
+    const auto snares = library.getChildFile ("Kit/Snares");
+    const auto other = library.getChildFile ("Other");
+    const juce::ScopeGuard cleanup { [&] { library.deleteRecursively(); } };
+    REQUIRE (snares.createDirectory().wasOk());
+    REQUIRE (other.createDirectory().wasOk());
+    juce::ThreadPool pool (1);
+    for (bool reopened : { false, true })
+    {
+        prefs.setValue ("sampleRoot", (reopened ? other : library).getFullPathName());
+        prefs.setValue ("sampleFolder", (reopened ? other : snares).getFullPathName());
+        SampleBrowser browser (controller, prefs, pool);
+        browser.setSize (814, 360);
+        browser.open (0);
+        juce::Button *favorite = nullptr, *favorites = nullptr;
+        juce::ListBox* folders = nullptr;
+        for (auto* child : browser.getChildren())
+        {
+            if (child->getTitle() == "Favorite sample folder") favorite = dynamic_cast<juce::Button*> (child);
+            if (child->getName() == "Favorites") favorites = dynamic_cast<juce::Button*> (child);
+            if (child->getName() == "Sample folders") folders = dynamic_cast<juce::ListBox*> (child);
+        }
+        REQUIRE (favorite);
+        REQUIRE (favorites);
+        REQUIRE (folders);
+        CHECK_FALSE (favorite->getToggleState());
+        if (!reopened) favorite->onClick();
+        favorites->onClick();
+        REQUIRE (folders->getListBoxModel()->getNumRows() == 1);
+        CHECK (folders->getListBoxModel()->getNameForRow (0) == "Snares");
+       #if JUCE_MODAL_LOOPS_PERMITTED
+        if (reopened)
+        {
+            folders->selectRow (0);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            CHECK (prefs.getValue ("sampleFolder") == snares.getFullPathName());
+            CHECK (favorite->getToggleState());
+            favorite->onClick();
+            favorites->onClick();
+            CHECK (folders->getListBoxModel()->getNumRows() == 0);
+        }
+       #endif
+    }
+}
+
+TEST_CASE ("Tune scale menu opens drawing and snaps the written pitch", "[native-ui][mod][tune]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    editor.setVisible (true);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    auto* picker = chooserButton (*grid, "Mod track 1");
+    REQUIRE (picker);
+    picker->onClick();
+    CHECK_FALSE (chooserButton (grid->choicePanel, "Tune scale"));
+    CHECK_FALSE (chooserButton (grid->choicePanel, "Draw velocity"));
+    auto* tune = chooserButton (grid->choicePanel, "Tune");
+    REQUIRE (tune);
+    tune->onClick();
+    const auto scalePoint = grid->modButtonBounds (static_cast<int> (TrackSound::lanes.size())).getCentre();
+    grid->mouseDown (gridEvent (*grid, scalePoint, scalePoint, juce::ModifierKeys::leftButtonModifier));
+    grid->mouseUp (gridEvent (*grid, scalePoint, scalePoint, 0));
+    auto* minor = chooserButton (grid->choicePanel, "Minor pentatonic");
+    REQUIRE (minor);
+    minor->onClick();
+    auto area = grid->velocityDrawingBounds();
+    REQUIRE_FALSE (area.isEmpty());
+    auto point = grid->layout.cell ({ 0, 1 }).getCentre();
+    point.y = area.getBottom() - 3 - (area.getHeight() - 6) * 26 / 48;
+    grid->mouseDown (gridEvent (*grid, point, point, juce::ModifierKeys::leftButtonModifier));
+    grid->mouseUp (gridEvent (*grid, point, point, 0));
+    captureMainView (editor, "tune-draw.png");
+    grid->finishVelocityDrawing();
+    CHECK (editor.controller.cell ({ 0, 1 }).soundLocks[1] == TrackSound::lanes[1].encode (3));
+}
+
+TEST_CASE ("Shift drag and wheel move sound dials in tenths", "[native-ui][fine]")
+{
+    PluginProcessor processor;
+    EditorController controller (processor);
+    SoundDial dial;
+    dial.configure (TrackSound::drive, "Drive");
+    dial.wheelController = &controller;
+    dial.setSize (120, 140);
+    dial.setValue (50, juce::dontSendNotification);
+    const auto start = dial.getLocalBounds().toFloat().getCentre();
+    const auto end = start.translated (0, -4);
+    constexpr int held = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier;
+    dial.mouseDown (gridEvent (dial, start, start, held));
+    dial.mouseDrag (gridEvent (dial, end, start, held, true));
+    dial.mouseUp (gridEvent (dial, end, start, 0, true));
+    CHECK (dial.getValue() == Catch::Approx (50.5));
+    CHECK (dial.displayValue() == "50.5%");
+    juce::MouseWheelDetails wheel {};
+    wheel.deltaY = WheelSteps::flipped (dial) ? -0.1f : 0.1f;
+    dial.mouseWheelMove (gridEvent (dial, {}, {}, juce::ModifierKeys::shiftModifier), wheel);
+    CHECK (dial.getValue() == Catch::Approx (50.6));
+    controller.finishWheelEdit();
+}
+
+TEST_CASE ("Factory kits and rack solos share the Sound tracks without replacing Notes", "[native-ui][kits][rack-mix]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    editor.setVisible (true);
+    const auto& state = editor.controller.state.playback;
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    SECTION ("A whole kit is a single undo step")
+    {
+        auto* pads = chooserButton (editor, "Show pads");
+        REQUIRE (pads);
+        pads->setToggleState (true, juce::sendNotificationSync);
+        auto* kits = chooserButton (editor, "Factory kits");
+        REQUIRE (kits);
+        const auto before = state.channels;
+        kits->onClick();
+        auto* ten = chooserButton (grid->choicePanel, "Kit 10");
+        REQUIRE (ten);
+        ten->onClick();
+        for (size_t i = 0; i < 8; ++i)
+        {
+            CHECK (state.channels[i].sound.current().sampleIndex == 9);
+            CHECK (state.channels[i].sound.selected == before[i].sound.selected);
+            CHECK (state.channels[i + 8] == before[i + 8]);
+        }
+        editor.controller.undo();
+        CHECK (state.channels == before);
+    }
+    SECTION ("Either solo can be added or removed first")
+    {
+        const bool drumFirst = GENERATE (false, true);
+        auto* mixer = chooserButton (editor, "Sound modules");
+        REQUIRE (mixer);
+        mixer->onClick();
+        auto* drum = chooserButton (editor, "Solo module track 1");
+        auto* synth = chooserButton (editor, "Solo Melodic");
+        REQUIRE ((drum && synth));
+        auto* first = drumFirst ? drum : synth;
+        auto* second = drumFirst ? synth : drum;
+        first->onClick();
+        second->onClick();
+        CHECK_FALSE (processor.isMelodicSolo());
+        CHECK_FALSE (state.sourceChannelMutes[0][0]);
+        CHECK (state.sourceChannelMutes[0][1]);
+        CHECK_FALSE (state.sourceChannelMutes[0][8]);
+        first->onClick();
+        CHECK (state.sourceChannelMutes[0][0] == drumFirst);
+        CHECK (state.sourceChannelMutes[0][8] != drumFirst);
+        second->onClick();
+        CHECK_FALSE (state.sourceChannelMutes[0][1]);
+        CHECK (grid->moduleMix().solo.none());
+    }
 }

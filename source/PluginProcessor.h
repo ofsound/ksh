@@ -135,6 +135,10 @@ public:
     auto takeMasterPeaks() { return soundEngine.takeActivity (ksh::Constants::maxChannels).peaks; }
     void setMelodicSolo (bool solo) { melodicSolo.store (solo); }
     bool isMelodicSolo() const { return melodicSolo.load(); }
+    ksh::soundEffects::FilterScope& filterScopeForUi (size_t track)
+    {
+        return track == ksh::Constants::maxChannels ? melodicSynth.scope : soundEngine.scopes[track];
+    }
     float filterLevelForUi (size_t track) const
     {
         return track == ksh::Constants::maxChannels ? melodicSynth.filterLevel.load (std::memory_order_relaxed)

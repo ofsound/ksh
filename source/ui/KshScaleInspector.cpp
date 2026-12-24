@@ -7,23 +7,6 @@ namespace ksh::ui
     {
         constexpr auto allTracksLabel = "All tracks";
         constexpr float allTracksLabelSize = 24.0f;
-        struct FactoryPreset
-        {
-            const char* label;
-            ScalePitches pitches;
-            bool fixed = false;
-        };
-        constexpr std::array factoryPresets {
-            FactoryPreset { "Chromatic", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } },
-            FactoryPreset { "Ruismaker", { 49, 51, 54, 56, 58, 61, 63, 66, -1, -1, -1, -1, -1, -1, -1, -1 }, true },
-            FactoryPreset { "Major", { 0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26 } },
-            FactoryPreset { "Natural minor", { 0, 2, 3, 5, 7, 8, 10, 12, 14, 15, 17, 19, 20, 22, 24, 26 } },
-            FactoryPreset { "Dorian", { 0, 2, 3, 5, 7, 9, 10, 12, 14, 15, 17, 19, 21, 22, 24, 26 } },
-            FactoryPreset { "Mixolydian", { 0, 2, 4, 5, 7, 9, 10, 12, 14, 16, 17, 19, 21, 22, 24, 26 } },
-            FactoryPreset { "Major pentatonic", { 0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33, 36 } },
-            FactoryPreset { "Minor pentatonic", { 0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24, 27, 29, 31, 34, 36 } },
-            FactoryPreset { "Whole tone", { 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30 } },
-        };
     }
 
     ScaleInspector::ScaleInspector (EditorController& owner) : controller (owner)
@@ -133,7 +116,7 @@ namespace ksh::ui
         if (namedScale && namedScale->second == mapping)
             presetName = namedScale->first;
         else
-            for (const auto& preset : factoryPresets)
+            for (const auto& preset : factoryScales)
             {
                 std::optional<int> shift;
                 bool matches = true;
@@ -483,13 +466,13 @@ namespace ksh::ui
     void ScaleInspector::showFactoryPresets()
     {
         juce::PopupMenu menu;
-        for (size_t i = 0; i < factoryPresets.size(); ++i)
-            menu.addItem (static_cast<int> (i) + 1, factoryPresets[i].label);
+        for (size_t i = 0; i < factoryScales.size(); ++i)
+            menu.addItem (static_cast<int> (i) + 1, factoryScales[i].label);
         showMenu (menu, factory, [this] (int selected)
         {
             controller.refresh();
             const auto& playback = controller.state.playback;
-            const auto& preset = factoryPresets[static_cast<size_t> (selected - 1)];
+            const auto& preset = factoryScales[static_cast<size_t> (selected - 1)];
             auto mapping = captureScale (playback.channels);
             if (trackRange.isEmpty())
                 mapping = applyFactoryScale (mapping, preset.pitches, preset.fixed, playback.channelCount);

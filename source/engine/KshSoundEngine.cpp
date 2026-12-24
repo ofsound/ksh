@@ -226,7 +226,7 @@ void SoundEngine::Block::mixUntil (int end)
             const auto index = static_cast<size_t> (i);
             auto& strip = synth.strips[index];
             if (strip.module >= 0)
-                strip.render (output, position, frames, patchFor (index), synth.preparedSampleRate, tempo, activity[index]);
+                strip.render (output, position, frames, patchFor (index), synth.preparedSampleRate, tempo, activity[index], synth.scopes[index]);
         }
 
     position = end;
@@ -307,7 +307,7 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
     hit = {};
     hit.sample = &sample;
     hit.gain = static_cast<float> (velocity) / 127.0f;
-    hit.speed = playbackSpeed (patch.pitch());
+    hit.speed = playbackSpeed (sound.precise (TrackSound::tune, patch.semitones) + patch.cents * 0.01);
     const auto& replacement = state.channels[index].userSample;
     if (replacement.matches (sound))
     {
@@ -315,8 +315,9 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
         hit.gain *= 0.35f;
         hit.speed *= replacement.audio->sampleRate / synth.preparedSampleRate;
     }
-    if (patch.decayAmount < 100)
-        hit.fadeStep = 1.0 / (synth.preparedSampleRate * TrackSound::Patch::decaySeconds (patch.decayAmount));
+    const auto decay = sound.precise (TrackSound::decay, patch.decayAmount);
+    if (decay < 100)
+        hit.fadeStep = 1.0 / (synth.preparedSampleRate * TrackSound::Patch::decaySeconds (decay));
     // Retrigger a short filter envelope independently of sample tuning and amplitude decay.
     strip.filterEnvelope = 1;
     strip.filterFade = 1.0 / (synth.preparedSampleRate * 0.150 * TrackSound::filterTimeScale[static_cast<size_t> (sound.filterTimeIndex)]);
@@ -369,22 +370,23 @@ void SoundEngine::Block::finish()
 }
 
 void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, int frames, const TrackSound& sound,
-                             double rate, double bpm, Activity& activity)
+                             double rate, double bpm, Activity& activity, soundEffects::FilterScope& scope)
 {
     const auto& patch = sound.current();
-    const double depth = patch.tone == 0 && sound.filterMode < TrackSound::firstBandpass ? 0.0 : patch.filterEnvelope * 0.05;
+    const double tone = sound.precise (TrackSound::filter, patch.tone);
+    const double depth = juce::approximatelyEqual (tone, 0.0) && sound.filterMode < TrackSound::firstBandpass ? 0.0 : sound.precise (TrackSound::filterEnv, patch.filterEnvelope) * 0.05;
     const float baseQ = static_cast<float> (sound.resonanceAmount) / 4;
     const float resonance = baseQ + (1.0f - baseQ) * static_cast<float> (std::abs (depth) * 0.13);
-    const bool useLadder = ladder.configure (sound.filterMode, patch.tone, rate, 0.22f + 0.66f * resonance);
-    const int classicTone = useLadder ? 0 : patch.tone;
-    const double cutoff = Ladder::frequency (sound.filterMode, patch.tone);
-    if (depth == 0.0 || useLadder) peakFilter.configure (rate, cutoff, classicTone != 0 ? resonance : 0.0f);
+    const bool useLadder = ladder.configure (sound.filterMode, tone, rate, 0.22f + 0.66f * resonance);
+    const double classicTone = useLadder ? 0 : tone;
+    const double cutoff = Ladder::frequency (sound.filterMode, tone);
+    if (depth == 0.0 || useLadder) peakFilter.configure (rate, cutoff, !juce::approximatelyEqual (classicTone, 0.0) ? resonance : 0.0f);
     float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * cutoff / rate));
-    const float drive = static_cast<float> (patch.saturation) * 0.1f;
-    const float gain = static_cast<float> (sound.level) / 80.0f;
-    const float pan = static_cast<float> (sound.balance) * 0.01f;
-    const float wet = soundEffects::reverbSend (sound.room);
-    const float send = static_cast<float> (sound.echo) * 0.01f;
+    const float drive = static_cast<float> (sound.precise (TrackSound::drive, patch.saturation)) * 0.1f;
+    const float gain = static_cast<float> (sound.precise (TrackSound::volume, sound.level)) / 80.0f;
+    const float pan = std::clamp (static_cast<float> (sound.precise (TrackSound::pan, sound.balance)) * 0.01f, -1.0f, 1.0f);
+    const float wet = soundEffects::reverbSend (sound.precise (TrackSound::reverb, sound.room));
+    const float send = static_cast<float> (sound.precise (TrackSound::delay, sound.echo)) * 0.01f;
     delay.setSend (send);
     const auto lag = soundEffects::delaySamples (rate, bpm, sound.sync);
     // Link both channels after pan so overload protection preserves the stereo image.
@@ -416,7 +418,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
             for (size_t i = 0; i < static_cast<size_t> (count); ++i)
             {
                 const auto index = static_cast<size_t> (hit.cursor);
-                if (hit.envelope <= 0 || (index >= hit.sample->size() && (classicTone == 0 || std::abs (hit.low) < 1.0e-7f)))
+                if (hit.envelope <= 0 || (index >= hit.sample->size() && (juce::approximatelyEqual (classicTone, 0.0) || std::abs (hit.low) < 1.0e-7f)))
                 {
                     hit.sample = nullptr;
                     break;
@@ -431,7 +433,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
                     hit.cursor += hit.speed;
                 }
                 hit.low += alpha * (value - hit.low);
-                if (classicTone != 0)
+                if (!juce::approximatelyEqual (classicTone, 0.0))
                     value = classicTone < 0 ? hit.low : value - hit.low;
                 value = hit.shaper.process (value, drive, sound.driveMode, rate);
                 dry[i] += value * hit.gain * static_cast<float> (decayGain (hit.envelope, sound.slope));
@@ -443,10 +445,11 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
             auto& x = dry[i];
             if (useLadder) x = ladder.mono (x);
             x = peakFilter.process (0, x);
+            scope.push (x);
             room[i] = x * wet;
             delay.process (&x, lag, sound.feedbackMode);
         }
-        verb.process (room.data(), nullptr, count, sound.room > 0 ? sound.reverbMode : -1);
+        verb.process (room.data(), nullptr, count, wet > 0 ? sound.reverbMode : -1);
         for (size_t i = 0; i < static_cast<size_t> (count); ++i)
         {
             constexpr float ceiling = 0.9885531f; // -0.1 dBFS sample peak, before the master sum.

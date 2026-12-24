@@ -44,6 +44,11 @@ namespace ksh::ui
                     g.setColour (highlighted ? Palette::accent : Palette::controls.border);
                     g.fillEllipse (dot);
                 }
+                if (folders && owner.favorites.getToggleState())
+                {
+                    const auto parent = entries[static_cast<size_t> (row)].getParentDirectory();
+                    text (g, parent.getFullPathName(), area.removeFromBottom (17), 12, Palette::muted, false, juce::Justification::centredLeft);
+                }
                 text (g, getNameForRow (row), area, 16, highlighted ? Palette::accent : Palette::text, true, juce::Justification::centredLeft);
             }
             void selectedRowsChanged (int row) override
@@ -55,7 +60,7 @@ namespace ksh::ui
                     owner.listen (file);
                     return;
                 }
-                if (file == owner.folder) return;
+                if (file == owner.folder && !owner.favorites.getToggleState()) return;
                 // JUCE also selects rows via accessibility. Replace the list only
                 // after the current input event has finished using its row.
                 juce::MessageManager::callAsync ([safe = SafePointer<SampleBrowser> (&owner), id = owner.scan, row, file]
@@ -63,7 +68,8 @@ namespace ksh::ui
                     if (safe && id == safe->scan && safe->folders.list.getSelectedRow() == row)
                     {
                         safe->grabFocus();
-                        safe->navigate (file);
+                        if (safe->favorites.getToggleState()) safe->openFavorite (file);
+                        else safe->navigate (file);
                     }
                 });
             }
@@ -115,6 +121,18 @@ namespace ksh::ui
             search.onTextChange = [this] { resetSelection(); filter(); };
             search.onEscapeKey = [this] { search.clear(); grabFocus(); };
             search.onReturnKey = [this] { grabFocus(); step (1); };
+            addAndMakeVisible (favorite);
+            addAndMakeVisible (favorites);
+            favorite.setWantsKeyboardFocus (false);
+            favorites.setWantsKeyboardFocus (false);
+            favorites.setTitle ("Favorite sample folders");
+            favorites.setToggleable (true);
+            favorite.onClick = [this] { toggleFavorite(); };
+            favorites.onClick = [this]
+            {
+                if (favorites.getToggleState()) navigate (folder);
+                else showFavorites();
+            };
             rootButton.onClick = [this] { chooseFolder(); };
             up.onClick = [this] { parentFolder(); };
             cancel.onClick = [this] { close(); };
@@ -167,6 +185,7 @@ namespace ksh::ui
             toFront (false);
             grabFocus();
             startTimerHz (5);
+            loadFavorites();
             if (root == juce::File())
             {
                #if JUCE_MAC
@@ -210,8 +229,10 @@ namespace ksh::ui
             auto header = area.removeFromTop (46);
             rootButton.setBounds (header.removeFromLeft (152));
             up.setBounds (header.removeFromLeft (66));
+            favorites.setBounds (header.removeFromLeft (favorites.preferredWidth (140)));
             heading = header;
             path = area.removeFromTop (42);
+            favorite.setBounds (path.removeFromRight (44));
             layoutPath();
             auto actions = area.removeFromBottom (48);
             factory.setBounds (actions.removeFromLeft (124));
@@ -237,7 +258,7 @@ namespace ksh::ui
                 if (button->isVisible() && button->getX() > path.getX())
                     text (g, "/", button->getBounds().toFloat().withX (static_cast<float> (button->getX() - 12)).withWidth (12),
                           16, Palette::muted, true, juce::Justification::centred);
-            text (g, "Folders", foldersHeading.toFloat(), 17, Palette::text, true, left);
+            text (g, favorites.getToggleState() ? "Favorite folders" : "Folders", foldersHeading.toFloat(), 17, Palette::text, true, left);
             for (auto* rows : { &folders, &files })
             {
                 g.setColour (Palette::controls.border);
@@ -264,6 +285,14 @@ namespace ksh::ui
         juce::ThreadPool& workers;
         Rows folders { *this, true }, files { *this, false };
         juce::TextButton rootButton { "Choose Folder" }, up { "Up" }, factory { "Built-in" }, replay { "Replay" }, cancel { "Cancel" }, use { "Use Sample" };
+        ProjectBrowser::FavoriteButton favorite { "Favorite sample folder" };
+        ProjectBrowser::BrowserButton favorites { "Favorites", ProjectBrowser::Glyph::favorite };
+        struct FavoriteFolder
+        {
+            juce::File dir, library;
+            juce::String bookmark;
+        };
+        std::vector<FavoriteFolder> savedFolders;
         juce::TextButton autoPlay { "Auto Play" };
         juce::TextEditor search;
         juce::Rectangle<int> heading, path, foldersHeading, footer;
@@ -325,9 +354,87 @@ namespace ksh::ui
             root = dir;
             navigate (dir);
         }
+        void loadFavorites()
+        {
+            savedFolders.clear();
+            const auto saved = juce::JSON::parse (prefs.getValue ("favoriteSampleFolders"));
+            if (const auto* entries = saved.getArray())
+                for (const auto& entry : *entries)
+                {
+                    const auto dir = entry["folder"].toString(), library = entry["root"].toString();
+                    if (!juce::File::isAbsolutePath (dir) || !juce::File::isAbsolutePath (library)) continue;
+                    if (dir == library || juce::File (dir).isAChildOf (juce::File (library)))
+                        savedFolders.push_back ({ juce::File (dir), juce::File (library), entry["bookmark"].toString() });
+                }
+        }
+
+        void updateFavorite()
+        {
+            const bool active = std::ranges::find (savedFolders, folder, &FavoriteFolder::dir) != savedFolders.end();
+            favorite.setToggleState (active, juce::dontSendNotification);
+            favorite.setTooltip (active ? "Remove folder from favorites" : "Add folder to favorites");
+        }
+
+        void toggleFavorite()
+        {
+            loadFavorites();
+            if (!std::erase_if (savedFolders, [this] (const auto& item) { return item.dir == folder; }))
+                savedFolders.push_back ({ folder, root, prefs.getValue ("sampleFolderBookmark") });
+            juce::Array<juce::var> entries;
+            for (const auto& item : savedFolders)
+            {
+                auto* entry = new juce::DynamicObject();
+                entry->setProperty ("folder", item.dir.getFullPathName());
+                entry->setProperty ("root", item.library.getFullPathName());
+                entry->setProperty ("bookmark", item.bookmark);
+                entries.add (juce::var (entry));
+            }
+            prefs.setValue ("favoriteSampleFolders", juce::JSON::toString (juce::var (entries), true));
+            updateFavorite();
+            if (favorites.getToggleState()) showFavorites();
+        }
+
+        void showFavorites()
+        {
+            loadFavorites();
+            favorites.setToggleState (true, juce::dontSendNotification);
+            up.setEnabled (true);
+            std::vector<juce::File> dirs;
+            for (const auto& item : savedFolders) dirs.push_back (item.dir);
+            folders.replace (std::move (dirs));
+            message = savedFolders.empty() ? "No favorites yet. Tap the hi-hat beside a folder path to add it."
+                                           : "Choose a favorite folder. Tap Favorites again to browse folders.";
+            repaint();
+        }
+
+        void openFavorite (juce::File dir)
+        {
+            const auto item = std::ranges::find (savedFolders, dir, &FavoriteFolder::dir);
+            if (item == savedFolders.end()) return;
+            if (item->library != root)
+            {
+                auto library = item->library;
+                prefs.setValue ("sampleFolderBookmark", item->bookmark);
+               #if JUCE_MAC
+                const auto restored = access.restoreBookmark (item->bookmark);
+                if (restored != juce::File()) library = restored;
+               #elif JUCE_IOS
+                access.reset();
+                const auto restored = IOSFileDrop::sampleFolder (prefs, {}, access);
+                if (restored != juce::File()) library = restored;
+               #endif
+                if (library != item->library)
+                    dir = dir == item->library ? library : library.getChildFile (dir.getRelativePathFrom (item->library));
+                root = library;
+                prefs.setValue ("sampleRoot", root.getFullPathName());
+            }
+            navigate (dir);
+        }
+
         void parentFolder()
         {
-            if (folder != root) navigate (folder.getParentDirectory());
+            if (favorites.getToggleState()) navigate (folder);
+            else if (folder != root) navigate (folder.getParentDirectory());
         }
         void resetSelection()
         {
@@ -363,6 +470,8 @@ namespace ksh::ui
         {
             resetSelection();
             folder = dir;
+            favorites.setToggleState (false, juce::dontSendNotification);
+            updateFavorite();
             up.setEnabled (folder != root);
             breadcrumbs.clear();
             for (auto part = folder; ; part = part.getParentDirectory())
@@ -385,6 +494,7 @@ namespace ksh::ui
             repaint();
             workers.addJob ([safe = SafePointer<SampleBrowser> (this), dir, atRoot = dir == root, id = ++scan]
             {
+                const bool available = dir.isDirectory();
                 std::vector<juce::File> dirs, audio;
                 for (const auto& item : juce::RangedDirectoryIterator (dir, false, "*", juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles))
                 {
@@ -397,15 +507,17 @@ namespace ksh::ui
                 const auto order = [] (const auto& a, const auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; };
                 std::sort (dirs.begin(), dirs.end(), order);
                 std::sort (audio.begin(), audio.end(), order);
-                juce::MessageManager::callAsync ([safe, id, children = std::move (dirs), hits = std::move (audio)] () mutable
+                juce::MessageManager::callAsync ([safe, id, available, children = std::move (dirs), hits = std::move (audio)] () mutable
                 {
                     if (!safe || id != safe->scan) return;
+                    safe->allFiles = std::move (hits);
+                    safe->filter();
+                    if (safe->favorites.getToggleState()) return;
                     safe->folders.replace (std::move (children));
                     const auto& visible = safe->folders.entries;
                     const auto it = std::find (visible.begin(), visible.end(), safe->folder);
                     if (it != visible.end()) safe->folders.list.selectRow (static_cast<int> (it - visible.begin()));
-                    safe->allFiles = std::move (hits);
-                    safe->filter();
+                    if (!available) safe->message = "Folder unavailable. Reconnect the drive or use Choose Folder to restore access.";
                 });
             });
         }
@@ -416,7 +528,7 @@ namespace ksh::ui
             for (const auto& file : allFiles)
                 if (query.isEmpty() || file.getFileName().containsIgnoreCase (query)) matches.push_back (file);
             files.replace (std::move (matches));
-            if (selected == juce::File() && !use.isEnabled())
+            if (!favorites.getToggleState() && selected == juce::File() && !use.isEnabled())
                 message = files.entries.empty() ? "No samples here. Open a folder or choose another library."
                     : "Select a sample to audition  /  Up and Down to step  /  Return to use";
             repaint();

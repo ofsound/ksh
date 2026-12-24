@@ -13,9 +13,15 @@ namespace ksh::ui
             setAccessible (false);
             modules.previewDial = [this] (SoundDial& target, size_t row, int control)
             {
+                const bool filterDial = control == TrackSound::filter || control == TrackSound::filterEnv || control == TrackSound::resonance;
+                if (filterDial && (row != track || !isVisible() || !filter))
+                {
+                    bands.fill (0);
+                    controller.processor.filterScopeForUi (row).read (windowData);
+                }
                 anchor = &target;
                 track = row;
-                filter = control == TrackSound::filter || control == TrackSound::filterEnv || control == TrackSound::resonance;
+                filter = filterDial;
                 values = {};
                 if (filter || largeReadout) show();
                 else setVisible (false);
@@ -42,6 +48,7 @@ namespace ksh::ui
             if (!anchor || !anchor->isShowing() || controller.state.documentEpoch != epoch
                 || (!held && juce::Time::getMillisecondCounterHiRes() > expires))
                 return setVisible (false);
+            if (filter) updateSpectrum();
             if (held) expires = juce::Time::getMillisecondCounterHiRes() + 280;
             repaint();
         }
@@ -134,27 +141,51 @@ namespace ksh::ui
             repaint();
         }
 
+        using Scope = soundEffects::FilterScope;
+        juce::dsp::FFT transformFFT { Scope::order };
+        juce::dsp::WindowingFunction<float> hann { Scope::size, juce::dsp::WindowingFunction<float>::hann };
+        std::array<float, 2 * Scope::size> windowData {};
+        std::array<float, 24> bands {};
+
+        void updateSpectrum()
+        {
+            for (auto& band : bands) band *= 0.87f;
+            if (!controller.processor.filterScopeForUi (track).read (windowData)) return;
+            hann.multiplyWithWindowingTable (windowData.data(), Scope::size);
+            transformFFT.performFrequencyOnlyForwardTransform (windowData.data(), true);
+            const double binHz = controller.processor.getSampleRate() / Scope::size;
+            for (size_t bin = 1; bin <= Scope::size / 2; ++bin)
+            {
+                const double hz = static_cast<double> (bin) * binHz;
+                if (hz < 20 || hz >= 20000) continue;
+                auto& level = bands[static_cast<size_t> (8 * std::log10 (hz / 20))];
+                const float db = juce::Decibels::gainToDecibels (windowData[bin] * (2.0f / Scope::size), -72.0f);
+                level = std::max (level, std::min (1.0f, (db + 72) / 72));
+            }
+        }
+
         void paintFilter (juce::Graphics& g, juce::Rectangle<float> plot, juce::Colour accent)
         {
-            int tone, mode, env, resonance;
+            int mode;
+            double tone, env, resonance;
             if (melodic())
             {
-                const auto v = modules.displayedMelodicPatch().values;
-                tone = v[MelodicPatch::filter];
-                mode = v[MelodicPatch::filterType];
-                env = v[MelodicPatch::filterEnv];
-                resonance = v[MelodicPatch::filterResonance];
+                const auto patch = modules.displayedMelodicPatch();
+                tone = patch.precise (MelodicPatch::filter);
+                mode = patch.values[MelodicPatch::filterType];
+                env = patch.precise (MelodicPatch::filterEnv);
+                resonance = patch.precise (MelodicPatch::filterResonance);
             }
             else
             {
                 const auto sound = modules.displayedSound (track);
-                tone = sound.current().tone;
+                tone = sound.precise (TrackSound::filter, sound.current().tone);
                 mode = sound.filterMode;
-                env = sound.current().filterEnvelope;
+                env = sound.precise (TrackSound::filterEnv, sound.current().filterEnvelope);
                 resonance = sound.resonanceAmount * 25;
             }
             const bool band = mode >= TrackSound::firstBandpass;
-            const bool bypass = !band && tone == 0;
+            const bool bypass = !band && juce::approximatelyEqual (tone, 0.0);
             const double base = Ladder::frequency (mode, tone);
             const double hz = std::clamp (base * std::exp2 (0.05 * env * controller.processor.filterLevelForUi (track)), 20.0, 20000.0);
             const auto title = plot.removeFromTop (22);
@@ -166,6 +197,13 @@ namespace ksh::ui
             const auto xFor = [&] (double f) { return plot.getX() + plot.getWidth() * static_cast<float> (std::log10 (f / 20) / 3); };
             g.setColour (Palette::text.withAlpha (0.14f));
             for (double f : { 100., 1000., 10000. }) g.drawVerticalLine (juce::roundToInt (xFor (f)), plot.getY(), plot.getBottom());
+            const float width = plot.getWidth() / static_cast<float> (bands.size());
+            g.setColour (accent.withAlpha (0.38f));
+            for (size_t i = 0; i < bands.size(); ++i)
+            {
+                const float height = bands[i] * (plot.getHeight() - 4);
+                g.fillRect (plot.getX() + static_cast<float> (i) * width + 1, plot.getBottom() - height - 2, width - 2, height);
+            }
             // Schematic response on a logarithmic frequency axis.
             juce::Path curve;
             for (int i = 0; i <= 128; ++i)

@@ -6,43 +6,6 @@ namespace ksh::ui
 namespace
 {
     using Patch = MelodicPatch;
-    struct Factory
-    {
-        const char* name;
-        Patch patch;
-        constexpr Factory (const char* title, int tilt, int focus, int material, int impact, int motion,
-                           int attack, int decay, int sustain, int release, int width, int drive, int level,
-                           int reverb = 0, int delay = 0) : name (title)
-        {
-            auto& v = patch.values;
-            v[Patch::tilt] = tilt;
-            v[Patch::focus] = focus;
-            v[Patch::material] = material;
-            v[Patch::impact] = impact;
-            v[Patch::motion] = motion;
-            v[Patch::attack] = attack;
-            v[Patch::decay] = decay;
-            v[Patch::sustain] = sustain;
-            v[Patch::release] = release;
-            v[Patch::width] = width;
-            v[Patch::drive] = drive;
-            v[Patch::level] = level;
-            v[Patch::reverb] = reverb;
-            v[Patch::delay] = delay;
-        }
-        constexpr explicit Factory (const char* title) : name (title) {}
-    };
-    constexpr std::array factory {
-        Factory { "Clean Pluck" },
-        Factory { "Prism Keys",    45, 62,  75, 64,  32,  4, 43, 36, 41, 65,  8, 62, 18 },
-        Factory { "Felt",          31, 58,  33, 82, -72,  7, 49, 12, 32, 38, 12, 66 },
-        Factory { "Wire Bells",    52, 44, 100, 97, -16,  0, 66,  0, 67, 84,  4, 58, 26 },
-        Factory { "Mist",          38, 64,  12, 14,  82, 55, 63, 77, 74, 98,  4, 47, 36 },
-        Factory { "Reed Choir",    46, 65,  25, 34,  22, 28, 60, 85, 52, 57, 19, 48, 16 },
-        Factory { "Charcoal Bass", 25, 39,  48, 45, -57,  2, 38, 68, 23,  0, 38, 54 },
-        Factory { "Dust Pluck",    58, 46,  56, 39, -94,  0, 26,  0, 21, 61, 17, 54 },
-        Factory { "Halo",          54, 38,  74, 51, 100, 16, 67, 50, 72, 80,  5, 54, 32, 17 }
-    };
     struct DialSpec
     {
         Patch::Control value;
@@ -88,7 +51,7 @@ public:
 
     void request (const Patch& patch, double tempo)
     {
-        tempo = patch.values[Patch::delay] ? std::clamp (tempo, 20.0, 300.0) : 120.0;
+        tempo = patch.precise (Patch::delay) > 0 ? std::clamp (tempo, 20.0, 300.0) : 120.0;
         if (wanted && *wanted == patch && std::abs (bpm - tempo) < 0.1) return;
         wanted = patch;
         bpm = tempo;
@@ -210,12 +173,12 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         lastFolder = folder;
         if (isShowing()) grabKeyboardFocus();
     };
-    for (auto* button : std::initializer_list<juce::TextButton*> { &power, &solo, &recordMod, &undo, &redo, &previousPreset, &nextPreset, &presets, &load, &save, &back })
+    for (auto* button : std::initializer_list<juce::TextButton*> { &power, &solo, &recordMod, &undo, &redo, &load, &save, &back })
     {
         addAndMakeVisible (button);
         button->setTitle (button->getButtonText());
     }
-    for (auto* button : { &recordMod, &previousPreset, &nextPreset, &presets, &load, &save, &back })
+    for (auto* button : std::initializer_list<juce::TextButton*> { &recordMod, &load, &save, &back })
         button->getProperties().set ("gridToolbarAction", true);
     undo.getProperties().set ("historySegment", 0);
     redo.getProperties().set ("historySegment", 1);
@@ -268,15 +231,6 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     undo.onClick = [this] { controller.undo(); sync(); };
     redo.onClick = [this] { controller.redo(); sync(); };
     back.onClick = [this] { setVisible (false); };
-    previousPreset.getProperties().set ("icon", "projectPrevious");
-    nextPreset.getProperties().set ("icon", "projectNext");
-    previousPreset.setTitle ("Previous factory preset");
-    nextPreset.setTitle ("Next factory preset");
-    previousPreset.onClick = [this] { stepFactory (-1); };
-    nextPreset.onClick = [this] { stepFactory (1); };
-    presets.setTitle ("Factory presets");
-    presets.getProperties().set ("dropdown", true);
-    presets.onClick = [this] { factoryMenu(); };
     load.onClick = [this] { browse (false); };
     save.onClick = [this] { browse (true); };
     static_assert (controls.size() == std::tuple_size_v<decltype (dials)>);
@@ -289,28 +243,28 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         if (i >= bottomDials)
         {
             dial.linearWheel = true;
-            dial.formatValue = [stage = spec.value] (int value)
+            dial.formatValue = [stage = spec.value] (double value)
             {
                 if (stage == Patch::sustain)
-                    return value == 0 ? juce::String ("Silent") : juce::String (20 * std::log10 (value * 0.01), 1) + " dB";
+                    return value <= 0 ? juce::String ("Silent") : juce::String (20 * std::log10 (value * 0.01), 1) + " dB";
                 Patch patch;
-                patch.values[stage] = value;
+                patch.set (stage, value);
                 const auto seconds = patch.seconds (stage);
                 return seconds < 0.01f ? juce::String (seconds * 1000, 2) + " ms"
-                     : seconds < 1 ? juce::String (juce::roundToInt (seconds * 1000)) + " ms" : juce::String (seconds, 2) + " s";
+                     : seconds < 1 ? juce::String (seconds * 1000, 1) + " ms" : juce::String (seconds, 2) + " s";
             };
         }
         if (spec.value == Patch::filterResonance)
             dial.shortCaption = "Filt Res";
         if (spec.value == Patch::motion)
-            dial.setRange (-100, 100, 1);
+            dial.setRange (-100, 100, 0.1);
         if (spec.value == Patch::material)
         {
             dial.setTooltip ("Blend from pure through hollow to bright while keeping the harmonics in tune.");
-            dial.formatValue = [] (int value)
+            dial.formatValue = [] (double value)
             {
                 constexpr std::array names { "Pure", "Soft", "Hollow", "Full", "Bright" };
-                return juce::String (names[static_cast<size_t> ((value + 12) / 25)]) + " " + juce::String (value);
+                return juce::String (names[static_cast<size_t> ((value + 12) / 25)]) + " " + juce::String (value, 1);
             };
         }
         if (spec.value == Patch::impact)
@@ -326,10 +280,10 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
                 settings.patch.filterTimeIndex = index;
                 apply (settings, "Filter envelope duration");
             };
-        const auto change = [this] (Patch::Control key, int value, const juce::String& label)
+        const auto change = [this] (Patch::Control key, double value, const juce::String& label)
         {
             auto settings = controller.state.playback.melodic;
-            settings.patch.values[key] = value;
+            settings.patch.set (key, value);
             if (captureControls && captureControls (settings.patch, { key }))
             {
                 updatePlayback();
@@ -343,7 +297,7 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         dial.wheelController = &controller;
         dial.onDragStart = [this, i] { controller.begin ("Melodic " + juce::String (controls[i].label)); };
         dial.onDragEnd = [this] { if (endControlGesture) endControlGesture(); else controller.commit(); sync(); };
-        dial.onValueChange = [change, spec, &dial] { change (spec.value, juce::roundToInt (dial.getValue()), spec.label); };
+        dial.onValueChange = [change, spec, &dial] { change (spec.value, dial.getValue(), spec.label); };
     }
 }
 
@@ -406,13 +360,6 @@ void MelodicView::sync()
     power.setDescription (settings.enabled ? "Melodic On" : "Melodic Off");
     undo.setEnabled (controller.canUndo());
     redo.setEnabled (controller.canRedo());
-    juce::String title = "Custom";
-    for (const auto& entry : factory)
-        if (entry.patch == settings.patch)
-            title = entry.name;
-    if (current != juce::File())
-        title = selected.name + (selected.patch == settings.patch ? "" : " *");
-    presets.setButtonText (title);
     updatePlayback (true);
 }
 
@@ -434,37 +381,9 @@ void MelodicView::updatePlayback (bool force)
             dials[i].syncEffect (patch.filterTimeIndex, 0, Palette::accent);
         if (controls[i].menu != Patch::count)
             dials[i].syncEffect (patch.values[controls[i].menu], (patch.values[Patch::filterResonance] + 12) / 25, Palette::accent);
-        dials[i].setValue (patch.values[controls[i].value], juce::dontSendNotification);
+        dials[i].setValue (patch.precise (controls[i].value), juce::dontSendNotification);
     }
     repaint();
-}
-
-void MelodicView::factoryMenu()
-{
-    juce::StringArray names;
-    int selectedIndex = -1;
-    for (const auto& entry : factory)
-    {
-        if (entry.patch == controller.state.playback.melodic.patch) selectedIndex = names.size();
-        names.add (entry.name);
-    }
-    factoryList.open (std::move (names), selectedIndex, [this] (int index) { loadFactory (index); });
-}
-
-void MelodicView::loadFactory (int index)
-{
-    current = juce::File();
-    selected = {};
-    apply ({ true, factory[static_cast<size_t> (index)].patch }, "Load Melodic preset");
-}
-
-void MelodicView::stepFactory (int delta)
-{
-    constexpr int count = static_cast<int> (factory.size());
-    for (int i = 0; i < count; ++i)
-        if (factory[static_cast<size_t> (i)].patch == controller.state.playback.melodic.patch)
-            return loadFactory ((i + count + delta) % count);
-    loadFactory (delta > 0 ? 0 : count - 1);
 }
 
 void MelodicView::browse (bool saving)
@@ -546,33 +465,31 @@ void MelodicView::resized()
     place (power, side + 4);
     place (solo, side + 4);
     header.removeFromLeft (compact ? 4 : 12);
-    recordMod.setButtonText (compact ? "Rec Mod" : "Record Mod");
-    place (recordMod, narrow ? 74 : compact ? 84 : 122);
+    const int groupGap = compact ? 4 : 16;
+    place (recordMod, narrow ? 74 : compact ? 80 : 96);
+    header.removeFromLeft (groupGap);
     auto history = header.removeFromLeft (2 * side + 8).reduced (2, 0);
     undo.setBounds (history.removeFromLeft (side + 2));
     redo.setBounds (history.withTrimmedLeft (-1));
     const int fileWidth = narrow ? 46 : compact ? 54 : 76;
-    const int pitchWidth = 4 * side + 8;
-    const bool wrap = header.getWidth() < pitchWidth + 2 * (side + 4) + 90 + fileWidth * (back.isVisible() ? 3 : 2);
+    const int pitchWidth = 4 * side + 4 + 2 * groupGap;
+    const bool wrap = header.getWidth() < pitchWidth + 90 + fileWidth * (back.isVisible() ? 3 : 2);
     auto presetRow = wrap ? area.removeFromTop (side + 4).withTrimmedTop (4) : juce::Rectangle<int>();
-    header.removeFromLeft (2);
+    header.removeFromLeft (groupGap);
     for (size_t i = 0; i < pitchButtons.size(); ++i)
     {
         if (i == 2) header.removeFromLeft (4);
         pitchButtons[i].setBounds (header.removeFromLeft (side));
     }
-    header.removeFromLeft (2);
+    header.removeFromLeft (groupGap);
     if (wrap) header = presetRow;
     for (auto* button : { &back, &save, &load })
         if (button->isVisible()) button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
-    header = header.withTrimmedLeft (std::max (0, header.getWidth() - 2 * (side + 4) - 252));
-    place (previousPreset, side + 4);
-    nextPreset.setBounds (header.removeFromRight (side + 4).reduced (2, 0));
-    presets.setBounds (header.reduced (narrow ? 2 : 4, 0));
+    presetName = header.withTrimmedLeft (std::max (0, header.getWidth() - 252)).reduced (8, 0);
     area.removeFromTop (10);
     const int dialHeight = std::clamp (area.getHeight() / 3, 64, 148);
     if (!compact)
-        area.reduce (0, std::clamp ((area.getHeight() - 400) / 8, 0, 52));
+        area.reduce (0, std::max ({ 0, (area.getHeight() - 400) / 8, (area.getHeight() - 620) / 2 }));
     const auto dialRow = area;
     const int graphHeight = area.getHeight() - dialHeight - 4;
     const int xySize = std::min (area.getWidth() / 3, graphHeight);
@@ -655,7 +572,7 @@ namespace
         EnvelopeGraph (juce::Rectangle<float> box, const Patch& patch)
         {
             plot = box.reduced (21, 14);
-            const auto norm = [&] (Patch::Control c) { return static_cast<float> (patch.values[c]) * 0.01f; };
+            const auto norm = [&] (Patch::Control c) { return static_cast<float> (patch.precise (c)) * 0.01f; };
             const float a = transientWidth (norm (Patch::attack), minimumWidths[0]);
             const float d = transientWidth (norm (Patch::decay), minimumWidths[1]);
             const float r = 0.02f + releaseTravel * norm (Patch::release);
@@ -811,7 +728,7 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
                                     envelopeDrag->vertical.update (deltaPixels.y, e) };
     const auto change = [&] (Patch::Control control, float delta, int minimum = 0)
     {
-        settings.patch.values[control] = std::clamp (original.values[control] + juce::roundToInt (delta), minimum, 100);
+        settings.patch.set (control, std::clamp (original.values[control] + juce::roundToInt (delta), minimum, 100));
     };
     if (handle >= 4)
     {
@@ -825,7 +742,7 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
         if (i < 2)
         {
             const float width = (graph.nodes[i + 1].x - graph.nodes[i].x) / graph.plot.getWidth();
-            settings.patch.values[graph.stages[i]] = juce::roundToInt (100 * graph.transientValue (width + dx, graph.minimumWidths[i]));
+            settings.patch.set (graph.stages[i], juce::roundToInt (100 * graph.transientValue (width + dx, graph.minimumWidths[i])));
         }
         else if (i == 3)
         {
@@ -835,7 +752,7 @@ void MelodicView::editEnvelope (const juce::MouseEvent& e)
         if (i == 1 || i == 2)
         {
             const float level = std::clamp ((graph.plot.getBottom() - graph.nodes[2].y - drag.y) / graph.plot.getHeight(), 0.0f, 1.0f);
-            settings.patch.values[Patch::sustain] = juce::roundToInt (level < 0.4f ? 40 * level : 100 * level * level);
+            settings.patch.set (Patch::sustain, juce::roundToInt (level < 0.4f ? 40 * level : 100 * level * level));
         }
     }
     if (handle < 4 && captureControls)
@@ -872,7 +789,12 @@ void MelodicView::paint (juce::Graphics& g)
         caption ("Solo", solo.getBounds());
         caption ("History", undo.getBounds().getUnion (redo.getBounds()));
         caption ("Transpose", pitchButtons.front().getBounds().getUnion (pitchButtons.back().getBounds()));
-        caption ("Preset", previousPreset.getBounds().getUnion (nextPreset.getBounds()));
+        caption ("Preset", load.getBounds().getUnion (save.getBounds()));
+    }
+    if (current != juce::File())
+    {
+        const auto title = selected.name + (selected.patch == controller.state.playback.melodic.patch ? "" : " *");
+        text (g, title, presetName.toFloat(), 16, Palette::text, true, juce::Justification::centredRight);
     }
     paintEnvelope (g);
     const auto& p = displayedPatch.values;

@@ -316,13 +316,13 @@ struct TrackSound
         int decode (uint8_t code) const { return low + code - 1; }
         uint8_t encode (int value) const { return static_cast<uint8_t> (std::clamp (value, low, high) - low + 1); }
     };
-    static constexpr std::array divisions { "1/32", "1/16", "1/8 T", "1/8", "1/8 D", "1/4", "Free" };
-    static constexpr int freeDelay = static_cast<int> (divisions.size()) - 1;
+    static constexpr std::array divisions { "1/32", "1/16", "1/8 T", "1/8", "1/8 D", "1/4", "1/4 T" };
+    static constexpr int lastDivision = static_cast<int> (divisions.size()) - 1;
     static constexpr std::array<Lane, 11> lanes {{
         { sample, "Sample", 0, 9 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
         { filter, "Filter", -100, 100 }, { drive, "Drive", 0, 100 }, { reverb, "Reverb", 0, 100 },
         { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 },
-        { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, freeDelay }
+        { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, lastDivision }
     }};
     void applyLocks (const auto& locks)
     {
@@ -343,11 +343,11 @@ struct TrackSound
     static constexpr std::array reverbNames { "Room", "Hall", "Early reflections" };
     static constexpr std::array names { "Kick", "Snare", "Hat", "FX" };
     static constexpr std::array feedbackNames { "Single", "Short", "Medium", "Long" };
-    static constexpr std::array beats { 0.125, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0 };
+    static constexpr std::array beats { 0.125, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 2.0 / 3.0 };
+    static_assert (beats.size() == divisions.size());
 
     static double delaySeconds (double bpm, int index)
     {
-        if (index == freeDelay) return 0.250;
         return beats[static_cast<size_t> (index)] * 60.0 / std::clamp (bpm, 20.0, 300.0);
     }
 
@@ -357,7 +357,7 @@ struct TrackSound
         int semitones = 0, decayAmount = 100, filterEnvelope = 0, cents = 0;
         double pitch() const { return semitones + cents * 0.01; }
         // Full leaves the original recording untouched. Each ten steps doubles fade time.
-        static double decaySeconds (int amount) { return 0.008 * std::exp2 (amount / 10.0); }
+        static double decaySeconds (double amount) { return 0.008 * std::exp2 (amount / 10.0); }
         bool operator== (const Patch&) const = default;
     };
     bool enabled = false;
@@ -374,8 +374,37 @@ struct TrackSound
     }
     const char* name() const { return names[static_cast<size_t> (selected)]; }
 
-    void set (int control, int value)
+    // Signed tenths relative to the v1 integer controls. Sends, level and pan
+    // belong to the strip, while each module remembers its own patch settings.
+    static constexpr std::array stripControls { reverb, delay, volume, pan };
+    static constexpr std::array patchControls { tune, decay, filter, filterEnv, drive };
+    using Fine = std::array<int8_t, stripControls.size() + 4 * patchControls.size()>;
+    Fine fine {};
+    size_t fineIndex (int control) const
     {
+        for (size_t i = 0; i < stripControls.size(); ++i)
+            if (stripControls[i] == control) return i;
+        for (size_t i = 0; i < patchControls.size(); ++i)
+            if (patchControls[i] == control) return stripControls.size() + static_cast<size_t> (selected) * patchControls.size() + i;
+        return fine.size();
+    }
+
+    double precise (int control, int whole) const
+    {
+        const auto index = fineIndex (control);
+        return whole + (index < fine.size() ? fine[index] * 0.1 : 0.0);
+    }
+
+    void set (int control, double input)
+    {
+        const int tenths = static_cast<int> (std::round (std::clamp (input, -100.0, 100.0) * 10));
+        const int value = static_cast<int> (std::round (tenths * 0.1));
+        const auto index = fineIndex (control);
+        if (index < fine.size())
+        {
+            const int low = control == tune ? -240 : control == pan || control == filter || control == filterEnv ? -1000 : 0;
+            fine[index] = static_cast<int8_t> (tenths < low || (control == tune && tenths > 240) ? 0 : tenths - value * 10);
+        }
         auto& patch = patches[static_cast<size_t> (selected)];
         switch (control)
         {
@@ -391,7 +420,7 @@ struct TrackSound
             case delay: echo = std::clamp (value, 0, 100); break;
             case filterTime: filterTimeIndex = std::clamp (value, 0, 4); break;
             case delayFeedback: feedbackMode = std::clamp (value, 0, 3); break;
-            case division: sync = std::clamp (value, 0, freeDelay); break;
+            case division: sync = std::clamp (value, 0, lastDivision); break;
             case volume: level = std::clamp (value, 0, 100); break;
             case decaySlope: slope = std::clamp (value, 0, 3); break;
             case resonance: resonanceAmount = std::clamp (value, 0, 4); break;

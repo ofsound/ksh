@@ -53,6 +53,7 @@ namespace ksh::ui
         bool isProjectBrowserOpen() const { return projectBrowser.isVisible(); }
         bool isRackOpen() const { return moduleView.isVisible(); }
         bool isProjectDialogOpen() const { return isProjectBrowserOpen() || discardChanges.isVisible(); }
+        void resetPhoneTrackLayout();
         void setCompactViewport (bool, int width, int height, bool phone = true, float viewportWidth = 0.0f, float viewportScale = 1.0f);
         void setCompactVisibleTracks (int);
         void paint (juce::Graphics&) override;
@@ -178,6 +179,7 @@ namespace ksh::ui
         juce::TimedCallback noticeTimer { [this] { noticeTimer.stopTimer(); footerHelp.setAlpha (1.0f); repaint(); } };
         juce::Component recordingStrip;
         std::array<TrackTriggerButton, Constants::maxChannels> recordingPads;
+        juce::TextButton kits { "Kits" };
         PadVelocitySwitch padVelocityMode;
         void syncRecordingPads();
         void layoutRecordingPads();
@@ -268,7 +270,8 @@ namespace ksh::ui
         uint64_t clearEpoch = 0;
         CompactPatternPicker patternPicker { controller };
         int selectedChannel = 0;
-        juce::TextButton compactPattern, controls { "Settings" }, closePanel { "Done" }, deselect { "Done" }, duplicate { "Copy" };
+        GestureButton controls { "Settings" };
+        juce::TextButton compactPattern, closePanel { "Done" }, deselect { "Done" }, duplicate { "Copy" };
         SettingsButton page;
         juce::TextButton compactAccent, compactClear { "Clear pattern" };
         ClearFlash patternClearFlash { clear };
@@ -325,6 +328,7 @@ namespace ksh::ui
         void registerTempoTap();
         AccentWordmark phoneAboutWordmark;
         std::array<juce::TextButton, 5> panelTabs;
+        juce::TextButton trackPlayback { "Loop / Play" };
         ValueControl loopStart, loopLength;
         NoteInput channelNote;
         juce::TextButton channelDirection { "Forward" }, channelSolo { "Solo" }, channelClear { "Clear Track" };

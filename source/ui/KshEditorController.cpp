@@ -87,7 +87,10 @@ namespace ksh::ui
             visit (target.melodic.enabled, a.melodic.enabled, b.melodic.enabled);
             visit (target.melodic.patch.filterTimeIndex, a.melodic.patch.filterTimeIndex, b.melodic.patch.filterTimeIndex);
             for (size_t i = 0; i < MelodicPatch::count; ++i)
+            {
                 visit (target.melodic.patch.values[i], a.melodic.patch.values[i], b.melodic.patch.values[i]);
+                visit (target.melodic.patch.fine[i], a.melodic.patch.fine[i], b.melodic.patch.fine[i]);
+            }
             visit (target.deviceActive, a.deviceActive, b.deviceActive);
             for (size_t ch = 0; ch < target.channels.size(); ++ch)
             {

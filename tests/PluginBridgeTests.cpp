@@ -2818,7 +2818,7 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
     auto legacy = settings.json();
     auto& values = legacy["patch"];
     for (auto [key, maximum] : { std::pair { P::driveType, 3 }, std::pair { P::reverbType, 2 },
-                                 std::pair { P::filterResonance, 100 }, std::pair { P::division, ksh::TrackSound::freeDelay } })
+                                 std::pair { P::filterResonance, 100 }, std::pair { P::division, ksh::TrackSound::lastDivision } })
     {
         for (int invalid : { -1, maximum + 1 })
         {
@@ -2827,7 +2827,7 @@ TEST_CASE ("Melodic effects ring beyond the gate and legacy patches start dry", 
             CHECK_FALSE (ksh::MelodicSettings::parse (bad));
         }
     }
-    values[P::division] = ksh::TrackSound::freeDelay;
+    values[P::division] = ksh::TrackSound::lastDivision;
     REQUIRE (ksh::MelodicSettings::parse (legacy));
     while (values.size() > P::motion)
         values.erase (values.size() - 1);

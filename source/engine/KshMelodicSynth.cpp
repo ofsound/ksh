@@ -35,7 +35,7 @@ void MelodicSynth::Envelope::configure (const P& parameters, double sampleRate)
     attackStep = step (P::attack);
     decayStep = step (P::decay);
     releaseStep = step (P::release);
-    sustain = static_cast<float> (parameters.values[P::sustain]) * 0.01f;
+    sustain = static_cast<float> (parameters.precise (P::sustain)) * 0.01f;
     attackSlope = parameters.values[P::attackSlope];
     decaySlope = parameters.values[P::decaySlope];
     releaseSlope = parameters.values[P::releaseSlope];
@@ -110,7 +110,7 @@ void MelodicSynth::configure (Voice& voice, bool start)
     }
 
     if (start) voice.burst = 1;
-    const bool lowSide = p[P::filterType] < TrackSound::firstBandpass && p[P::filter] < 0;
+    const bool lowSide = p[P::filterType] < TrackSound::firstBandpass && patch.precise (P::filter) < 0;
     const int modeId = voiceFilter ? (lowSide ? -1 : 1) * (1 + p[P::filterType]) : 0;
     if (start || voice.filterMode != modeId)
     {
@@ -121,7 +121,7 @@ void MelodicSynth::configure (Voice& voice, bool start)
         voice.ladder.clear();
     }
     if (voiceFilter && p[P::filterType] != 0)
-        voice.ladder.configure (p[P::filterType], p[P::filter], rate, ladderResonance (p[P::filterType], filterQ));
+        voice.ladder.configure (p[P::filterType], patch.precise (P::filter), rate, ladderResonance (p[P::filterType], filterQ));
 
     // Four noise-driven complex poles. Sample the spectral envelope at each
     // resonance so moving XY doesn't require a separate FFT for every note.
@@ -129,7 +129,7 @@ void MelodicSynth::configure (Voice& voice, bool start)
     const double fundamental = 440 * std::exp2 ((voice.note + transpose - 69 + static_cast<double> (bend[static_cast<size_t> (voice.channel)])) / 12);
     // Tone moves from breath to a focused mallet. The exponential Q
     // needs a slower rise at the top to leave room for pitched sounds.
-    const double hardness = p[P::impact] * 0.01;
+    const double hardness = patch.precise (P::impact) * 0.01;
     const double air = 1 - hardness;
     const double focus = 1 - air * air * (0.52 + 0.48 * air);
     const double q = 3 * std::exp2 (7 * focus);
@@ -140,11 +140,11 @@ void MelodicSynth::configure (Voice& voice, bool start)
     constexpr std::array<std::array<double, 4>, 3> levels {{
         { 1, 0, 0, 0 }, { 1, 0.09, 0.55, 0.06 }, { 1, 0.92, 0.68, 0.45 }
     }};
-    const double position = p[P::material] * 0.02;
+    const double position = patch.precise (P::material) * 0.02;
     const size_t index = position < 1 ? 0 : 1;
     const double x = position - static_cast<double> (index);
     const double mix = x * x * (3 - 2 * x);
-    const double movement = p[P::motion] * 0.01;
+    const double movement = patch.precise (P::motion) * 0.01;
     const double depthAmount = std::abs (movement);
     std::array<double, 4> gains {};
     double power = 0;
@@ -178,8 +178,8 @@ void MelodicSynth::configure (Voice& voice, bool start)
         if (start)
         {
             // A short initial impulse gets high-Q modes ringing immediately.
-            mode.real = std::max (0.0f, 1.25f - 0.05f * static_cast<float> (p[P::attack]));
-            mode.real += 0.009f * static_cast<float> (p[P::impact]);
+            mode.real = std::max (0.0f, 1.25f - 0.05f * static_cast<float> (patch.precise (P::attack)));
+            mode.real += 0.009f * static_cast<float> (patch.precise (P::impact));
             mode.imag = 0;
             mode.brightness = 1;
             mode.gain.setCurrentAndTargetValue (target);
@@ -283,11 +283,12 @@ MelodicSynth::Stereo MelodicSynth::effects (Stereo sample, size_t lag)
             low[i] += lp * (sample[i] - low[i]);
             bass[i] += hp * (low[i] - bass[i]);
             const float filtered = low[i] - (hp > 0 ? bass[i] : 0);
-            sample[i] = filterQ > 0 && patch.values[P::filter] != 0
+            sample[i] = filterQ > 0 && !juce::approximatelyEqual (patch.precise (P::filter), 0.0)
                       ? applySynthPeak (peakFilter, static_cast<int> (i), filtered) : filtered;
             if (hp <= 0) bass[i] = 0;
         }
     }
+    scope.push (0.5f * (sample[0] + sample[1]));
     const float wet = room.getNextValue();
     Stereo tail { wet * sample[0], wet * sample[1] };
     verb.process (&tail[0], &tail[1], 1, wet > 0 ? patch.values[P::reverbType] : -1);
@@ -313,31 +314,31 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         MelodicRack::apply (next, locks);
         if (active && patch == next) return;
         patch = next;
-        level.setTargetValue (static_cast<float> (patch.values[P::level]) * 0.0015f);
-        width.setTargetValue (static_cast<float> (patch.values[P::width]) * 0.01f);
-        drive.setTargetValue (static_cast<float> (patch.values[P::drive]) * 0.1f);
+        level.setTargetValue (static_cast<float> (patch.precise (P::level)) * 0.0015f);
+        width.setTargetValue (static_cast<float> (patch.precise (P::width)) * 0.01f);
+        drive.setTargetValue (static_cast<float> (patch.precise (P::drive)) * 0.1f);
         const auto coefficient = [this] (double hz)
         {
             return static_cast<float> (1 - std::exp (-juce::MathConstants<double>::twoPi * hz / rate));
         };
-        impactAmount.setTargetValue (static_cast<float> (patch.values[P::impact]) * 0.01f);
-        motionAmount.setTargetValue (static_cast<float> (patch.values[P::motion]) * 0.01f);
-        depth.setTargetValue (static_cast<float> (patch.values[P::filterEnv]) * 0.05f);
-        filterQ = static_cast<float> (patch.values[P::filterResonance]) * 0.01f;
-        const int toneValue = patch.values[P::filter];
+        impactAmount.setTargetValue (static_cast<float> (patch.precise (P::impact)) * 0.01f);
+        motionAmount.setTargetValue (static_cast<float> (patch.precise (P::motion)) * 0.01f);
+        depth.setTargetValue (static_cast<float> (patch.precise (P::filterEnv)) * 0.05f);
+        filterQ = static_cast<float> (patch.precise (P::filterResonance)) * 0.01f;
+        const double toneValue = patch.precise (P::filter);
         const double tone = toneValue * 0.01;
         const int style = patch.values[P::filterType];
         const double cutoff = Ladder::frequency (style, toneValue);
         cutoffHz = static_cast<float> (cutoff);
-        voiceFilter = (toneValue != 0 || style >= TrackSound::firstBandpass) && patch.values[P::filterEnv] != 0;
+        voiceFilter = (!juce::approximatelyEqual (toneValue, 0.0) || style >= TrackSound::firstBandpass) && !juce::approximatelyEqual (patch.precise (P::filterEnv), 0.0);
         const bool useLadder = ladder.configure (voiceFilter ? 0 : style, toneValue, rate, ladderResonance (style, filterQ));
         if (useLadder || voiceFilter) low = bass = {};
         const bool classic = !voiceFilter && !useLadder;
-        configureSynthPeak (peakFilter, rate, cutoff, classic && toneValue != 0 ? filterQ : 0.0f);
+        configureSynthPeak (peakFilter, rate, cutoff, classic && !juce::approximatelyEqual (toneValue, 0.0) ? filterQ : 0.0f);
         lowPass.setTargetValue (classic && tone < 0 ? coefficient (cutoff) : 1.0f);
         highPass.setTargetValue (classic && tone > 0 ? coefficient (cutoff) : 0.0f);
-        room.setTargetValue (soundEffects::reverbSend (patch.values[P::reverb]));
-        delay.setSend (static_cast<float> (patch.values[P::delay]) * 0.01f);
+        room.setTargetValue (soundEffects::reverbSend (patch.precise (P::reverb)));
+        delay.setSend (static_cast<float> (patch.precise (P::delay)) * 0.01f);
         if (!active)
             for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &impactAmount, &motionAmount, &depth })
                 smoother->setCurrentAndTargetValue (smoother->getTargetValue());

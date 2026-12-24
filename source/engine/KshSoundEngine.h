@@ -40,6 +40,7 @@ public:
     };
     void setMasterLevel (int level) { masterLevel.store (std::clamp (level, 0, 100), std::memory_order_relaxed); }
     int getMasterLevel() const { return masterLevel.load (std::memory_order_relaxed); }
+    std::array<soundEffects::FilterScope, Constants::maxChannels> scopes;
     float filterLevel (size_t track) const { return meters[track].filter.load (std::memory_order_relaxed); }
     Activity takeActivity (size_t track);
 
@@ -107,7 +108,7 @@ private:
         soundEffects::FilterPeak peakFilter;
         float limiterGain = 1, limiterRelease = 0;
         void reset();
-        void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&);
+        void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&, soundEffects::FilterScope&);
     };
     std::unique_ptr<Strip[]> strips;
     std::array<std::vector<float>, 40> samples;

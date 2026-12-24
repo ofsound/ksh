@@ -4,7 +4,41 @@
 
 namespace ksh::soundEffects
 {
-inline float reverbSend (int percent)
+// The UI requests one window at a time. Only the owning thread touches the
+// samples until release/acquire transfers ownership. Audio never waits for UI.
+class FilterScope
+{
+public:
+    static constexpr int order = 10, size = 1 << order;
+    void push (float sample) noexcept
+    {
+        if (state.load (std::memory_order_relaxed) != requested) return;
+        if (position == 0 && state.load (std::memory_order_acquire) != requested) return;
+        samples[position++] = sample;
+        if (position == samples.size())
+        {
+            position = 0;
+            state.store (ready, std::memory_order_release);
+        }
+    }
+
+    bool read (std::array<float, 2 * size>& output)
+    {
+        const auto status = state.load (std::memory_order_acquire);
+        if (status == requested) return false;
+        if (status == ready) std::copy (samples.begin(), samples.end(), output.begin());
+        state.store (requested, std::memory_order_release);
+        return status == ready;
+    }
+
+private:
+    enum Status { idle, requested, ready };
+    std::atomic<Status> state { idle };
+    std::array<float, size> samples {};
+    size_t position = 0;
+};
+
+inline float reverbSend (double percent)
 {
     const float x = static_cast<float> (percent) * 0.01f;
     return x * x;

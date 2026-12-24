@@ -296,7 +296,7 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
         for (const auto& edit : args)
         {
             if (!edit.is_array() || edit.size() != 3
-                || !std::all_of (edit.begin(), edit.end(), [] (const auto& v) { return v.is_number_integer(); })
+                || !edit[0].is_number_integer() || !edit[1].is_number_integer() || !edit[2].is_number() || !std::isfinite (edit[2].get<double>())
                 || edit[0] < 1 || edit[0] > engine.getChannelCount()
                 || edit[1] < static_cast<int> (TrackSound::sample) || (edit[1] > static_cast<int> (TrackSound::filterEnv) && edit[1] != static_cast<int> (TrackSound::delayFeedback)
                     && edit[1] != static_cast<int> (TrackSound::filterTime) && edit[1] != static_cast<int> (TrackSound::fineTune))
@@ -304,7 +304,7 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
                 return false;
         }
         for (const auto& edit : args)
-            engine.setChannelSound (edit[0].get<int>() - 1, edit[1].get<int>(), edit[2].get<int>());
+            engine.setChannelSound (edit[0].get<int>() - 1, edit[1].get<int>(), edit[2].get<double>());
         return true;
     }
 
@@ -312,7 +312,8 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
     {
         if (!args.is_array() || args.size() != 3)
             return false;
-        engine.setChannelSound (zeroBased (argInt (args, 0, 1)), argInt (args, 1, -1), argInt (args, 2, 0));
+        if (!args[2].is_number() || !std::isfinite (args[2].get<double>())) return false;
+        engine.setChannelSound (zeroBased (argInt (args, 0, 1)), argInt (args, 1, -1), args[2].get<double>());
         return true;
     }
 

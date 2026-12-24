@@ -786,10 +786,10 @@ TEST_CASE ("triangular timing humanize clusters near each swung or straight hit 
             const double center = (position + swingDelayStepsForPosition (position, swing, snapshot.swingSubdivisionIndex)
                                    + static_cast<double> (nudge) / 100.0) * stepSamples;
             const double offset = hits[static_cast<size_t> (step * roll + rollIndex)] - center;
-            CHECK (std::abs (offset) <= 480.5);
+            CHECK (std::abs (offset) <= 720.5);
             early += offset < -0.5 ? 1 : 0;
             late += offset > 0.5 ? 1 : 0;
-            insideHalfRange += std::abs (offset) <= 240.0 ? 1 : 0;
+            insideHalfRange += std::abs (offset) <= 360.0 ? 1 : 0;
             sum += offset;
         }
         // A fixed random phase exercises both halves without requiring exact equal counts.
@@ -797,7 +797,7 @@ TEST_CASE ("triangular timing humanize clusters near each swung or straight hit 
         CHECK (late > 40);
         const double innerShare = static_cast<double> (insideHalfRange) / (stepCount - 2);
         CHECK (std::abs (innerShare - 0.75) < 0.12);
-        CHECK (std::abs (sum / (stepCount - 2)) < 75.0);
+        CHECK (std::abs (sum / (stepCount - 2)) < 112.5);
     }
 }
 

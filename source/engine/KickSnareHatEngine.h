@@ -221,7 +221,7 @@ public:
         channels.at (static_cast<size_t> (track)).userSample = sample;
         ++playbackSnapshotVersion_;
     }
-    void setChannelSound (int channel, int control, int value);
+    void setChannelSound (int channel, int control, double value);
     void setChannelController (int channel, bool enabled, int number, int midiChannel);
     void setChannelLock (int channel, int lock);
     void setChannelLoopLength (int channel, int loopLength, int loopStart = 0);

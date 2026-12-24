@@ -108,7 +108,7 @@ TEST_CASE ("MIDI export humanizes both sides of the beat within a single pass", 
     {
         const double center = (step + static_cast<double> (nudge) / 100.0) * 240.0;
         const double offset = std::get<2> (notes[static_cast<size_t> (step)]) - center;
-        CHECK (std::abs (offset) <= 20.0);
+        CHECK (std::abs (offset) <= std::ceil (240.0 * 0.30 * 0.40));
         early += offset < 0.0 ? 1 : 0;
         late += offset > 0.0 ? 1 : 0;
     }

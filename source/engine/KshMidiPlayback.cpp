@@ -8,7 +8,7 @@ namespace ksh
 {
 namespace
 {
-constexpr double kTimingHumanizeNativeScale = 0.2;
+constexpr double kTimingHumanizeNativeScale = 0.3;
 constexpr double kRollNoteDurationScale = 0.9;
 constexpr int kPatternSelectionSampleTolerance = 2;
 

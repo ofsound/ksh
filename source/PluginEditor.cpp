@@ -869,8 +869,9 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
                                            available.getHeight() / static_cast<float> (compactHeight));
     nativeView->setCompactViewport (compact, compactWidth, compactHeight, onPhone, available.getWidth(), compactScale);
     const bool portrait = mobile && !compact && !onPhone && processorRef.hasStandaloneTransport()
-        && available.getHeight() > available.getWidth();
-    // Allocate the extra portrait space to the grid while retaining the toolbar and inspector scale.
+        && available.getHeight() > available.getWidth()
+        && (juce::Desktop::getInstance().getCurrentOrientation() & (juce::Desktop::upright | juce::Desktop::upsideDown)) != 0;
+    // Keep the toolbar and inspector scale while the layout distributes extra portrait height.
     const int portraitHeight = portrait ? juce::roundToInt (ksh::ui::Layout::fullWidth
         * std::min (1.5f, available.getHeight() / available.getWidth())) : 0;
     nativeView->setTabletPortraitHeight (portraitHeight);
@@ -1350,6 +1351,7 @@ void PluginEditor::createNewProject (
     if (const auto currentProjectFile = processorRef.getProjectFile(); currentProjectFile != juce::File())
         projectBrowseFolder = currentProjectFile.getParentDirectory();
     processorRef.resetProject();
+    nativeView->resetPhoneTrackLayout();
     processorRef.setProjectFile ({});
     complete (projectOperationResult (true));
 }

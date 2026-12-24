@@ -266,11 +266,12 @@ namespace ksh
     {
         if (!file.hasFileExtension (".kshmelodic") || file.isSymbolicLink() || name.trim().isEmpty())
             return juce::Result::fail ("Choose a valid Melodic preset name.");
-        const nlohmann::json document {
+        nlohmann::json document {
             { "format", "ksh-melodic" }, { "v", 1 }, { "patch", patch.values }, { "filterTime", patch.filterTimeIndex },
             { "name", name.toStdString() }, { "author", author.toStdString() }, { "description", description.toStdString() },
             { "created", created.toStdString() }, { "modified", modified.toStdString() }
         };
+        patch.writeFine (document);
         const auto data = document.dump();
         if (data.size() > maximumBytes)
             return juce::Result::fail ("Shorten the preset description.");

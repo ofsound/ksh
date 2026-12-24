@@ -650,6 +650,7 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     grid.channelSettings (1);
     CHECK (grid.isVisible());
     auto& trackSettings = phoneButton (editor, "Settings channel 2");
+    grid.openTrackPlayback (1);
     auto& direction = phoneButton (editor, "Playback direction");
     CHECK (direction.getX() > trackSettings.getRight());
     for (const auto& [mode, label] : std::array {
@@ -2968,13 +2969,12 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC track through the note chooser
     const auto openerBounds = editor.getLocalArea (&grid, opener.getBounds());
     opener.onClick();
     CHECK_FALSE (input->isVisible());
-    REQUIRE (loopStart->isVisible());
-    REQUIRE (loopLength->isVisible());
+    REQUIRE_FALSE (loopStart->isVisible());
+    REQUIRE_FALSE (loopLength->isVisible());
     REQUIRE (chooser->isVisible());
     CHECK (opener.getToggleState());
     CHECK (editor.getComponentAt (openerBounds.getCentre()) == &opener);
-    CHECK (loopStart->getX() > openerBounds.getRight());
-    CHECK (loopStart->getY() == chooser->getY());
+    CHECK (chooser->getX() > openerBounds.getRight());
     const auto trackAccent = Palette::channel (0, editor.controller.drumColors);
     CHECK (opener.createComponentSnapshot (opener.getLocalBounds()).getPixelAt (6, 6) == trackAccent);
     CHECK_FALSE (inspector->isVisible());
@@ -2995,7 +2995,7 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC track through the note chooser
     REQUIRE (chooser->isVisible());
     CHECK_FALSE (chooser->isAlwaysOnTop());
     CHECK_FALSE (input->isVisible());
-    CHECK (editor.getComponentAt (loopStart->getBounds().getCentre()) == loopStart);
+    CHECK_FALSE (loopStart->isVisible());
     CHECK (editor.getComponentAt (openerBounds.getCentre()) == &opener);
     CHECK (grid.isVisible());
     CHECK_FALSE (inspector->isVisible());
@@ -3003,7 +3003,6 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC track through the note chooser
     CHECK (inspector->getBounds() == inspectorBounds);
     CHECK (chooser->getY() > editor.layout.compactHeaderBottom());
     CHECK (chooser->getBottom() < inspectorBounds.getY());
-    CHECK (chooser->getX() > loopLength->getRight());
     for (const auto& [control, bounds] : header)
     {
         CHECK (control->isVisible());
@@ -3013,7 +3012,7 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC track through the note chooser
     auto& ccMode = phoneButton (editor, "CC mode");
     const auto switchBounds = noteMode.getBounds().getUnion (ccMode.getBounds());
     CHECK (chooser->getLocalBounds().contains (switchBounds));
-    CHECK (editor.getLocalArea (chooser, switchBounds).getX() > loopLength->getRight());
+    CHECK (editor.getLocalArea (chooser, switchBounds).getX() > openerBounds.getRight());
     CHECK (noteMode.getRight() == ccMode.getX() + 1);
     CHECK (noteMode.getHeight() >= 42);
     CHECK (noteMode.getToggleState());
@@ -4706,4 +4705,35 @@ TEST_CASE ("New audio projects start with eight sounds and follow grid order", "
     }
     processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
     CHECK_FALSE (processor.editorDocument().settings.channels[0].sound.enabled);
+}
+
+TEST_CASE ("Phone menu slides directly into rack and New Project restores the six visible drum pads", "[native-ui][iphone][fast-menu]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    juce::TemporaryFile file (".settings");
+    auto prefs = std::make_shared<juce::PropertiesFile> (file.getFile(), juce::PropertiesFile::Options {});
+    prefs->setValue ("compactTracks", 16);
+    prefs->setValue ("iphoneVisibleTracks", 8);
+    NativeEditor editor (processor, prefs);
+    editor.layout.touchTracks = true;
+    editor.setCompactViewport (true, 814, 390);
+    editor.setSize (814, 390);
+    editor.setVisible (true);
+    processor.resetProject();
+    editor.resetPhoneTrackLayout();
+    CHECK (editor.layout.channels == 12);
+    CHECK (editor.layout.visibleTracks() == 6);
+    auto& grid = phoneGrid (editor);
+    auto& menu = dynamic_cast<GestureButton&> (phoneButton (editor, "Open menu"));
+    const auto start = menu.getLocalBounds().getCentre().toFloat();
+    menu.mouseDown (phoneEvent (menu, start, start));
+    REQUIRE (menu.getToggleState());
+    auto& rack = phoneButton (editor, "Sound modules");
+    const auto end = menu.getLocalPoint (&rack, rack.getLocalBounds().getCentre()).toFloat();
+    menu.mouseDrag (phoneEvent (menu, end, start));
+    menu.mouseUp (phoneEvent (menu, end, start, 0));
+    CHECK_FALSE (menu.getToggleState());
+    CHECK_FALSE (grid.isShowing());
 }

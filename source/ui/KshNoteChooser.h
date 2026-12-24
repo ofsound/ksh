@@ -55,7 +55,7 @@ namespace ksh::ui
         juce::MouseCursor getMouseCursor() override { return juce::MouseCursor::NormalCursor; }
         void mouseDown (const juce::MouseEvent& e) override
         {
-            armed = isEnabled() && e.mods.isLeftButtonDown();
+            armed = isEnabled() && (e.mods.isLeftButtonDown() || e.source.isTouch() || e.source.isPen());
             selectingRange = armed && beginRange && beginRange (e);
             if (selectingRange) armed = false;
         }
@@ -67,13 +67,18 @@ namespace ksh::ui
         {
             mouseDrag (e);
             selectingRange = false;
-            const bool clicked = armed && e.getDistanceFromDragStart() < 4;
+            const bool direct = e.source.isTouch() || e.source.isPen();
+            const bool clicked = armed && (direct ? getLocalBounds().expanded (5).contains (e.getPosition())
+                                                  : e.getDistanceFromDragStart() < 4);
             armed = false;
             if (clicked)
                 choose();
         }
         void mouseDoubleClick (const juce::MouseEvent&) override {}
-        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}
+        void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+        {
+            juce::Component::mouseWheelMove (event, wheel);
+        }
         bool keyPressed (const juce::KeyPress& key) override
         {
             if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
@@ -97,36 +102,6 @@ namespace ksh::ui
 
     class NoteChooser : public juce::Component, private juce::Timer
     {
-        struct SoundAction final : juce::TextButton
-        {
-            explicit SoundAction (bool record) : juce::TextButton (record ? "Mod" : "S"), showRecord (record) {}
-
-            void paintButton (juce::Graphics& g, bool hover, bool down) override
-            {
-                const auto bounds = getLocalBounds().toFloat();
-                const auto accent = findColour (juce::TextButton::buttonOnColourId);
-                const bool active = getToggleState();
-                if (!isEnabled()) g.beginTransparencyLayer (0.4f);
-                LookAndFeel::paintToolbarSegment (g, bounds.reduced (0.5f), true, true,
-                                                  hover || down || hasKeyboardFocus (false), active, accent);
-                if (!showRecord)
-                {
-                    ksh::ui::text (g, getButtonText(), bounds, 18, active ? accent : Palette::text, true);
-                }
-                else
-                {
-                    auto group = bounds.withSizeKeepingCentre (58, bounds.getHeight());
-                    g.setColour (active ? accent : Palette::text);
-                    g.fillEllipse (group.removeFromLeft (14).withSizeKeepingCentre (14, 14));
-                    group.removeFromLeft (8);
-                    ksh::ui::text (g, getButtonText(), group, 16, Palette::text, true);
-                }
-                if (!isEnabled()) g.endTransparencyLayer();
-            }
-
-            const bool showRecord;
-        };
-
     public:
         NoteChooser()
         {
@@ -418,8 +393,9 @@ namespace ksh::ui
                 modeBounds.setWidth (std::min (content.getWidth(), menuPage ? 214 : 238));
             const int segmentWidth = modeBounds.getWidth() / (soundMode.isVisible() ? 3 : 2);
             noteMode.setBounds (modeBounds.withWidth (std::min (modeBounds.getWidth(), segmentWidth + 1)));
-            ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth).withWidth (segmentWidth));
-            soundMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth * 2 + 4));
+            ccMode.setConnectedEdges (juce::Button::ConnectedOnLeft | (soundMode.isVisible() ? juce::Button::ConnectedOnRight : 0));
+            ccMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth).withWidth (segmentWidth + (soundMode.isVisible() ? 1 : 0)));
+            soundMode.setBounds (modeBounds.withTrimmedLeft (segmentWidth * 2));
             auto header = (menuPage ? content : panel).withY (modeBounds.getY()).withHeight (modeBounds.getHeight());
             header.setLeft (modeBounds.getRight() + 8);
             soundSolo.setVisible (sound.enabled);
@@ -430,7 +406,7 @@ namespace ksh::ui
             soundSolo.setBounds (header.removeFromRight (header.getHeight()));
             soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.reduced (0, 10));
             const int controlsWidth = std::min (304, content.getWidth());
-            auto controls = menuPage ? content.withY (modeBounds.getBottom() + 26).withSize (controlsWidth, 77)
+            auto controls = menuPage ? content.withTrimmedTop (48).withSizeKeepingCentre (controlsWidth, std::min (77, content.getHeight() - 48))
                                      : content.withSizeKeepingCentre (controlsWidth, 77);
             ccNumber.setBounds (controls.removeFromLeft (controls.getWidth() / 2).reduced (5, 0));
             ccChannel.setBounds (controls.reduced (5, 0));
@@ -567,9 +543,17 @@ namespace ksh::ui
             {
                 const auto bounds = getLocalBounds().toFloat();
                 const auto accent = findColour (juce::TextButton::buttonOnColourId, true);
-                LookAndFeel::paintToolbarSegment (g, bounds.reduced (0.5f), leftSegment, !leftSegment,
-                                                  hover || down || hasKeyboardFocus (false), getToggleState(), accent);
-                ksh::ui::text (g, getButtonText(), bounds, 14.0f, Palette::text, true);
+                const bool active = getToggleState();
+                const bool lit = hover || down || hasKeyboardFocus (false);
+                juce::Path face;
+                const bool end = !leftSegment && !isConnectedOnRight();
+                face.addRoundedRectangle (0.5f, 0.5f, bounds.getWidth() - 1, bounds.getHeight() - 1,
+                                          5, 5, leftSegment, end, leftSegment, end);
+                g.setColour (accent.withAlpha (active ? 0.19f : lit ? 0.10f : 0.04f));
+                g.fillPath (face);
+                g.setColour (accent.withAlpha (active || lit ? 0.8f : 0.32f));
+                g.strokePath (face, juce::PathStrokeType (1));
+                ksh::ui::text (g, getButtonText(), bounds, 14.0f, active ? accent : Palette::text, true);
             }
         private:
             const bool leftSegment;

@@ -329,6 +329,31 @@ namespace ksh::ui
             const auto firstPage = layout.phoneTrackControls ? Panel::view : lastSettingsPanel;
             showPanel (panel == Panel::none || panel == Panel::generate ? firstPage : Panel::none);
         };
+        controls.interceptPress = [this] (const auto& event)
+        {
+            return layout.phoneTrackControls && !controls.getToggleState() && event.mods.isLeftButtonDown();
+        };
+        controls.pressed = [this] (const auto&) { controls.onClick(); };
+        controls.dragged = [this] (const auto& event)
+        {
+            for (auto* button : { &gridMenu, &moduleButton, &melodicButton, &songMenu })
+                if (button->isVisible())
+                    button->setState (button->getLocalBounds().contains (event.getEventRelativeTo (button).getPosition())
+                                      ? juce::Button::buttonDown : juce::Button::buttonNormal);
+        };
+        controls.released = [this] (const auto& event)
+        {
+            for (auto* button : { &gridMenu, &moduleButton, &melodicButton, &songMenu })
+            {
+                button->setState (juce::Button::buttonNormal);
+                if (controls.getToggleState() && button->isVisible() && button->isEnabled()
+                    && button->getLocalBounds().contains (event.getEventRelativeTo (button).getPosition()))
+                {
+                    button->onClick();
+                    return;
+                }
+            }
+        };
         closePanel.onClick = [this] { showPanel (Panel::none); };
         deselect.onClick = [this]
         {
@@ -376,6 +401,13 @@ namespace ksh::ui
             showPanel (Panel::channel);
             showNoteChooser (channel, channelNote);
         };
+        grid.openTrackPlayback = [this] (int channel)
+        {
+            selectedChannel = channel;
+            showPanel (Panel::channel);
+        };
+        addChildComponent (trackPlayback);
+        trackPlayback.onClick = [this] { grid.openTrackPlayback (selectedChannel); };
         addChildComponent (channelOverlay);
         channelOverlay.dismiss = [this] { showPanel (Panel::none); };
         for (auto* value : { &loopStart, &loopLength })
@@ -420,7 +452,7 @@ namespace ksh::ui
         channelSolo.setTooltip ("Hold Select while tapping to add or remove this track from the solo group.");
         channelSolo.onClick = [this] { controller.toggleSolo (selectedChannel, controller.useHeldSelect()); };
         addChildComponent (channelClear);
-        for (auto* button : { &channelDirection, &channelSolo, &channelClear })
+        for (auto* button : { &channelDirection, &channelSolo, &channelClear, &trackPlayback })
             button->getProperties().set ("controlButtonFontSize", 14.0f);
         channelClear.setTitle ("Clear track");
         channelClear.setTooltip ("Double-tap to clear this track");
@@ -432,6 +464,17 @@ namespace ksh::ui
             if (layout.compactOnPhone)
                 showPanel (Panel::none);
         };
+    }
+
+    void NativeEditor::resetPhoneTrackLayout()
+    {
+        if (!layout.compactOnPhone) return;
+        preferredCompactTracks = 12;
+        preferredCompactZoom = 6;
+        uiPreferences->setValue ("compactTracks", preferredCompactTracks);
+        uiPreferences->setValue ("iphoneVisibleTracks", preferredCompactZoom);
+        layout.firstTrack = layout.reverseTracks ? 6 : 0;
+        sync();
     }
 
     void NativeEditor::setCompactViewport (bool compact, int width, int height, bool phone, float viewportWidth, float viewportScale)
@@ -558,7 +601,7 @@ namespace ksh::ui
                 button->getProperties().set ("dropdown", true);
             else
                 button->getProperties().remove ("dropdown");
-        for (auto* button : { &controls, &panelTabs[1] })
+        for (auto* button : std::initializer_list<juce::TextButton*> { &controls, &panelTabs[1] })
             button->getProperties().set ("dropdownInsetReduction", usePhoneLayout ? phoneDropdownInsetReduction : 0);
         jamButton.getProperties().set ("hideJamLabel", usePhoneLayout);
         jamButton.setButtonText (usePhoneLayout ? juce::String() : juce::String ("Jam"));
@@ -611,7 +654,7 @@ namespace ksh::ui
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
                 &show16Tracks, &lockScale, &compactMutes, &compactPads, &compactLink, &gridMenu, &moduleButton, &melodicButton, &songMenu, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
-                &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &loopStart, &loopLength, &colorPresets,
+                &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &trackPlayback, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
             for (auto* control : compactOnly)
@@ -1488,6 +1531,9 @@ namespace ksh::ui
                     channelOverlay.trackOpeners.add (gridViewport.getLocalArea (&button, button.getLocalBounds()));
                 }
                 channelOverlay.card = area.withZeroOrigin().reduced (8, 4).withLeft (opener.getRight() + 12);
+                if (!phoneChooser)
+                    channelOverlay.card = channelOverlay.card.withSizeKeepingCentre (std::min (460, channelOverlay.card.getWidth()), std::min (110, channelOverlay.card.getHeight()));
+                channelOverlay.playModeLabel = {};
                 channelOverlay.setBounds (area);
                 channelOverlay.toFront (false);
                 channelOverlay.repaint();
@@ -1495,8 +1541,12 @@ namespace ksh::ui
 
                 auto content = getLocalArea (&channelOverlay, channelOverlay.card).reduced (14, 12);
                 const bool soundStrip = phoneChooser && controller.state.playback.channels[static_cast<size_t> (selectedChannel)].sound.enabled;
-                auto settingsArea = soundStrip ? content.removeFromBottom (64) : content.removeFromLeft (192);
-                if (!soundStrip) content.removeFromLeft (16);
+                auto settingsArea = content;
+                if (phoneChooser && !soundStrip)
+                {
+                    settingsArea = content.reduced (14, 0).removeFromTop (42);
+                    settingsArea.removeFromLeft (222);
+                }
                 if (phoneChooser)
                 {
                     noteChooser.setMenuArea (content);
@@ -1507,30 +1557,24 @@ namespace ksh::ui
                     place (component, bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight());
                     component.toFront (false);
                 };
-                if (soundStrip)
+                if (!phoneChooser)
                 {
-                    settingsArea = settingsArea.reduced (14, 0);
-                    auto direction = settingsArea.removeFromRight (settingsArea.getWidth() / 3);
+                    settingsArea = settingsArea.withSizeKeepingCentre (settingsArea.getWidth(), std::min (68, settingsArea.getHeight()));
+                    auto direction = settingsArea.removeFromRight (settingsArea.getWidth() * 2 / 5);
                     channelOverlay.playModeLabel = channelOverlay.getLocalArea (this, direction.removeFromTop (20));
                     placeControl (channelDirection, direction);
-                    placeControl (loopStart, settingsArea.removeFromLeft (settingsArea.getWidth() / 2).withTrimmedRight (10));
-                    placeControl (loopLength, settingsArea.withTrimmedRight (10));
-                    finish();
-                    return;
+                    placeControl (loopStart, settingsArea.removeFromLeft (settingsArea.getWidth() / 2).withTrimmedRight (8));
+                    placeControl (loopLength, settingsArea.withTrimmedRight (8));
                 }
-                auto loop = settingsArea.removeFromTop (58);
-                placeControl (loopStart, loop.removeFromLeft (loop.getWidth() / 2).withTrimmedRight (4));
-                placeControl (loopLength, loop.withTrimmedLeft (4));
-                settingsArea.removeFromTop (10);
-                channelOverlay.playModeLabel = channelOverlay.getLocalArea (this, settingsArea.removeFromTop (20));
-                placeControl (channelDirection, settingsArea.removeFromTop (44));
-                settingsArea.removeFromTop (8);
-                placeControl (channelSolo, settingsArea.removeFromTop (44));
-                settingsArea.removeFromTop (8);
-                if (layout.clearInTrackSettings())
+                else if (!soundStrip)
                 {
+                    const int width = std::min (112, (settingsArea.getWidth() - 12) / 3);
                     channelClear.setEnabled (controller.source() >= 0);
-                    placeControl (channelClear, settingsArea.removeFromTop (44));
+                    placeControl (channelClear, settingsArea.removeFromRight (width));
+                    settingsArea.removeFromRight (6);
+                    placeControl (trackPlayback, settingsArea.removeFromRight (width));
+                    settingsArea.removeFromRight (6);
+                    placeControl (channelSolo, settingsArea.removeFromRight (width));
                 }
             }
             finish();
@@ -1665,7 +1709,7 @@ namespace ksh::ui
             for (int i = 0; i < count; ++i)
             {
                 auto& button = *buttons[static_cast<size_t> (i)];
-                button.getProperties().set ("menuGlyphInset", modes.getRight() - controls.getBounds().getCentreX() - 8);
+                button.getProperties().set ("menuGlyphInset", static_cast<float> (modes.getRight()) - controls.getBounds().toFloat().getCentreX() - 8.0f);
                 place (button, modes.removeFromTop (height));
                 modes.removeFromTop (6);
             }

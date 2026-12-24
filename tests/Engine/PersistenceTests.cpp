@@ -1,6 +1,7 @@
 #include "EngineTestHelpers.h"
 
 #include <engine/KshJson.h>
+#include <engine/KshScale.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -9,21 +10,23 @@
 using namespace ksh;
 using ksh::test::EngineFixture;
 
-TEST_CASE ("Sampler fine pitch and free delay survive project round trips", "[engine][persistence][sound]")
+TEST_CASE ("Sampler fine pitch and quarter-note triplet delay survive project round trips", "[engine][persistence][sound]")
 {
     EngineFixture fixture;
     auto& engine = fixture.engine;
     engine.setChannelSound (0, TrackSound::module, 2);
     engine.setChannelSound (0, TrackSound::tune, -7);
     engine.setChannelSound (0, TrackSound::fineTune, 35);
-    engine.setChannelSound (0, TrackSound::division, TrackSound::freeDelay);
+    engine.setChannelSound (0, TrackSound::division, TrackSound::lastDivision);
     const auto sound = engine.channelAt (0).sound;
     auto payload = engine.serializeForPersistence();
     engine.setChannelSound (0, TrackSound::fineTune, 0);
     REQUIRE (engine.deserializeForPersistence (payload));
     CHECK (engine.channelAt (0).sound == sound);
     CHECK (std::abs (sound.current().pitch() + 6.65) < 1e-8);
-    CHECK (std::abs (TrackSound::delaySeconds (55, sound.sync) - TrackSound::delaySeconds (180, sound.sync)) < 1e-8);
+    CHECK (std::abs (TrackSound::delaySeconds (120, sound.sync) - 1.0 / 3.0) < 1e-8);
+    CHECK (std::abs (TrackSound::delaySeconds (80, sound.sync) - 0.5) < 1e-8);
+    CHECK (TrackSound::delaySeconds (120, 5) == 0.5);
     payload["soundRows"][0][42] = 101;
     CHECK_FALSE (engine.deserializeForPersistence (payload));
 }
@@ -537,4 +540,37 @@ TEST_CASE ("Songs and independent sound locks round trip in v1 projects", "[engi
     state["song"] = saved["song"];
     state["soundLocks"][0][3] = 11;
     CHECK_FALSE (engine.deserializeForPersistence (state));
+}
+
+TEST_CASE ("Fine dial values survive persistence and give way to Mod", "[engine][sound][fine]")
+{
+    EngineFixture fixture;
+    auto& engine = fixture.engine;
+    engine.setChannelSound (0, TrackSound::module, 1);
+    engine.setChannelSound (0, TrackSound::filter, -12.3);
+    engine.setChannelSound (0, TrackSound::volume, 79.8);
+    auto data = engine.serializeForPersistence();
+    REQUIRE (engine.deserializeForPersistence (data));
+    auto sound = engine.channelAt (0).sound;
+    CHECK (std::abs (sound.precise (TrackSound::filter, sound.current().tone) + 12.3) < 1e-6);
+    CHECK (std::abs (sound.precise (TrackSound::volume, sound.level) - 79.8) < 1e-6);
+    SoundLocks locks {};
+    locks[3] = TrackSound::lanes[3].encode (0);
+    sound.applyLocks (locks);
+    CHECK (std::abs (sound.precise (TrackSound::filter, sound.current().tone)) < 1e-6);
+    data["soundFine"][0][1][0] = 12;
+    CHECK_FALSE (engine.deserializeForPersistence (data));
+    MelodicSettings synth;
+    synth.patch.set (MelodicPatch::attack, 0.4);
+    CHECK (synth.patch.seconds (MelodicPatch::attack) > 0);
+    CHECK (MelodicSettings::parse (synth.json()) == synth);
+}
+
+TEST_CASE ("Tune scale snapping repeats on both sides of C", "[engine][mod]")
+{
+    const auto& minor = factoryScales[7].pitches;
+    CHECK (snapTune (2.1f, minor) == 3);
+    CHECK (snapTune (-2.1f, minor) == -2);
+    CHECK (snapTune (-11.8f, minor) == -12);
+    CHECK (snapTune (23.8f, minor) == 24);
 }

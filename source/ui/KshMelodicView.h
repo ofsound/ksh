@@ -30,7 +30,7 @@ public:
     juce::Rectangle<int> waveformBounds() const;
     bool browsing() const { return browser.isVisible(); }
     std::function<void(bool)> onVisibility;
-    juce::TextButton recordMod { "Record Mod" };
+    SoundAction recordMod { true };
     std::function<MelodicPatch()> playbackPatch;
     std::function<bool (const MelodicPatch&, std::initializer_list<MelodicPatch::Control>)> captureControls;
     std::function<void()> endControlGesture;
@@ -44,8 +44,8 @@ private:
     class PluckPreview;
     std::unique_ptr<PluckPreview> previewWave;
     TrackPlaybackButton power { "Melodic" }, solo { "S" };
-    juce::TextButton undo, redo, previousPreset, nextPreset, presets, load { "Load" }, save { "Save" }, back { "Back" };
-    ChoiceList factoryList { presets };
+    juce::TextButton undo, redo, load { "Load" }, save { "Save" }, back { "Back" };
+    juce::Rectangle<int> presetName;
     std::array<juce::TextButton, 4> pitchButtons;
     std::array<SoundDial, 16> dials;
     juce::Rectangle<float> envelope, envelopeValues;
@@ -67,9 +67,6 @@ private:
     MelodicPreset selected;
     uint64_t epoch = 0;
     void apply (MelodicSettings, const juce::String&);
-    void factoryMenu();
-    void loadFactory (int index);
-    void stepFactory (int delta);
     void browse (bool);
 };
 }

@@ -175,9 +175,9 @@ namespace ksh::ui
             ui::text (g, getButtonText(), content, browserLabelSize, ink, true, juce::Justification::centredLeft);
     }
 
-    ProjectBrowser::FavoriteButton::FavoriteButton() : Button ("Favorite project")
+    ProjectBrowser::FavoriteButton::FavoriteButton (const juce::String& label) : Button (label)
     {
-        setTitle ("Favorite project");
+        setTitle (label);
         setToggleable (true);
     }
 

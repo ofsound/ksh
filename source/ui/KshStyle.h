@@ -1065,7 +1065,8 @@ namespace ksh::ui
             {
                 if (static_cast<bool> (b.getProperties()["rackSelector"]))
                     r = r.reduced (1);
-                controlSurface (g, r, down || b.getToggleState(), hover);
+                if (!b.getProperties().contains ("moduleSelector") || static_cast<bool> (b.getProperties()["rackSelector"]))
+                    controlSurface (g, r, down || b.getToggleState(), hover);
                 if (b.getProperties().contains ("moduleSelector"))
                 {
                     const auto accent = b.findColour (juce::TextButton::buttonOnColourId);
@@ -1189,7 +1190,8 @@ namespace ksh::ui
                                                  : bounds.withTrimmedLeft (14 - insetReduction).withTrimmedRight (26 - insetReduction);
                 const float defaultSize = b.getHeight() >= 60 ? 18.0f : 13.0f;
                 const float fontSize = compactModule ? 14.0f : patternNumber ? 20.5f : static_cast<float> (b.getProperties().getWithDefault ("dropdownFontSize", defaultSize));
-                const auto ink = b.isEnabled() ? Palette::text : Palette::faint;
+                const bool single = b.getProperties().contains ("moduleSelector") && !static_cast<bool> (b.getProperties()["rackSelector"]);
+                const auto ink = !b.isEnabled() ? Palette::faint : single ? b.findColour (juce::TextButton::buttonOnColourId) : Palette::text;
                 if (static_cast<bool> (b.getProperties()["gridHeaderValue"]))
                     drawGridHeaderValue (g, b, b.getButtonText(), label, fontSize, ink, false);
                 else
@@ -1200,7 +1202,7 @@ namespace ksh::ui
                 chevron.startNewSubPath (x - 4, y - direction * 2);
                 chevron.lineTo (x, y + direction * 2);
                 chevron.lineTo (x + 4, y - direction * 2);
-                g.setColour (b.isEnabled() ? Palette::text : Palette::faint);
+                g.setColour (ink);
                 g.strokePath (chevron, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 return;
             }
@@ -1849,7 +1851,7 @@ namespace ksh::ui
 
         // JUCE delivers precise macOS scroll distances in units of 512 points.
         // Accumulate sub-steps for fine motion and accelerate longer swipes.
-        int readContinuous (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel, int range, int target = 0, bool linear = false)
+        int readContinuous (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel, int range, int target = 0, bool linear = false, int resolution = 1)
         {
             if (wheel.isInertial || !adjustment (event, wheel) || event.mods.isAnyMouseButtonDown())
                 return 0;
@@ -1876,7 +1878,7 @@ namespace ksh::ui
             const float step = linear ? delta * (fine ? 32.0f : coarse ? 256.0f : 128.0f)
                              : fine ? delta * 26.0f : delta * speed * static_cast<float> (range) * (coarse ? 2.0f : 1.0f);
             const float limit = fine ? 1.0f : std::max (1.0f, range * 0.18f);
-            remainder += linear ? step : std::clamp (step, -limit, limit);
+            remainder += static_cast<float> (resolution) * (linear ? step : std::clamp (step, -limit, limit));
             const int whole = static_cast<int> (remainder);
             remainder -= static_cast<float> (whole);
             return whole;

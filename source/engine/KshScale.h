@@ -29,6 +29,38 @@ namespace ksh
 
     using ScalePitches = std::array<int, Constants::maxChannels>;
 
+    struct FactoryScale
+    {
+        const char* label;
+        ScalePitches pitches;
+        bool fixed = false;
+    };
+    inline constexpr std::array factoryScales {
+        FactoryScale { "Chromatic", { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } },
+        FactoryScale { "Ruismaker", { 49, 51, 54, 56, 58, 61, 63, 66, -1, -1, -1, -1, -1, -1, -1, -1 }, true },
+        FactoryScale { "Major", { 0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26 } },
+        FactoryScale { "Natural minor", { 0, 2, 3, 5, 7, 8, 10, 12, 14, 15, 17, 19, 20, 22, 24, 26 } },
+        FactoryScale { "Dorian", { 0, 2, 3, 5, 7, 9, 10, 12, 14, 15, 17, 19, 21, 22, 24, 26 } },
+        FactoryScale { "Mixolydian", { 0, 2, 4, 5, 7, 9, 10, 12, 14, 16, 17, 19, 21, 22, 24, 26 } },
+        FactoryScale { "Major pentatonic", { 0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33, 36 } },
+        FactoryScale { "Minor pentatonic", { 0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24, 27, 29, 31, 34, 36 } },
+        FactoryScale { "Whole tone", { 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30 } },
+    };
+
+    inline int snapTune (float semitones, const ScalePitches& pitches)
+    {
+        const int octave = static_cast<int> (std::floor (semitones / 12.0f)) * 12;
+        int nearest = octave;
+        for (int pitch : pitches)
+        {
+            if (pitch > 12) break;
+            if (std::abs (semitones - static_cast<float> (octave + pitch)) <= std::abs (semitones - static_cast<float> (nearest)))
+                nearest = octave + pitch;
+        }
+        return nearest;
+    }
+
+
     inline ScaleMapping applyFactoryScale (ScaleMapping mapping, const ScalePitches& pitches, bool fixed, int channelCount)
     {
         int shift = 0;

@@ -458,7 +458,7 @@ namespace ksh::ui
             if (gridViewport.hasZoomCanvas()) gridViewport.resetZoom();
             layout.firstTrack = layout.firstTrackToReveal (channel);
             sync();
-            grid.showSoundLane (channel, lane);
+            grid.openSoundDrawing (channel, lane);
         };
         melodicView.playbackPatch = [this] { return moduleView.displayedMelodicPatch(); };
         melodicView.captureControls = [this] (const MelodicPatch& patch, std::initializer_list<MelodicPatch::Control> keys)
@@ -608,7 +608,7 @@ namespace ksh::ui
             else
                 moduleView.endControlGesture();
         };
-        noteChooser.soundPanel.change = [this] (int control, int value)
+        noteChooser.soundPanel.change = [this] (int control, double value)
         {
             controller.refresh();
             if (!noteChooserMatches())
@@ -616,12 +616,9 @@ namespace ksh::ui
             const juce::ScopedValueSetter<bool> editing (noteChooserEditing, true);
             if (moduleView.captureControl (noteChooser.recordMod, static_cast<size_t> (noteChooserChannel), control, value))
                 return;
-            const bool enteringSoundMode = control == TrackSound::module && !noteChooserOriginal.sound.enabled;
             controller.command ("channel_sound", { noteChooserChannel + 1, control, value }, "Change sound");
             noteChooserOriginal = controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)];
             noteChooser.setTrackOutput (noteChooserOriginal);
-            if (enteringSoundMode)
-                (void) controller.processor.auditionTrackFromUi (noteChooserChannel);
         };
         grid.noteChooserRequested = [this] (int ch, juce::Component& input) { showNoteChooser (ch, input); };
         noteChooser.onDismiss = [this]
@@ -706,10 +703,11 @@ namespace ksh::ui
         for (int ch = 0; ch < Constants::maxChannels; ++ch)
         {
             auto& input = grid.trackNoteInput (ch);
+            input.setViewportIgnoreDragFlag (true);
             input.setTooltip ("Choose a note or module. Hold Select or Shift and drag across tracks to assign a scale.");
             input.beginRange = [this, ch] (const juce::MouseEvent& e)
             {
-                if (layout.compact || e.mods.isPopupMenu() || !(controller.useHeldSelect() || (controller.keyboardModifiersEnabled && e.mods.isShiftDown())))
+                if (layout.compact || e.mods.isPopupMenu() || !controller.useSelectionModifier (e.mods))
                     return false;
                 scaleRangeEpoch = controller.state.documentEpoch;
                 setScaleRange ({ ch, ch + 1 });
@@ -858,6 +856,35 @@ namespace ksh::ui
                 triggerPad (channel, pressedPad.pressedVelocity(), pressedPad.pressedTouchTime());
             };
         }
+        recordingStrip.addChildComponent (kits);
+        kits.setTitle ("Factory kits");
+        kits.setTooltip ("Choose a matching sample for the first eight Sound tracks");
+        kits.getProperties().set ("dropdown", true);
+        kits.onClick = [this]
+        {
+            controller.finishWheelEdit();
+            auto& picker = grid.choicePanel;
+            picker.reset ("Factory kits", Palette::accent);
+            for (int i = 1; i <= 10; ++i)
+                picker.add (i, "Kit " + juce::String (i));
+            picker.open (kits, kits.getLocalBounds(), 2, 4,
+                [this, epoch = controller.state.documentEpoch] (int id)
+                {
+                    if (id < 1 || id > 10 || controller.editing() || epoch != controller.processor.getUiBridge().getDocumentEpoch()) return;
+                    auto edits = nlohmann::json::array();
+                    controller.begin ("Choose factory kit");
+                    for (int ch = 0; ch < layout.channels && edits.size() < 8; ++ch)
+                    {
+                        const auto& track = controller.state.playback.channels[static_cast<size_t> (ch)];
+                        if (!track.sound.enabled) continue;
+                        if (track.userSample.audio)
+                            controller.command ("channel_sound", { ch + 1, TrackSound::module, track.sound.selected });
+                        edits.push_back ({ ch + 1, TrackSound::sample, id - 1 });
+                    }
+                    if (!edits.empty()) controller.command ("channel_sound_group", edits);
+                    controller.commit();
+                }, 8);
+        };
         recordingStrip.addAndMakeVisible (padVelocityMode);
         padVelocityMode.setTitle ("Pad velocity mode");
         padVelocityMode.setTooltip ("Hit higher on a pad for more velocity");
@@ -964,6 +991,19 @@ namespace ksh::ui
         {
             if (event.mods.isLeftButtonDown() && !event.mods.isPopupMenu() && !controller.selectHeld)
                 controller.beginSelect();
+        };
+        selectMode.dragged = [this, start = -1] (const juce::MouseEvent& event) mutable
+        {
+            if (!controller.selectHeld || layout.compact) return;
+            if (scaleInspector.trackRange.isEmpty()) start = -1;
+            for (int ch = 0; ch < layout.channels; ++ch)
+            {
+                auto& input = grid.trackNoteInput (ch);
+                if (!input.isVisible() || !input.getLocalBounds().contains (event.getEventRelativeTo (&input).getPosition())) continue;
+                if (start < 0 && input.beginRange (event)) start = ch;
+                if (start >= 0) grid.trackNoteInput (start).extendRange (event);
+                break;
+            }
         };
         selectMode.released = [this] (const juce::MouseEvent& event)
         {
@@ -1370,6 +1410,8 @@ namespace ksh::ui
 
     void NativeEditor::showNoteChooser (int ch, juce::Component& input)
     {
+        if (!layout.phoneTrackControls && noteChooser.isVisible() && noteChooserChannel == ch)
+            return noteChooser.dismiss();
         setScaleRange ({});
         cancelCompactGestures();
         controller.commit();
@@ -1603,7 +1645,11 @@ namespace ksh::ui
         layout.trackLimit = trackLimit;
         layout.channels = juce::jmin (p.channelCount, trackLimit);
         if (layout.compact)
-            layout.compactVisibleTracks = juce::jmin (preferredCompactZoom, juce::jmax (4, layout.channels));
+        {
+            const bool tabletStandalone = layout.touchTracks && !layout.compactOnPhone && controller.processor.hasStandaloneTransport();
+            const int zoomTracks = tabletStandalone ? Layout::defaultVisibleTracks : preferredCompactZoom;
+            layout.compactVisibleTracks = juce::jmin (zoomTracks, juce::jmax (4, layout.channels));
+        }
         layout.steps = p.stepCount;
         layout.standalone = controller.processor.hasStandaloneTransport();
        #if JUCE_MAC
@@ -2280,7 +2326,7 @@ namespace ksh::ui
         toolbarCaption ("Clear", clear.getBounds());
         toolbarCaption ("Grid Division", rate.getBounds());
         g.setColour (Palette::border.withAlpha (0.5f));
-        g.drawHorizontalLine (juce::roundToInt (layout.toolbarY()), 0, static_cast<float> (getWidth()));
+        g.drawHorizontalLine (Layout::headerHeight, 0, static_cast<float> (getWidth()));
         g.drawHorizontalLine (static_cast<int> (layout.gridY()), 0, static_cast<float> (getWidth()));
         const auto patternLines = patterns.front().getBounds().getUnion (patterns.back().getBounds());
         const auto groupY = static_cast<float> (patternLines.getY()) + 0.5f;
@@ -2309,7 +2355,7 @@ namespace ksh::ui
     void NativeEditor::captureFineTouch (const juce::MouseEvent& event)
     {
         auto* target = event.originalComponent;
-        if (event.source.isMouse() || target == &fineTouch || fineTouch.active()) return;
+        if (event.source.isMouse() || target == &fineTouch || fineTouch.active() || dynamic_cast<NoteInput*> (target)) return;
         if (dynamic_cast<SoundDial*> (target) || dynamic_cast<ValueControl*> (target)
             || dynamic_cast<ValueSlider*> (target) || target == &tempoButton
             || (target == &melodicView && controller.editing())
@@ -2364,8 +2410,8 @@ namespace ksh::ui
             const auto* clicked = event.originalComponent;
             if (scaleInspector.isPresetMenuTarget (clicked))
                 return;
-            const std::array<const juce::Component*, 9> settingsControls {
-                &channelOverlay, &loopStart, &loopLength, &channelDirection, &channelSolo, &channelClear, &noteChooser, &scaleInspector, &selectMode
+            const std::array<const juce::Component*, 10> settingsControls {
+                &channelOverlay, &trackPlayback, &loopStart, &loopLength, &channelDirection, &channelSolo, &channelClear, &noteChooser, &scaleInspector, &selectMode
             };
             bool inside = std::ranges::any_of (settingsControls, [clicked] (const auto* control) { return control == clicked || control->isParentOf (clicked); });
             for (int track = layout.firstTrack; !inside && track <= layout.lastVisibleTrack(); ++track)
@@ -2375,7 +2421,7 @@ namespace ksh::ui
         }
         if (event.originalComponent == &grid && event.mods.isLeftButtonDown() && !grid.isMuteMode())
             preview.commitPendingCycleEdit();
-        if (event.originalComponent != &grid)
+        if (event.originalComponent != &grid && event.originalComponent != &grid.choicePanel && !grid.choicePanel.isParentOf (event.originalComponent))
             grid.finishVelocityDrawing();
         if (settingsView.isVisible() || showingCompactPadPreview() || event.originalComponent == &stepPagerOverlay || (layout.phoneTrackControls && patternPicker.isVisible())
             || grid.handleCellPopupMouseDown (event.originalComponent)
@@ -2706,7 +2752,9 @@ namespace ksh::ui
         else
             grid.setTooltip (selecting ? selectTip : "Drag an active step edge for a velocity line. Double-click or double-tap the edge to draw velocity.");
         if (!touch && !grid.isMuteMode())
-            grid.setTooltip (grid.getTooltip() + " Scroll over a hit to adjust its value or over the cycle strip to change length.");
+            grid.setTooltip (grid.getTooltip() + (grid.layout.maxFirstTrack() > 0
+                ? " Scroll to move through tracks. Hold Shift or Command while scrolling to edit a hit."
+                : " Scroll over a hit to adjust its value or over the cycle strip to change length."));
         selectMode.setTooltip (layout.compactOnPhone ? "Tap to toggle Select. Hold while tapping steps to extend selection. With Select active, hold track power to change solo."
                                      : touch ? "Tap to toggle Select. Hold while tapping a step or a track's Solo or power button to extend the selection or solo group."
                                      : selecting ? selectTip : "Hold for temporary Select");
@@ -3574,6 +3622,8 @@ namespace ksh::ui
     void NativeEditor::syncRecordingPads()
     {
         const auto& playback = controller.state.playback;
+        kits.setVisible (controller.processor.hasSoundOutput() && std::any_of (playback.channels.begin(), playback.channels.begin() + layout.channels,
+            [] (const auto& channel) { return channel.sound.enabled; }));
         for (int channel = 0; channel < static_cast<int> (recordingPads.size()); ++channel)
         {
             const auto index = static_cast<size_t> (channel);
@@ -3594,6 +3644,7 @@ namespace ksh::ui
 
     void NativeEditor::layoutRecordingPads()
     {
+        const int kitSpace = kits.isVisible() ? 78 : 0;
         const int count = visiblePadsOnly ? layout.visibleTracks() : layout.trackLimit;
         if (count <= 0) return;
         const int first = visiblePadsOnly ? std::min (layout.channelForTrack (layout.firstTrack), layout.channelForTrack (layout.lastVisibleTrack())) : 0;
@@ -3601,7 +3652,7 @@ namespace ksh::ui
         {
             constexpr int gap = 8, switchWidth = 56, controlWidth = 68;
             const int columns = (count + 1) / 2;
-            const auto bounds = recordingStrip.getLocalBounds().reduced (12, 6);
+            const auto bounds = recordingStrip.getLocalBounds().reduced (12, 6).withTrimmedLeft (kitSpace);
             const int widthLimitedSide = (bounds.getWidth() - columns * gap - controlWidth) / columns;
             const int side = juce::jmax (0, juce::jmin (widthLimitedSide, (bounds.getHeight() - gap) / 2));
             const int totalWidth = columns * (side + gap) + controlWidth;
@@ -3613,6 +3664,7 @@ namespace ksh::ui
                 const int displayLine = layout.compactOnPhone ? 1 - line : line;
                 recordingPads[static_cast<size_t> (first + index)].setBounds (x + (index % columns) * (side + gap), y + displayLine * (side + gap), side, side);
             }
+            kits.setBounds (x - kitSpace, y, 70, side);
             const int controlX = x + columns * (side + gap);
             if (layout.compactOnPhone)
             {
@@ -3627,10 +3679,11 @@ namespace ksh::ui
         const int gap = layout.wideMode ? 12 : 6;
         constexpr int verticalPadding = 2;
         const int switchWidth = layout.compact ? 30 : 64;
-        const int available = recordingStrip.getWidth() - 2 * Layout::outerGutter - count * gap - switchWidth;
+        const int available = recordingStrip.getWidth() - kitSpace - 2 * Layout::outerGutter - count * gap - switchWidth;
         const int side = juce::jmax (0, juce::jmin (recordingStrip.getHeight() - 2 * verticalPadding, available / count));
-        const int leftEdge = (recordingStrip.getWidth() - count * (side + gap) - switchWidth) / 2;
+        const int leftEdge = (recordingStrip.getWidth() + kitSpace - count * (side + gap) - switchWidth) / 2;
         const int y = (recordingStrip.getHeight() - side) / 2;
+        kits.setBounds (leftEdge - kitSpace, y, 70, side);
         for (int index = 0; index < count; ++index)
             recordingPads[static_cast<size_t> (first + index)].setBounds (leftEdge + index * (side + gap), y, side, side);
         padVelocityMode.setBounds (leftEdge + count * (side + gap), y, switchWidth, side);

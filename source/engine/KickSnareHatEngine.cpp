@@ -504,12 +504,12 @@ void KickSnareHatEngine::setChannelLock (int channel, int lock)
     status ([&] { return "channel_lock " + std::to_string (channel + 1) + " " + (locked < 0 ? "random" : std::to_string (locked + 1)); });
 }
 
-void KickSnareHatEngine::setChannelSound (int channel, int control, int value)
+void KickSnareHatEngine::setChannelSound (int channel, int control, double value)
 {
     auto& track = channels[static_cast<size_t> (clampChannel (channel))];
     if (control == TrackSound::module && track.userSample.audio)
     {
-        const bool user = value == UserSample::moduleIndex;
+        const bool user = std::abs (value - UserSample::moduleIndex) < 0.5;
         track.userSample.active = user;
         if (user) value = track.userSample.module;
     }
@@ -1225,6 +1225,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     nlohmann::json splitCcValues = nlohmann::json::array();
     auto locks = nlohmann::json::array();
     auto soundTracks = nlohmann::json::array();
+    auto soundFine = nlohmann::json::array();
     nlohmann::json ccTracks = nlohmann::json::array();
     nlohmann::json channelsOut = nlohmann::json::array();
     nlohmann::json sourceSettingsOut = nlohmann::json::array();
@@ -1341,6 +1342,8 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
             if (tuned)
                 for (const auto& patch : sound.patches) entry.push_back (patch.cents);
             soundTracks.push_back (std::move (entry));
+            if (sound.fine != TrackSound::Fine {})
+                soundFine.push_back ({ channel, sound.fine });
         }
         if (channelState.controller || channelState.ccNumber != 1
             || channelState.ccChannel != Constants::defaultMidiChannel)
@@ -1434,6 +1437,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
             if (sample.active.has_value()) state["userSampleModes"][i] = *sample.active;
         }
     }
+    if (!soundFine.empty()) state["soundFine"] = std::move (soundFine);
     if (!soundTracks.empty())
         state["soundRows"] = std::move (soundTracks);
     if (! ccTracks.empty())
@@ -1552,6 +1556,15 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
                 || (entry.size() >= 32 && (entry[31] < 0 || entry[31] > TrackSound::lastFilter))
                 || ! std::all_of (entry.begin(), entry.end(), [] (const auto& value) { return value.is_number_integer(); }))
                 return false;
+    }
+
+    if (const auto fine = state.find ("soundFine"); fine != state.end())
+    {
+        if (!fine->is_array() || fine->size() > Constants::maxChannels) return false;
+        for (const auto& row : *fine)
+            if (!row.is_array() || row.size() != 2 || !row[0].is_number_integer() || row[0] < 0 || row[0] >= Constants::maxChannels
+                || !row[1].is_array() || row[1].size() != TrackSound::Fine {}.size()
+                || !std::ranges::all_of (row[1], [] (const auto& v) { return v.is_number_integer() && v >= -5 && v <= 5; })) return false;
     }
 
     if (const auto entries = state.find ("melodicLocks"); entries != state.end())
@@ -1820,6 +1833,10 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
             for (int control = TrackSound::reverb; control <= TrackSound::pan; ++control)
                 sound.set (control, entry[static_cast<size_t> (control - 1)].get<int>());
         }
+
+    if (const auto fine = state.find ("soundFine"); fine != state.end())
+        for (const auto& row : *fine)
+            channels[row[0].get<size_t>()].sound.fine = row[1].get<TrackSound::Fine>();
 
     if (const auto tracks = state.find ("ccRows"); tracks != state.end())
         for (const auto& track : *tracks)

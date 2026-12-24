@@ -111,12 +111,25 @@ namespace ksh::ui
             return stepsPerBeat > 0 ? stepsPerBeat : juce::jmax (1, gridSpanForBeats (2.0, beatsPerStep));
         }
         bool stepVisible (int step) const { return step >= firstStep && step < firstStep + visibleSteps(); }
-        float toolbarY() const { return compact ? 0.0f : static_cast<float> (headerHeight); }
+        float fullGridTop() const
+        {
+            return static_cast<float> (headerHeight + 2 * toolbarPadding + toolbarCaptionSpace + touchTarget + previewHeight - inspectorHeight());
+        }
+        float portraitGridBudget() const
+        {
+            return static_cast<float> (tabletPortraitHeight - inspectorHeight() - footerHeight) - fullGridTop();
+        }
+        // Share spare height between the four gaps around the toolbar, grid and inspector.
+        float portraitGap() const
+        {
+            return !compact && tabletPortraitHeight > 0 ? std::max (0.0f, portraitGridBudget() - gridHeight()) * 0.25f : 0.0f;
+        }
+        float toolbarY() const { return compact ? 0.0f : headerHeight + portraitGap(); }
         int compactHeaderBottom() const { return compactHeaderHeight + compactHeaderTopInset; }
         bool usesTransparentInspector() const { return !compact; }
         int inspectorHeight() const { return previewHeight - (usesTransparentInspector() ? transparentInspectorPadding : 0); }
         float gridY() const { return compact ? static_cast<float> (compactGridZen ? 0 : compactHeaderBottom())
-                                            : toolbarY() + 2 * toolbarPadding + toolbarCaptionSpace + touchTarget + (previewHeight - inspectorHeight()); }
+                                            : fullGridTop() + 2.0f * portraitGap(); }
         float cellWidth() const
         {
             if (gridExtent)
@@ -149,7 +162,11 @@ namespace ksh::ui
             if (compact)
                 return (gridHeight() - cellsY() - compactInspectorGap) / static_cast<float> (compactVisibleTracks);
             if (tabletPortraitHeight > 0)
-                return (gridHeight() - cellsY()) / static_cast<float> (juce::jmax (1, visibleTracks()));
+            {
+                const float available = (portraitGridBudget() - cellsY()) / static_cast<float> (juce::jmax (1, visibleTracks()));
+                const float square = cellWidth() - 2.0f * (cellInsetX() - cellInsetY);
+                return std::min (available, square);
+            }
             return static_cast<float> (fullGridWidth) / compactStepsPerPage - 2.0f * (fullCellInsetX - cellInsetY);
         }
         bool clearInTrackSettings() const { return compact && phoneTrackControls; }
@@ -201,12 +218,17 @@ namespace ksh::ui
             if (compact)
                 return compactHeight - gridY() - (compactGridZen ? 0 : compactInspectorHeight);
             if (tabletPortraitHeight > 0)
-                return static_cast<float> (tabletPortraitHeight) - gridY() - inspectorHeight() - footerHeight;
+                return cellsY() + trackHeight() * static_cast<float> (visibleTracks());
             return fullHeight - gridY() - inspectorHeight() - footerHeight - static_cast<float> (defaultVisibleTracks - visibleTracks()) * trackHeight();
         }
-        float previewY() const { return gridY() + gridHeight(); }
+        float previewY() const { return gridY() + gridHeight() + portraitGap(); }
         bool hasFooter() const { return !compact && !settingsInHeader; }
-        float height() const { return compact ? compactHeight : previewY() + inspectorHeight() + (hasFooter() ? footerHeight : 0); }
+        float height() const
+        {
+            if (compact) return compactHeight;
+            if (tabletPortraitHeight > 0) return static_cast<float> (tabletPortraitHeight);
+            return previewY() + inspectorHeight() + (hasFooter() ? footerHeight : 0);
+        }
         int displayTrack (int channel) const { return reverseTracks ? channels - 1 - channel : channel; }
         int channelForTrack (int track) const { return reverseTracks ? channels - 1 - track : track; }
         int visibleTracks() const { return juce::jmin (channels, gridExtent ? gridExtent->tracks : compact ? compactVisibleTracks : tallMode ? channels : defaultVisibleTracks); }
