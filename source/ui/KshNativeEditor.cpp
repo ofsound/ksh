@@ -777,10 +777,12 @@ namespace ksh::ui
             if (i != 3 && i != 4)
                 button.getProperties().set ("insetProjectArtwork", true);
             addAndMakeVisible (button);
+            button.setMouseClickGrabsKeyboardFocus (false);
             button.setButtonText (projectLabels[static_cast<size_t> (i)]);
             button.setTooltip (projectTips[static_cast<size_t> (i)]);
             button.onClick = [this, i] { controller.commit(); if (projectAction) projectAction (i); };
         }
+        projectHeader.setMouseClickGrabsKeyboardFocus (false);
         addAndMakeVisible (projectHeader);
         projectHeader.onClick = [this]
         {

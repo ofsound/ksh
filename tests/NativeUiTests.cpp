@@ -732,6 +732,17 @@ TEST_CASE ("The full editor uses a shared 4:3 canvas with header transport only 
     CHECK (editor.getConstrainer()->getFixedAspectRatio() == Catch::Approx (4.0 / 3.0));
     CHECK (view->getWidth() * 3 == view->getHeight() * 4);
 
+    for (const auto* caption : { "NEW", "LOAD", "SAVE", "SAVE AS" })
+    {
+        const juce::TextButton* button = nullptr;
+        for (auto* child : view->getChildren())
+            if (auto* action = dynamic_cast<juce::TextButton*> (child); action && action->getButtonText() == caption)
+                button = action;
+        REQUIRE (button);
+        CHECK_FALSE (button->getMouseClickGrabsKeyboardFocus());
+        CHECK (button->getWantsKeyboardFocus());
+    }
+
     auto layoutAt16 = view->layout;
     layoutAt16.steps = 16;
     const auto standardCell = layoutAt16.cell ({ 0, 0 }).reduced (layoutAt16.cellInsetX(), Layout::cellInsetY);
