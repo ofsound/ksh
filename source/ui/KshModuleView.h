@@ -27,7 +27,9 @@ namespace ksh::ui
             SoundDial level, pan;
             TrackPlaybackButton mute { "M" }, solo { "S" };
             juce::Path number;
-            static constexpr int identitySize = 66;
+            static constexpr int identitySize (bool phone) { return phone ? 42 : 66; }
+            static constexpr int endPadding (bool phone) { return phone ? 2 : 8; }
+            bool phoneRow = false;
             std::unique_ptr<SoundPanel> panel;
             SoundHitPulse pulse;
 
@@ -41,8 +43,8 @@ namespace ksh::ui
             {
                 if (!panel)
                     return;
-                preview.setBounds (getLocalBounds().withWidth (identitySize));
-                auto row = getLocalBounds().reduced (0, 3).withTrimmedLeft (identitySize).withTrimmedRight (8);
+                preview.setBounds (getLocalBounds().withWidth (identitySize (phoneRow)));
+                auto row = getLocalBounds().reduced (0, 3).withTrimmedLeft (identitySize (phoneRow)).withTrimmedRight (endPadding (phoneRow));
                 const int side = juce::jlimit (42, Layout::touchTarget, row.getWidth() / 17);
                 auto buttons = row.removeFromLeft (2 * side + 4).withSizeKeepingCentre (2 * side + 4, side);
                 solo.setBounds (buttons.removeFromRight (side));
@@ -64,8 +66,8 @@ namespace ksh::ui
                 g.setGradientFill (juce::ColourGradient (pan.accent.withAlpha (0.18f), bounds.getTopLeft(),
                                                         Palette::border.withSaturation (0).withAlpha (0.3f), end, false));
                 g.drawRoundedRectangle (bounds.reduced (0.5f), 8, 1);
-                const auto header = bounds.withWidth (identitySize);
-                constexpr float dot = 10, gap = 20;
+                const auto header = bounds.withWidth (identitySize (phoneRow));
+                const float dot = phoneRow ? 7.0f : 10.0f, gap = phoneRow ? 4.0f : 20.0f;
                 const auto ink = number.getBounds();
                 const float left = header.getCentreX() - (ink.getWidth() + gap + dot) * 0.5f;
                 g.setColour (pan.accent);
@@ -120,11 +122,12 @@ namespace ksh::ui
         // A broad touch target with a slimmer visible grip below the rack.
         struct RackScrollLook final : juce::LookAndFeel_V4
         {
+            static constexpr int phoneWidth = 42;
             void drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int width, int height,
                                 bool vertical, int start, int length, bool hover, bool down) override
             {
                 const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat();
-                const auto track = vertical ? bounds.withSizeKeepingCentre (12, bounds.getHeight())
+                const auto track = vertical ? bounds.withSizeKeepingCentre (width == phoneWidth ? 20.0f : 12.0f, bounds.getHeight())
                                             : bounds.withSizeKeepingCentre (bounds.getWidth(), 12);
                 g.setColour (Palette::app);
                 g.fillRoundedRectangle (track, 6);
@@ -368,7 +371,7 @@ namespace ksh::ui
             const bool phone = grid.layout.compactOnPhone;
             auto header = getLocalBounds().reduced (phone ? 8 : compact ? 4 : 16, compact ? 0 : 10)
                                           .removeFromTop (phone ? 50 : grid.layout.touchTracks && !compact ? Layout::touchTarget : 44);
-            for (auto* button : std::initializer_list<juce::Button*> { &select, &deselect, &undo, &redo, &recordLocks })
+            for (auto* button : std::initializer_list<juce::Button*> { &select, &deselect, &undo, &redo, &recordLocks, &rackKits })
                 button->getProperties().set ("toolbarArtworkHeight", phone ? Layout::compactHeaderHeight : 0);
             select.setBounds (header.removeFromLeft (94));
             if (deselect.isVisible())
@@ -382,6 +385,8 @@ namespace ksh::ui
             redo.setBounds (header.removeFromLeft (side - 1).withTrimmedLeft (-1));
             header.removeFromLeft (6);
             recordLocks.setBounds (header.removeFromLeft (compact ? 92 : 114));
+            header.removeFromLeft (6);
+            rackKits.setBounds (header.removeFromLeft (compact ? 72 : 88));
             const auto space = header.withTrimmedLeft (80).withTrimmedRight (64);
             const int width = std::clamp (space.getWidth(), 0, Layout::fullGridStart - Layout::loopEdgeSpace);
             master.setBounds (space.getRight() - width, space.getY(), width, space.getHeight());
@@ -647,6 +652,7 @@ namespace ksh::ui
         }
 
     public:
+        juce::TextButton rackKits { "Kits" };
         static SoundPanel* stripPanel (juce::Component& component)
         {
             if (auto* strip = dynamic_cast<Strip*> (&component)) return strip->panel.get();
@@ -754,6 +760,7 @@ namespace ksh::ui
             deselect.getProperties().set ("gridToolbarAction", true);
             recordLocks.getProperties().set ("gridToolbarAction", true);
             addAndMakeVisible (recordLocks);
+            addAndMakeVisible (rackKits);
             recordLocks.setTitle ("Record Mod");
             recordLocks.setTooltip ("While playing, turn a dial to overwrite its lane until release.");
             recordLocks.setClickingTogglesState (true);
@@ -1104,12 +1111,12 @@ namespace ksh::ui
             auto area = getLocalBounds().reduced (compact ? 4 : 16, compact ? 0 : 10);
             layoutHeader();
             area.removeFromTop (master.getHeight());
-            viewport.setScrollBarThickness (grid.layout.touchTracks && !compact ? Layout::touchTarget : 14);
+            const bool phone = grid.layout.compactOnPhone;
+            viewport.setScrollBarThickness (phone ? RackScrollLook::phoneWidth : grid.layout.touchTracks && !compact ? Layout::touchTarget : 14);
             viewport.setBounds (area.withTrimmedTop (compact ? 0 : 10));
             const int available = viewport.getWidth();
             const int scrollbar = viewport.getScrollBarThickness();
-            constexpr int minimumWidth = Strip::identitySize + 8 + 2 * 42 + 4 + 76 + SoundPanel::minimumSampleWidth + 10 * 42;
-            const bool phone = grid.layout.compactOnPhone;
+            const int minimumWidth = Strip::identitySize (phone) + Strip::endPadding (phone) + 2 * 42 + 4 + 76 + SoundPanel::minimumSampleWidth + 10 * 42;
             const int rows = phone ? 4 : count >= 9 && strips[synthRow].isVisible() ? 9 : 8;
             const int usable = viewport.getHeight() - (available - scrollbar < minimumWidth && count > rows ? scrollbar : 0);
             const int height = juce::jlimit (phone ? 60 : compact ? 82 : rows == 9 ? 64 : 72, 140, usable / rows);
@@ -1119,6 +1126,8 @@ namespace ksh::ui
             for (size_t i = 0; i < strips.size(); ++i)
             {
                 auto& strip = strips[grid.layout.reverseTracks ? strips.size() - 1 - i : i];
+                if (std::exchange (strip.phoneRow, phone) != phone)
+                    strip.resized();
                 if (strip.isVisible())
                     strip.setBounds (0, row++ * height, width, height);
             }

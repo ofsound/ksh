@@ -29,7 +29,7 @@ namespace ksh::ui
     };
 
     // Each group is one beat of sixteenths. X is the foundation, x and + are
-    // density layers, g is a ghost note, and a plays on the answering bar.
+    // density layers, g is a ghost note, s a soft hit, and a an answering-bar hit.
     inline constexpr std::array drumGrooves {
         DrumGroove { "Four on the Floor",
                      { "X... X... X... X...", ".... X... ...g X...", "x.X+ x.Xg x.X+ x.Xg",
@@ -48,7 +48,22 @@ namespace ksh::ui
                        ".... ..x. .... ..x.", "...x .... a... ..+.", ".... .+.x .... x..." },
                      { 4, 0.5, 0.5, 0.45f, 2, { 61, 39 } },
                      { DrumFill { 1, 0.5, 0.5, 0.37f, 4, { 0, 22, 45, 98 } },
-                       DrumFill { 5, 0.75, 0.5, 0.61f, 3, { 71, 31, 64 } } } }
+                       DrumFill { 5, 0.75, 0.5, 0.61f, 3, { 71, 31, 64 } } } },
+        // DrumComputer Ben 084, pattern 10. Hat rolls from patterns 9 and 11.
+        DrumGroove { "Rock",
+                     { "X.X. .x.. .... ..X.", ".... X... .... Xg.x", "x.X. x.X. x.Xg x.X.",
+                       ".... ..+. .a.. x..+", ".... .... x... ....", ".+.. .+.. .... ...a" },
+                     { 2, 0.5, 0.25, 0.45f, 4, { 127, 127, 127, 127 } },
+                     { DrumFill { 2, 0.5, 0.25, 0.37f, 4, { 127, 127, 127, 127 } },
+                       DrumFill { 2, 0.75, 0.25, 0.67f, 4, { 38, 38, 38, 38 } } } },
+        // DrumComputer Ben 081, pattern 12. Preserve the paired soft snare
+        // strokes and use pattern 15's percussion doubles for the turnaround.
+        DrumGroove { "Funk",
+                     { "X.X. .... .X.X ....", ".... X.ss X... X...", ".... .X.. .... ..Xx",
+                       "..+. ..x. ..x. g.+.", "...x +a.. .... x+..", "x+.. ...a +... .x.." },
+                     { 1, 2.5, 0.5, 0.45f, 4, { 56, 56, 58, 58 } },
+                     { DrumFill { 4, 0.75, 0.5, 0.37f, 4, { 118, 118, 115, 115 } },
+                       DrumFill { 1, 2.5, 0.5, 0.63f, 4, { 56, 56, 58, 58 } } } }
     };
 
     inline float drumPatternNoise (int channel, int step, int groove, int family, uint32_t seed)
@@ -156,7 +171,7 @@ namespace ksh::ui
                     if (!anchor && density < threshold + 0.18f * priority)
                         continue;
 
-                    const int target = anchor ? accent : ghost ? 27 : accent - (note == '+' ? 32 : 20);
+                    const int target = anchor ? accent : ghost ? 27 : note == 's' ? 57 : accent - (note == '+' ? 32 : 20);
                     const int velocity = juce::jlimit (12, 125, target + juce::roundToInt ((priority - 0.5f) * (8.0f + variation * 22.0f)));
                     auto& cell = track[static_cast<size_t> (step)];
                     if (!cell.enabled || velocity > cell.velocity)
@@ -283,7 +298,7 @@ namespace ksh::ui
     class PatternGenerator
     {
     public:
-        int trackLimit = 8;
+        int trackLimit = Constants::maxChannels;
         explicit PatternGenerator (EditorController& c) : controller (c) {}
         ~PatternGenerator() { cancelGesture(); }
         float getDensity() const { return density; }

@@ -78,17 +78,14 @@ namespace ksh::ui
                 window { "Window" }, devices { "Audio & MIDI" }, controls { "Help & Controls" };
 
     public:
-        Switch expanded { "Show 16 Tracks", "Include all tracks in the grid and Generate" },
-               visiblePads { "Show pads for visible tracks", "Follow the tracks on screen" },
+        Switch visiblePads { "Show pads for visible tracks", "Follow the tracks on screen" },
                reverse { "Reverse track order", "Place Track 1 at the bottom" }, values { "Show values", "Display numbers on steps" },
                lock { "Lock Scale", "Keep track assignments across projects" },
                channelColors { "Track colors", "Use a separate color for each track" },
                tall { "Tall Mode", "Fit all 16 tracks vertically" }, wide { "Wide Mode", "Show 32 steps across the grid" },
                zen { "Zen Mode", "Use the full screen" },
-               shortcuts { "Shift/Option shortcuts", "Hold Shift for Select or Option for Chance" },
-               wheel { "Flip scrollwheel direction", "Reverse wheel adjustments" },
                tips { "Show tooltips", "Show control hints in the footer" };
-        juce::TextButton close { "Done" }, openColors { "Open" }, saveColors { "Save As..." }, midi { "MIDI routing" },
+        juce::TextButton openColors { "Open" }, saveColors { "Save As..." }, midi { "MIDI routing" },
                          link { "Ableton Link" }, audio { "Audio/MIDI Settings" }, melodic { "Melodic" }, earlier { juce::String::fromUTF8 ("−") }, later { "+" };
         std::array<juce::TextButton, 5> quantize;
         ValueControl offset;
@@ -105,16 +102,15 @@ namespace ksh::ui
             for (auto* section : { &tracks, &recording, &controls, &colors, &window, &devices })
                 content.addAndMakeVisible (*section);
 
-            for (auto* item : { &expanded, &visiblePads, &reverse, &values, &lock }) tracks.addAndMakeVisible (*item);
+            for (auto* item : { &visiblePads, &reverse, &values, &lock }) tracks.addAndMakeVisible (*item);
             for (auto* item : { &tall, &wide, &zen }) window.addAndMakeVisible (*item);
-            for (auto* item : { &tips, &shortcuts, &wheel }) controls.addAndMakeVisible (*item);
+            controls.addAndMakeVisible (tips);
             const auto action = [] (juce::Component& parent, juce::TextButton& button, const juce::String& title)
             {
                 parent.addAndMakeVisible (button);
                 button.setTitle (title);
                 button.getProperties().set ("gridToolbarAction", true);
             };
-            action (*this, close, "Close settings");
             colors.addAndMakeVisible (channelColors);
             action (colors, openColors, "Open color scheme");
             action (colors, saveColors, "Save color scheme as");
@@ -185,13 +181,11 @@ namespace ksh::ui
         void paint (juce::Graphics& g) override
         {
             g.fillAll (Palette::shell);
-            text (g, "Settings", getLocalBounds().withHeight (84).toFloat(), 26, Palette::text, true);
         }
 
         void resized() override
         {
-            close.setBounds (getWidth() - 128, 10, 108, Layout::touchTarget);
-            viewport.setBounds (getLocalBounds().withTrimmedTop (84));
+            viewport.setBounds (getLocalBounds());
             layoutSections();
         }
 
@@ -199,7 +193,7 @@ namespace ksh::ui
         {
             if (viewport.getWidth() < 1) return;
             window.setVisible (tall.isVisible() || wide.isVisible() || zen.isVisible());
-            controls.setVisible (shortcuts.isVisible() || wheel.isVisible() || tips.isVisible());
+            controls.setVisible (tips.isVisible());
             devices.setVisible (link.isVisible() || midi.isVisible() || audio.isVisible() || melodic.isVisible());
             // Four groups fit a 2 x 2 layout. With more groups, keep the three
             // primary sections together and centre the remaining ones below.
@@ -207,13 +201,13 @@ namespace ksh::ui
             const int columns = extras == 1 ? 2 : 3;
             const int rows = extras == 0 ? 1 : 2;
             constexpr int gap = 20;
-            const int lines = rows == 1 ? 5 : 9;
+            const int lines = rows * 4;
             const int unit = juce::jlimit (Layout::touchTarget, 84, (viewport.getHeight() - rows * (72 + gap)) / lines);
             const int height = rows * (72 + gap) + lines * unit;
             const int width = viewport.getWidth() - (height > viewport.getHeight() ? viewport.getScrollBarThickness() : 0);
             content.setSize (width, juce::jmax (height, viewport.getHeight()));
             const int top = (content.getHeight() - height) / 2;
-            const int firstHeight = 72 + 5 * unit;
+            const int firstHeight = 72 + 4 * unit;
             int index = 0;
             for (auto* section : { &tracks, &recording, &controls, &colors, &window, &devices })
             {

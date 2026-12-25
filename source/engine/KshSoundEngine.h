@@ -111,7 +111,7 @@ private:
         void render (juce::AudioBuffer<float>&, int start, int frames, const TrackSound&, double rate, double bpm, Activity&, soundEffects::FilterScope&);
     };
     std::unique_ptr<Strip[]> strips;
-    std::array<std::vector<float>, 40> samples;
+    std::array<std::vector<float>, TrackSound::kitCount * TrackSound::kitSize> samples;
     double preparedSampleRate = 0.0;
 };
 } // namespace ksh

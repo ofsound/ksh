@@ -73,10 +73,10 @@ namespace ksh::ui
                     }
                 });
             }
-            void listBoxItemClicked (int row, const juce::MouseEvent&) override
+            void listBoxItemClicked (int row, const juce::MouseEvent& event) override
             {
                 owner.grabFocus();
-                if (!folders && juce::isPositiveAndBelow (row, getNumRows()) && owner.replay.isEnabled())
+                if (!folders && event.getNumberOfClicks() == 1 && juce::isPositiveAndBelow (row, getNumRows()) && owner.replay.isEnabled())
                     owner.audition();
             }
             void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override
@@ -597,7 +597,7 @@ namespace ksh::ui
             if (!controller.processor.setTrackSample (track, epoch, candidate, true)) { close(); return; }
             use.setEnabled (true);
             replay.setEnabled (true);
-            if (autoPlay.getToggleState() || !isVisible()) audition();
+            if (!commitWhenReady && isVisible() && autoPlay.getToggleState()) audition();
             repaint();
             if (commitWhenReady) accept();
         }

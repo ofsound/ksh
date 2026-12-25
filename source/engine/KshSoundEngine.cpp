@@ -10,52 +10,44 @@ namespace
 double decodeSample (size_t index, juce::AudioBuffer<float>& decoded)
 {
     static const std::array assets {
-        std::pair { BinaryData::kick027_wav, BinaryData::kick027_wavSize },
-        std::pair { BinaryData::kick040_wav, BinaryData::kick040_wavSize },
-        std::pair { BinaryData::kick110_wav, BinaryData::kick110_wavSize },
-        std::pair { BinaryData::kick185_wav, BinaryData::kick185_wavSize },
-        std::pair { BinaryData::kick186_wav, BinaryData::kick186_wavSize },
-        std::pair { BinaryData::kick226_wav, BinaryData::kick226_wavSize },
-        std::pair { BinaryData::kick267_wav, BinaryData::kick267_wavSize },
-        std::pair { BinaryData::kick269_wav, BinaryData::kick269_wavSize },
-        std::pair { BinaryData::kick311_wav, BinaryData::kick311_wavSize },
-        std::pair { BinaryData::kick323_wav, BinaryData::kick323_wavSize },
-        std::pair { BinaryData::snare023_wav, BinaryData::snare023_wavSize },
-        std::pair { BinaryData::snare032_wav, BinaryData::snare032_wavSize },
-        std::pair { BinaryData::snare134_wav, BinaryData::snare134_wavSize },
-        std::pair { BinaryData::snare177_wav, BinaryData::snare177_wavSize },
-        std::pair { BinaryData::snare188_wav, BinaryData::snare188_wavSize },
-        std::pair { BinaryData::snare217_wav, BinaryData::snare217_wavSize },
-        std::pair { BinaryData::snare285_wav, BinaryData::snare285_wavSize },
-        std::pair { BinaryData::snare369_wav, BinaryData::snare369_wavSize },
-        std::pair { BinaryData::snare410_wav, BinaryData::snare410_wavSize },
-        std::pair { BinaryData::snare415_wav, BinaryData::snare415_wavSize },
-        std::pair { BinaryData::hat008_wav, BinaryData::hat008_wavSize },
-        std::pair { BinaryData::hat011_wav, BinaryData::hat011_wavSize },
-        std::pair { BinaryData::hat013_wav, BinaryData::hat013_wavSize },
-        std::pair { BinaryData::hat014_wav, BinaryData::hat014_wavSize },
-        std::pair { BinaryData::hat024_wav, BinaryData::hat024_wavSize },
-        std::pair { BinaryData::hat033_wav, BinaryData::hat033_wavSize },
-        std::pair { BinaryData::hat053_wav, BinaryData::hat053_wavSize },
-        std::pair { BinaryData::hat060_wav, BinaryData::hat060_wavSize },
-        std::pair { BinaryData::hat086_wav, BinaryData::hat086_wavSize },
-        std::pair { BinaryData::hat088_wav, BinaryData::hat088_wavSize },
-        std::pair { BinaryData::fx005_wav, BinaryData::fx005_wavSize },
-        std::pair { BinaryData::fx006_wav, BinaryData::fx006_wavSize },
-        std::pair { BinaryData::fx011_wav, BinaryData::fx011_wavSize },
-        std::pair { BinaryData::fx027_wav, BinaryData::fx027_wavSize },
-        std::pair { BinaryData::fx064_wav, BinaryData::fx064_wavSize },
-        std::pair { BinaryData::fx175_wav, BinaryData::fx175_wavSize },
-        std::pair { BinaryData::fx205_wav, BinaryData::fx205_wavSize },
-        std::pair { BinaryData::fx240_wav, BinaryData::fx240_wavSize },
-        std::pair { BinaryData::fx249_wav, BinaryData::fx249_wavSize },
-        std::pair { BinaryData::fx250_wav, BinaryData::fx250_wavSize },
+        std::pair { BinaryData::A_aif, BinaryData::A_aifSize },
+        std::pair { BinaryData::A_1_aif, BinaryData::A_1_aifSize },
+        std::pair { BinaryData::A_2_aif, BinaryData::A_2_aifSize },
+        std::pair { BinaryData::A_3_aif, BinaryData::A_3_aifSize },
+        std::pair { BinaryData::A_4_aif, BinaryData::A_4_aifSize },
+        std::pair { BinaryData::A_5_aif, BinaryData::A_5_aifSize },
+        std::pair { BinaryData::A_6_aif, BinaryData::A_6_aifSize },
+        std::pair { BinaryData::A_7_aif, BinaryData::A_7_aifSize },
+        std::pair { BinaryData::B_aif, BinaryData::B_aifSize },
+        std::pair { BinaryData::B_1_aif, BinaryData::B_1_aifSize },
+        std::pair { BinaryData::B_2_aif, BinaryData::B_2_aifSize },
+        std::pair { BinaryData::B_3_aif, BinaryData::B_3_aifSize },
+        std::pair { BinaryData::B_4_aif, BinaryData::B_4_aifSize },
+        std::pair { BinaryData::B_5_aif, BinaryData::B_5_aifSize },
+        std::pair { BinaryData::B_6_aif, BinaryData::B_6_aifSize },
+        std::pair { BinaryData::B_7_aif, BinaryData::B_7_aifSize },
+        std::pair { BinaryData::C_aif, BinaryData::C_aifSize },
+        std::pair { BinaryData::C_1_aif, BinaryData::C_1_aifSize },
+        std::pair { BinaryData::C_2_aif, BinaryData::C_2_aifSize },
+        std::pair { BinaryData::C_3_aif, BinaryData::C_3_aifSize },
+        std::pair { BinaryData::C_4_aif, BinaryData::C_4_aifSize },
+        std::pair { BinaryData::C_5_aif, BinaryData::C_5_aifSize },
+        std::pair { BinaryData::C_6_aif, BinaryData::C_6_aifSize },
+        std::pair { BinaryData::C_7_aif, BinaryData::C_7_aifSize },
+        std::pair { BinaryData::D_aif, BinaryData::D_aifSize },
+        std::pair { BinaryData::D_1_aif, BinaryData::D_1_aifSize },
+        std::pair { BinaryData::D_2_aif, BinaryData::D_2_aifSize },
+        std::pair { BinaryData::D_3_aif, BinaryData::D_3_aifSize },
+        std::pair { BinaryData::D_4_aif, BinaryData::D_4_aifSize },
+        std::pair { BinaryData::D_5_aif, BinaryData::D_5_aifSize },
+        std::pair { BinaryData::D_6_aif, BinaryData::D_6_aifSize },
+        std::pair { BinaryData::D_7_aif, BinaryData::D_7_aifSize },
     };
-    static_assert (assets.size() == TrackSound::names.size() * 10);
-    juce::WavAudioFormat wav;
+    static_assert (assets.size() == TrackSound::kitCount * TrackSound::kitSize);
+    juce::AiffAudioFormat aiff;
     const auto [bytes, size] = assets[index];
     const std::unique_ptr<juce::AudioFormatReader> reader (
-        wav.createReaderFor (new juce::MemoryInputStream (bytes, static_cast<size_t> (size), false), true));
+        aiff.createReaderFor (new juce::MemoryInputStream (bytes, static_cast<size_t> (size), false), true));
     if (reader == nullptr || reader->lengthInSamples <= 0)
         return 0;
 
@@ -77,7 +69,7 @@ double decodeSample (size_t index, juce::AudioBuffer<float>& decoded)
 
 const SoundEngine::Waveform& SoundEngine::waveform (size_t index)
 {
-    static std::array<Waveform, TrackSound::names.size() * 10> cache;
+    static std::array<Waveform, TrackSound::kitCount * TrackSound::kitSize> cache;
     auto& preview = cache[index];
     if (preview.samples.empty())
     {
@@ -300,7 +292,7 @@ void SoundEngine::Block::triggerSound (int track, int sampleOffset, int velocity
     auto& strip = synth.strips[index];
     activity[index].noteOn = true;
     strip.module = sound.selected;
-    const auto& sample = synth.samples[static_cast<size_t> (sound.selected * 10 + sound.current().sampleIndex)];
+    const auto& sample = synth.samples[sound.factorySampleIndex()];
     // Latch rate and amplitude envelope per hit so overlapping rolls have independent tails.
     const auto& patch = sound.current();
     auto& hit = strip.hits[strip.next++ % strip.hits.size()];

@@ -888,7 +888,7 @@ namespace ksh::ui
     {
         const bool compact = getHeight() <= Layout::compactInspectorHeight;
         const auto content = getLocalBounds().reduced (compact ? 8 : 18, 0);
-        const int maxWidth = compact ? 474 : wideMode ? 704 : 662;
+        const int maxWidth = compact ? 572 : wideMode ? 860 : 812;
         const int buttonHeight = juce::jmin (content.getHeight(), compact ? 42 : Layout::touchTarget);
         const int captionSpace = compact ? 0 : Layout::toolbarCaptionSpace;
         const int buttonGap = compact ? 7 : wideMode ? 14 : 11;

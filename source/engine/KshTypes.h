@@ -318,8 +318,14 @@ struct TrackSound
     };
     static constexpr std::array divisions { "1/32", "1/16", "1/8 T", "1/8", "1/8 D", "1/4", "1/4 T" };
     static constexpr int lastDivision = static_cast<int> (divisions.size()) - 1;
+    static constexpr int kitCount = 4;
+    static constexpr int kitSize = 8;
+    static constexpr int fxModule = 3;
+    static constexpr int fxPerKit = kitSize - fxModule;
+    static constexpr int sampleCount (int type) { return type == fxModule ? kitCount * fxPerKit : kitCount; }
+    static constexpr int kitSample (int kit, int slot) { return slot < fxModule ? kit : kit * fxPerKit + slot - fxModule; }
     static constexpr std::array<Lane, 11> lanes {{
-        { sample, "Sample", 0, 9 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
+        { sample, "Sample", 0, kitCount * fxPerKit - 1 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
         { filter, "Filter", -100, 100 }, { drive, "Drive", 0, 100 }, { reverb, "Reverb", 0, 100 },
         { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 },
         { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, lastDivision }
@@ -366,6 +372,21 @@ struct TrackSound
     int room = 0, echo = 0, sync = 3, feedbackMode = 2, filterTimeIndex = 2, level = 80, balance = 0;
     int driveMode = 0, reverbMode = 0, filterMode = 0, slope = 0, resonanceAmount = 0;
     bool operator== (const TrackSound&) const = default;
+    size_t factorySampleIndex() const
+    {
+        const int number = current().sampleIndex;
+        const int kit = selected == fxModule ? number / fxPerKit : number;
+        const int slot = selected == fxModule ? fxModule + number % fxPerKit : selected;
+        return static_cast<size_t> (kit * kitSize + slot);
+    }
+
+    Lane laneFor (size_t index) const
+    {
+        auto lane = lanes[index];
+        if (lane.control == sample) lane.high = sampleCount (selected) - 1;
+        return lane;
+    }
+
     const Patch& current() const { return patches[static_cast<size_t> (selected)]; }
     const char* shortName() const
     {
@@ -409,7 +430,7 @@ struct TrackSound
         switch (control)
         {
             case module: selected = std::clamp (value, 0, 3); enabled = true; break;
-            case sample: patch.sampleIndex = std::clamp (value, 0, 9); break;
+            case sample: patch.sampleIndex = std::clamp (value, 0, sampleCount (selected) - 1); break;
             case fineTune: patch.cents = std::clamp (value, -100, 100); break;
             case tune: patch.semitones = std::clamp (value, -24, 24); break;
             case decay: patch.decayAmount = std::clamp (value, 0, 100); break;

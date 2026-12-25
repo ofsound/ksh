@@ -579,12 +579,11 @@ namespace ksh::ui
         styleMenuButton (colorPresets, phoneMenu::palette);
         styleMenuButton (cellDisplay, phoneMenu::values, "Show values");
         styleMenuButton (trackOrder, phoneMenu::tracks);
-        styleMenuButton (show16Tracks, phoneMenu::grid);
         styleMenuButton (lockScale, phoneMenu::lock);
         styleMenuButton (compactMutes, phoneMenu::grid);
         if (!usePhoneLayout)
             for (auto* button : { &gridMenu, &moduleButton, &melodicButton, &songMenu })
-                button->getProperties().remove ("menuGlyphInset");
+                button->getProperties().remove ("menuGlyphCentreX");
         moduleButton.getProperties().set ("icon", usePhoneLayout ? "modules" : "");
         songMenu.getProperties().set ("icon", usePhoneLayout ? "song" : "");
         melodicButton.getProperties().set ("icon", usePhoneLayout ? "melodic" : "");
@@ -610,8 +609,7 @@ namespace ksh::ui
         metronome.showSettings = usePhoneLayout ? std::function<void()>() : [this] { metronomeMenu (metronome); };
         metronome.setTooltip (usePhoneLayout ? "Toggle metronome" : "Right-click or hold for metronome settings");
         chanceLayer.setButtonText (usePhoneLayout ? "Prob" : "Chance");
-        const int defaultTracks = onPhone ? 12 : tabletPlugin ? 10 : uiPreferences->getBoolValue ("show16Tracks", controller.processor.usesStarterKit())
-                                                    ? Constants::maxChannels : Layout::defaultVisibleTracks;
+        const int defaultTracks = onPhone ? 12 : tabletPlugin ? 10 : Constants::maxChannels;
         preferredCompactTracks = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("compactTracks", defaultTracks));
         preferredCompactZoom = juce::jlimit (4, Constants::maxChannels, uiPreferences->getIntValue ("iphoneVisibleTracks", onPhone ? 6 : tabletPlugin ? 5 : 8));
         layout.compactVisibleTracks = preferredCompactZoom;
@@ -631,7 +629,8 @@ namespace ksh::ui
         setTempoOpen (false);
         setGridLengthOpen (false);
         preview.setCompact (compact, usePhoneLayout, onPhone);
-        muteModeButton.setTitle (compact ? "Exit Mute Mode" : "Mute Mode");
+        muteModeButton.setTitle (onPhone && layout.standalone ? "Mutes" : compact && !usePhoneLayout && !auv3 ? "Exit Mute Mode" : "Mute Mode");
+        muteModeButton.getProperties().set ("outlinedIcon", usePhoneLayout || (compact && auv3));
         velocityLayer.setButtonText (compact ? "Vel" : "Velocity");
         const std::array<juce::String, 6> compactLabels { "New", "Load", "Save", "Previous project", "Next project", "Save as" };
         const std::array<juce::String, 6> desktopLabels { "NEW", "LOAD", "SAVE", juce::String::fromUTF8 ("◀"), juce::String::fromUTF8 ("▶"), "SAVE AS" };
@@ -654,8 +653,8 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &show16Tracks, &lockScale, &compactMutes, &compactPads, &compactLink, &gridMenu, &moduleButton, &melodicButton, &songMenu, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
-                &closePanel, &deselect, &page, &duplicate, &modifierToggle, &channelNote, &trackPlayback, &loopStart, &loopLength, &colorPresets,
+                &lockScale, &compactMutes, &compactPads, &compactLink, &gridMenu, &moduleButton, &melodicButton, &songMenu, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &closePanel, &deselect, &page, &duplicate, &channelNote, &trackPlayback, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
             for (auto* control : compactOnly)
@@ -1320,7 +1319,8 @@ namespace ksh::ui
         const bool phoneChooser = !projectDialog && showingPhoneNoteChooser();
         const bool trackSettings = showingPhoneChannelSettings();
         auto& zoomSlot = !phone && moduleView.isVisible() ? moduleToggle : zoomSelection;
-        juce::TextButton& selectionSlot = grid.isMuteMode() ? muteModeButton : selectMode;
+        const bool dedicatedMutes = phone || controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
+        juce::TextButton& selectionSlot = grid.isMuteMode() && !dedicatedMutes ? muteModeButton : selectMode;
         const bool gridHeader = projectDialog || phoneChooser || trackSettings || panel == Panel::none || panel == Panel::generate;
         const bool patternOpen = !projectDialog && phonePatternPanel();
         const bool menuOpen = !projectDialog && phone && !patternOpen && panel >= Panel::project && panel <= Panel::midi;
@@ -1368,7 +1368,7 @@ namespace ksh::ui
             };
             // AUv3 supplies its own transport. Use the spare space only if all groups fit.
             const int navigationX = gridAreaWidth - patternWidth - groupGap - menuWidth;
-            const int performanceWidth = 2 * buttonWidth + groupGap;
+            const int performanceWidth = 2 * buttonWidth + groupGap + (dedicatedMutes ? buttonWidth + groupGap : 0);
             const int editWidth = 46 + 54 + 54 + buttonWidth + groupGap + 76 + groupGap + 34 + (railWidth ? 0 : 50 + groupGap);
             const bool fitsGenerate = groupedHeader && !standalone && navigationX >= editWidth + performanceWidth + buttonWidth + 4 * groupGap;
             const HeaderControl header[] {
@@ -1384,6 +1384,7 @@ namespace ksh::ui
                 { generate, fitsGenerate ? buttonWidth : 0 },
                 { jamButton, standalone ? buttonWidth : 0 },
                 { showPads, buttonWidth },
+                { muteModeButton, dedicatedMutes ? buttonWidth : 0 },
                 { record, buttonWidth },
                 { tempoButton, standalone ? 54 : 0 },
                 { transport, standalone ? buttonWidth : 0 },
@@ -1479,7 +1480,9 @@ namespace ksh::ui
                     place (controls, w - 74, toolbarY, 68, toolbarHeight);
                     place (record, w - 110, toolbarY, 32, toolbarHeight);
                     place (showPads, w - 146, toolbarY, 32, toolbarHeight);
-                    place (generate, showPads.getX() - 78, toolbarY, 74, toolbarHeight);
+                    if (dedicatedMutes)
+                        place (muteModeButton, showPads.getX() - 36, toolbarY, 32, toolbarHeight);
+                    place (generate, (dedicatedMutes ? muteModeButton : showPads).getX() - 78, toolbarY, 74, toolbarHeight);
                 }
             }
             if (!layout.compactGridZen && !projectDialog && showingCompactPadPreview())
@@ -1613,9 +1616,10 @@ namespace ksh::ui
         {
             case Panel::project:
                 place (projectHeader, 24, 108, w - 48, 44);
-                for (int i = 0; i < 3; ++i)
-                    place (projectButtons[static_cast<size_t> (i)], 24 + i * 134, 180, 124, 48);
-                place (projectButtons[5], 426, 180, 124, 48);
+                place (projectButtons[1], 24, 180, 124, 48);
+                place (projectButtons[0], 158, 180, 124, 48);
+                place (projectButtons[5], 292, 180, 124, 48);
+                place (projectButtons[2], 426, 180, 124, 48);
                 place (projectButtons[3], 24, 256, 172, 44);
                 place (projectButtons[4], 206, 256, 172, 44);
                 break;
@@ -1639,8 +1643,6 @@ namespace ksh::ui
                 place (cellDisplay, 212, 130, 168, 48);
                 place (trackOrder, 396, 130, 168, 48);
                 place (compactAccent, 580, 130, 206, 48);
-                if (!layout.usesTouchInspector())
-                    place (modifierToggle, 28, 224, 208, 44);
                 place (compactTracks, 255, 224, 150, 44);
                 place (trackZoom, 418, 224, 150, 44);
                 place (lockScale, 580, 224, 180, 44);
@@ -1710,7 +1712,7 @@ namespace ksh::ui
             for (int i = 0; i < count; ++i)
             {
                 auto& button = *buttons[static_cast<size_t> (i)];
-                button.getProperties().set ("menuGlyphInset", static_cast<float> (modes.getRight() - controls.getRight()) + 0.5f);
+                button.getProperties().set ("menuGlyphCentreX", controls.getBounds().toFloat().getCentreX() - static_cast<float> (modes.getX()));
                 place (button, modes.removeFromTop (height));
                 modes.removeFromTop (6);
             }
@@ -1734,8 +1736,8 @@ namespace ksh::ui
                 place (projectHeader, leftControls.withHeight (68));
                 placeLine (leftControls.withTrimmedTop (82).withHeight (buttonHeight),
                      { &projectButtons[3], &projectButtons[4] });
-                placeLine (rightControls.withHeight (buttonHeight), { &projectButtons[0], &projectButtons[1] });
-                placeLine (rightControls.withTrimmedTop (lineStride).withHeight (buttonHeight), { &projectButtons[2], &projectButtons[5] });
+                placeLine (rightControls.withHeight (buttonHeight), { &projectButtons[1], &projectButtons[0] });
+                placeLine (rightControls.withTrimmedTop (lineStride).withHeight (buttonHeight), { &projectButtons[5], &projectButtons[2] });
                 break;
             case Panel::pattern:
             {

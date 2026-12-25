@@ -81,7 +81,7 @@ namespace ksh::ui
                 && (layout.standalone || wrapper == juce::AudioProcessor::wrapperType_AudioUnit
                     || wrapper == juce::AudioProcessor::wrapperType_VST3);
         }
-        bool tallModeAvailable() const { return windowModesAvailable() && layout.trackLimit == Constants::maxChannels; }
+        bool tallModeAvailable() const { return windowModesAvailable(); }
        #endif
         struct Theme
         {
@@ -104,16 +104,13 @@ namespace ksh::ui
         uint64_t colorPresetRequest = 0;
         FooterHelp footerHelp { *this };
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
-        juce::TextButton flipScrollwheel { "Flip scrollwheel direction" };
         juce::TextButton compactPads { "Visible pads" }, compactLink { "Ableton Link" };
-        bool visiblePadsOnly = false;
-        juce::TextButton show16Tracks { "Show 16 Tracks" };
+        bool visiblePadsOnly = true;
         juce::TextButton lockScale { "Lock Scale" };
         juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, gridMenu { "Grid" }, songMenu { "Song" }, compactMutes { "Mute Mode" };
         const std::array<juce::TextButton*, 4> viewButtons { &gridToggle, &moduleToggle, &melodicToggle, &songToggle };
         void syncViewButtons();
         juce::TextButton moduleButton { "Sound modules" };
-        juce::TextButton modifierToggle { "Shift/Option shortcuts" };
         juce::TextButton midiOutput { "MIDI Output" };
         juce::TextButton settings;
         juce::TextButton zoomSelection;
@@ -156,7 +153,7 @@ namespace ksh::ui
             NativeEditor& editor;
             bool justExitedZen = false;
         } trackScroll { *this };
-        int preferredCompactTracks = 8, preferredCompactZoom = 8;
+        int preferredCompactTracks = Constants::maxChannels, preferredCompactZoom = Layout::defaultVisibleTracks;
         int firstTrackBeforeTallMode = 0;
        #if JUCE_MAC
         std::pair<int, int> stepRangeBeforeWideMode {};
@@ -237,6 +234,7 @@ namespace ksh::ui
         std::optional<int> heldJamStopKey;
         juce::Component::SafePointer<juce::Component> jamKeyComponent;
         bool restoreJamTextInput = false;
+        void parentHierarchyChanged() override;
         void globalFocusChanged (juce::Component*) override;
         bool keyPressed (const juce::KeyPress&, juce::Component*) override;
         bool keyStateChanged (bool, juce::Component*) override;
@@ -372,7 +370,6 @@ namespace ksh::ui
         void setupSettingsView();
         void syncSettingsView();
         void showSettingsView (bool);
-        void toggleKeyboardModifiers();
         void swingMenu();
         void updateSwingScale();
         void recordingMenu();

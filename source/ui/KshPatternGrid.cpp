@@ -569,6 +569,14 @@ namespace ksh::ui
                 if (!hasActiveGesture() && !controller.editing() && controller.source() >= 0)
                     showLockMenu (ch);
             };
+            r.laneMenu.pressed = [this, &r] (const juce::MouseEvent& e)
+            {
+                if (!r.laneMenu.isEnabled() || choicePanel.isVisible()) return;
+                r.laneMenu.onClick();
+                choicePanel.trackPress (e);
+            };
+            r.laneMenu.dragged = [this] (const juce::MouseEvent& e) { choicePanel.trackChoice (e, false); };
+            r.laneMenu.released = [this] (const juce::MouseEvent& e) { choicePanel.trackChoice (e, true); };
             addChildComponent (r.draw);
             r.draw.setTitle ("Draw velocity track " + juce::String (ch + 1));
             r.draw.setTooltip ("Draw velocity");
@@ -1525,6 +1533,11 @@ namespace ksh::ui
         layout.channels = juce::jmin (p.channelCount, layout.trackLimit);
         layout.steps = p.stepCount;
         const bool patternChanged = displayedSource != controller.source() || displayedEpoch != controller.state.documentEpoch;
+        if (patternChanged)
+        {
+            recentDrumLanes = {};
+            recentMelodicLane = 0;
+        }
         const auto& selectedLock = controller.lockSelection;
         if (selectedLock.channel >= 0 && (patternChanged || muteMode || controller.selected.any()
             || selectedLock.channel >= layout.channels || lockLanes[static_cast<size_t> (selectedLock.channel)] != selectedLock.lane + 1
@@ -2336,7 +2349,11 @@ namespace ksh::ui
         if (hasActiveGesture() || controller.editing() || muteMode || controller.source() < 0
             || !juce::isPositiveAndBelow (ch, layout.channels) || lane <= 0) return;
         showSoundLane (ch, lane);
-        if (lockLanes[static_cast<size_t> (ch)] == lane) beginVelocityDrawing (ch);
+        if (lockLanes[static_cast<size_t> (ch)] == lane)
+        {
+            (hasMelodicMod (ch) ? recentMelodicLane : recentDrumLanes[static_cast<size_t> (ch)]) = lane;
+            beginVelocityDrawing (ch);
+        }
     }
 
     void PatternGrid::showSoundLane (int channel, int lane)
@@ -2386,7 +2403,6 @@ namespace ksh::ui
     void PatternGrid::showLockMenu (int ch)
     {
         const auto idx = static_cast<size_t> (ch);
-        const int currentLane = lockLanes[idx];
         auto& button = tracks[idx].laneMenu;
         const auto& state = controller.state.playback;
         const bool synth = !state.channels[idx].sound.enabled;
@@ -2396,6 +2412,8 @@ namespace ksh::ui
                            synth ? Palette::accent : button.findColour (juce::TextButton::textColourOnId));
         const auto src = static_cast<size_t> (controller.source());
         const auto& row = state.sources[src][idx];
+        const int recentLane = synth ? recentMelodicLane : recentDrumLanes[idx];
+        int clearLane = 0;
         // Group the synth macros together without moving the stored lane IDs.
         constexpr std::array<size_t, MelodicRack::lanes.size()> synthOrder {
             1, 0, 11, 7,       // Material, Tone, Motion, Width
@@ -2410,43 +2428,40 @@ namespace ksh::ui
             const bool used = synth ? std::ranges::any_of (state.sourceSettings[src].melodicLocks, [i] (const auto& locks) { return locks[i] != 0; })
                                     : std::ranges::any_of (row, [i] (const Cell& cell) { return cell.soundLocks[i] != 0; });
             const int id = static_cast<int> (i + 1);
-            choicePanel.add (id, lanes[i].label, currentLane == id, used);
+            if (used && id == recentLane) clearLane = id;
+            choicePanel.add (id, lanes[i].label, false, used);
         }
-        if (!currentLane || layout.phoneTrackControls) choicePanel.add (23, "Clear track");
-        if (currentLane) choicePanel.add (22, "Clear lane");
+        choicePanel.add (23, "Clear track");
+        if (clearLane) choicePanel.add (22, "Clear " + juce::String (lanes[static_cast<size_t> (clearLane - 1)].label));
         if (layout.phoneTrackControls) choicePanel.add (25, "Loop / Play");
-        else if (currentLane) choicePanel.add (21, "Draw " + juce::String (lanes[static_cast<size_t> (currentLane - 1)].label));
-        choicePanel.add (20, "Steps", currentLane == 0);
         choicePanel.open (button, button.getLocalBounds(), 4, static_cast<int> ((lanes.size() + 3) / 4),
-            [this, ch, idx, synth, currentLane, epoch = controller.state.documentEpoch, source = controller.source()](int id)
+            [this, ch, idx, synth, clearLane, epoch = controller.state.documentEpoch, source = controller.source()](int id)
             {
                 if (!id || epoch != controller.state.documentEpoch || source != controller.source() || muteMode || controller.editing()
                     || controller.state.playback.channels[idx].sound.enabled == synth
-                    || lockLanes[idx] != currentLane || (synth && !hasMelodicMod (ch))) return;
-                if (id == 21 && currentLane) return beginVelocityDrawing (ch);
+                    || lockLanes[idx] != 0 || (synth && !hasMelodicMod (ch))) return;
                 if (id == 25 && openTrackPlayback) return openTrackPlayback (ch);
                 if (id == 23) return controller.clearTrack (ch);
-                if (id == 22 && currentLane)
+                if (id == 22 && clearLane)
                 {
                     if (synth)
                     {
                         auto erase = nlohmann::json::array();
                         for (int step = 0; step < Constants::maxSteps; ++step)
-                            erase.push_back ({ source, step, currentLane - 1, 0 });
+                            erase.push_back ({ source, step, clearLane - 1, 0 });
                         return controller.command ("melodic_locks", erase, "Clear Melodic Mod lane");
                     }
                     controller.begin ("Clear Mod");
                     for (int step = 0; step < Constants::maxSteps; ++step)
                     {
                         auto cell = controller.cell ({ ch, step });
-                        cell.soundLocks.write (static_cast<size_t> (currentLane - 1), 0);
+                        cell.soundLocks.write (static_cast<size_t> (clearLane - 1), 0);
                         controller.editCell ({ ch, step }, cell);
                     }
                     controller.commit();
                 }
                 else
                 {
-                    if (id == 20) return showSoundLane (ch, 0);
                     if (hasActiveGesture()) return;
                     openSoundDrawing (ch, id);
                     return;
@@ -2461,7 +2476,7 @@ namespace ksh::ui
         const auto laneIndex = static_cast<size_t> (lockLanes[static_cast<size_t> (ch)] - 1);
         const auto& state = controller.state.playback;
         const bool synth = !state.channels[static_cast<size_t> (ch)].sound.enabled;
-        const auto& lane = MelodicRack::lanesFor (synth)[laneIndex];
+        const auto lane = synth ? MelodicRack::lanes[laneIndex] : state.channels[static_cast<size_t> (ch)].sound.laneFor (laneIndex);
         const auto colour = synth ? Palette::accent : Palette::channel (ch, controller.drumColors);
         g.setColour (gridBackdropColour());
         g.fillRect (area);
@@ -2499,7 +2514,7 @@ namespace ksh::ui
             const auto& locks = synth ? state.sourceSettings[static_cast<size_t> (controller.source())].melodicLocks[static_cast<size_t> (step)] : cell.soundLocks;
             if (const auto code = locks[laneIndex])
             {
-                const int value = lane.decode (code);
+                const int value = std::min (lane.high, lane.decode (code));
                 const float fraction = static_cast<float> (value - lane.low) / static_cast<float> (lane.high - lane.low);
                 const auto bar = box.withTop (box.getBottom() - 3 - fraction * (box.getHeight() - 3));
                 g.setColour (colour.withAlpha (0.55f));
@@ -2520,7 +2535,7 @@ namespace ksh::ui
         const auto& selection = controller.lockSelection;
         const auto point = [&] (int step, int code)
         {
-            const float fraction = static_cast<float> (code - 1) / static_cast<float> (lane.high - lane.low);
+            const float fraction = static_cast<float> (std::min (lane.high - lane.low, code - 1)) / static_cast<float> (lane.high - lane.low);
             return juce::Point<float> { layout.cell ({ ch, step }).getX() + 1, area.getBottom() - 5 - fraction * (area.getHeight() - 7) };
         };
         const bool reverse = !synth && state.sourceSettings[static_cast<size_t> (controller.source())].playbackModes[static_cast<size_t> (ch)] == PlaybackMode::reverse;
@@ -2567,7 +2582,7 @@ namespace ksh::ui
         auto& selection = controller.lockSelection;
         if (!controller.editing() || selection.channel != anchor.channel || selection.lane < 0) return;
         const auto index = static_cast<size_t> (selection.lane);
-        const auto& lane = MelodicRack::lanesFor (selection.melodic)[index];
+        const auto lane = selection.melodic ? MelodicRack::lanes[index] : controller.state.playback.channels[static_cast<size_t> (anchor.channel)].sound.laneFor (index);
         const auto area = layout.cell (anchor);
         const auto value = [&] (float y)
         {
@@ -2617,7 +2632,7 @@ namespace ksh::ui
         const auto index = static_cast<size_t> (id - 1);
         const auto& state = controller.state.playback;
         const bool synth = !state.channels[static_cast<size_t> (ch)].sound.enabled;
-        const auto& lane = MelodicRack::lanesFor (synth)[index];
+        const auto lane = synth ? MelodicRack::lanes[index] : state.channels[static_cast<size_t> (ch)].sound.laneFor (index);
         const auto loop = synth ? LoopRange { 0, state.stepCount } : controller.loop (ch);
         auto edits = nlohmann::json::array();
         for (int step = loop.loopStart; step < loop.loopStart + loop.loopLength; ++step)
@@ -2731,9 +2746,10 @@ namespace ksh::ui
         const auto loop = controller.loop (anchor.channel);
         const float scale = 1.0f / juce::jmax (1.0f, getTransform().mat00);
         const auto& row = tracks[static_cast<size_t> (anchor.channel)];
-        const auto header = row.label.getBounds().getUnion (row.mute.getBounds()).toFloat().reduced (1);
+        const auto header = row.label.getBounds().getUnion (row.mute.getBounds()).toFloat().reduced (1)
+                                .withRight (static_cast<float> (row.mute.getRight()) + 4.0f);
         g.setColour (Palette::shell.withAlpha (0.85f));
-        g.fillRect (getLocalBounds().toFloat().withTop (layout.cellsY()).withLeft (zoomEditing ? 0.0f : header.getRight() + 2));
+        g.fillRect (getLocalBounds().toFloat().withTop (layout.cellsY()).withLeft (zoomEditing ? 0.0f : static_cast<float> (row.mute.getRight() + 1)));
         g.setColour (Palette::shell);
         g.fillRoundedRectangle (track.expanded (4 * scale), 6 * scale);
         g.setColour (accent);
@@ -2749,6 +2765,10 @@ namespace ksh::ui
 
         if (lockLanes[static_cast<size_t> (anchor.channel)])
         {
+            const auto soloBounds = modSoloBounds();
+            const bool soloed = controller.soloedChannels().test (static_cast<size_t> (anchor.channel));
+            LookAndFeel::paintToolbarSegment (g, soloBounds.reduced (0.5f), true, true, false, soloed, accent);
+            text (g, "S", soloBounds, 18, soloed ? accent : Palette::text, true);
             const auto lanes = MelodicRack::lanesFor (hasMelodicMod (anchor.channel));
             for (int i = 0; ; ++i)
             {
@@ -3281,6 +3301,18 @@ namespace ksh::ui
         }
         if (drag == Drag::velocityDraw)
         {
+            if (!popup && e.mods.isLeftButtonDown() && modSoloBounds().contains (e.position))
+            {
+                const int ch = anchor.channel;
+                const int lane = lockLanes[static_cast<size_t> (ch)];
+                const bool extend = controller.useHeldSelect() || controller.shiftDown (e.mods);
+                gesturePointer.reset();
+                // Keep the solo change separate from the drawing transaction in undo history.
+                finishVelocityDrawing();
+                controller.toggleSolo (ch, extend);
+                openSoundDrawing (ch, lane);
+                return;
+            }
             for (int i = 0; ; ++i)
             {
                 const auto button = modButtonBounds (i);
@@ -3298,7 +3330,7 @@ namespace ksh::ui
                 return;
             }
             mouseMove (e);
-            if (!zoomEditing && !popup && e.mods.isLeftButtonDown() && e.position.x < layout.gridLeft())
+            if (!lockLanes[static_cast<size_t> (anchor.channel)] && !zoomEditing && !popup && e.mods.isLeftButtonDown() && e.position.x < layout.gridLeft())
             {
                 const int channel = layout.channelAtY (e.position.y);
                 if (channel >= 0 && channel != anchor.channel && layout.channelVisible (channel)
@@ -3831,6 +3863,7 @@ namespace ksh::ui
     {
         if (drag != Drag::velocityDraw)
             return;
+        lockLanes[static_cast<size_t> (anchor.channel)] = 0;
         drag = Drag::none;
         sync();
         velocityDrawPoint.reset();
@@ -3854,10 +3887,20 @@ namespace ksh::ui
         {
             const int rows = visible.getWidth() < (hasMelodicMod (anchor.channel) ? 1140 : 820) ? 2 : 1;
             const float footer = std::min (visible.getHeight() * 0.37f, rows * 46.0f + 8);
-            const float h = std::min (height, visible.getHeight() - footer - 8);
-            return visible.withHeight (h).translated (0, std::max (6.0f, (visible.getHeight() - h - footer) / 2));
+            const float top = std::min (52.0f, visible.getHeight() * 0.28f);
+            const float h = std::min (height, visible.getHeight() - footer - top);
+            return visible.withHeight (h).translated (0, std::max (top, (visible.getHeight() - h - footer) / 2));
         }
         return visible.withSizeKeepingCentre (visible.getWidth(), height);
+    }
+
+    juce::Rectangle<float> PatternGrid::modSoloBounds() const
+    {
+        if (drag != Drag::velocityDraw || !lockLanes[static_cast<size_t> (anchor.channel)]) return {};
+        const auto graph = velocityDrawingBounds();
+        const float top = viewport ? std::max (layout.cellsY(), getLocalArea (viewport, viewport->getLocalBounds().toFloat()).getY()) : layout.cellsY();
+        const float side = std::clamp (graph.getY() - top - 10.0f, 1.0f, 42.0f);
+        return { graph.getRight() - side, graph.getY() - 8.0f - side, side, side };
     }
 
     juce::Rectangle<float> PatternGrid::modButtonBounds (int index) const
@@ -4448,6 +4491,7 @@ namespace ksh::ui
     void PatternGrid::cancelGesture()
     {
         const bool drawing = drag == Drag::velocityDraw;
+        if (drawing) lockLanes[static_cast<size_t> (anchor.channel)] = 0;
         if (const auto sweep = std::exchange (liveSweep, std::nullopt))
             publishMix (sweep->source, sweep->before);
         muteGesture.reset();

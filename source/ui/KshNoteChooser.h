@@ -549,7 +549,7 @@ namespace ksh::ui
                 const bool end = !leftSegment && !isConnectedOnRight();
                 face.addRoundedRectangle (0.5f, 0.5f, bounds.getWidth() - 1, bounds.getHeight() - 1,
                                           5, 5, leftSegment, end, leftSegment, end);
-                g.setColour (accent.withAlpha (active ? 0.19f : lit ? 0.10f : 0.04f));
+                g.setColour (Palette::controls.app.withAlpha (1.0f).overlaidWith (accent.withAlpha (active ? 0.19f : lit ? 0.10f : 0.04f)));
                 g.fillPath (face);
                 g.setColour (accent.withAlpha (active || lit ? 0.8f : 0.32f));
                 g.strokePath (face, juce::PathStrokeType (1));

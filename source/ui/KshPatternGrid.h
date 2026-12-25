@@ -57,6 +57,7 @@ namespace ksh::ui
         bool drawCanFollow() const { return drag == Drag::velocityDraw && !gesturePointer && !velocityDrawPoint; }
         std::function<void (int)> openTrackPlayback;
         void openSoundDrawing (int channel, int lane);
+        juce::Rectangle<float> modSoloBounds() const;
         juce::Rectangle<float> modButtonBounds (int index) const;
         void showSoundLane (int channel, int lane);
         juce::Rectangle<float> velocityDrawingBounds() const;
@@ -153,7 +154,7 @@ namespace ksh::ui
         std::array<AccessibleCell, Constants::cellsPerPattern> accessibleCells;
         struct Track
         {
-            struct DrawButton final : juce::TextButton
+            struct DrawButton final : GestureButton
             {
                 bool lanePicker = false, hasLocks = false;
                 void paintButton (juce::Graphics& g, bool hover, bool down) override
@@ -282,6 +283,8 @@ namespace ksh::ui
         std::optional<juce::Point<float>> velocityDrawPoint;
         bool velocityDrawTouchTap = false;
         std::array<int, Constants::maxChannels> lockLanes {}; // One-based, zero shows steps.
+        std::array<int, Constants::maxChannels> recentDrumLanes {};
+        int recentMelodicLane = 0;
         bool eraseLocks = false, selectLocks = false, pendingLockDrag = false;
         bool hasMelodicMod (int channel) const;
         std::array<size_t, Constants::maxChannels> tuneScales {};

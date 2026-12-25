@@ -157,9 +157,8 @@ void assignStarterKit (ksh::KickSnareHatEngine& engine, int bankSize)
     for (int track = 0; track < bankSize; ++track)
     {
         engine.setChannelNote (track + bankSize, minorPentatonic[static_cast<size_t> (track)]);
-        engine.setChannelSound (track, ksh::TrackSound::module, std::min (track, 3));
-        if (track >= 3)
-            engine.setChannelSound (track, ksh::TrackSound::sample, track - 3);
+        engine.setChannelSound (track, ksh::TrackSound::module, std::min (track, ksh::TrackSound::fxModule));
+        engine.setChannelSound (track, ksh::TrackSound::sample, ksh::TrackSound::kitSample (0, track));
     }
 }
 

@@ -2271,6 +2271,9 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     {
         set (1, S::module, module);
         set (2, S::module, module);
+        set (2, S::pan, 100);
+        set (2, S::sample, 0);
+        set (1, S::sample, 0);
         for (int track : { 1, 2 })
             set (track, S::drive, 100);
         processor.prepareToPlay (48000, frames);
@@ -2283,25 +2286,32 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
         processor.processBlock (audio, midi);
         for (int track : { 1, 2 })
             set (track, S::drive, 0);
-        for (int sample = 0; sample < 10; ++sample)
+        const int endSlot = module == 3 ? S::kitSize : module + 1;
+        for (int sample = 0; sample < S::kitCount; ++sample)
         {
-            CAPTURE (module, sample);
-            processor.prepareToPlay (48000, frames);
-            set (1, S::sample, sample);
-            REQUIRE (processor.auditionTrackFromUi (0));
-            midi.clear();
-            processor.processBlock (audio, midi);
-            CHECK (countNoteOns (midi) == 0);
-            // A live audition can start on the final frame of the first callback.
-            auto peak = audio.getMagnitude (0, 0, frames);
-            CHECK (audio.getMagnitude (1, 0, frames) == 0.0f);
-            midi.clear();
-            processor.processBlock (audio, midi);
-            CHECK (countNoteOns (midi) == 0);
-            CHECK (std::max (peak, audio.getMagnitude (0, 0, frames)) > 0.001f);
-            CHECK (audio.getMagnitude (1, 0, frames) == 0.0f);
+            for (int slot = module; slot < endSlot; ++slot)
+            {
+                CAPTURE (module, sample, slot);
+                processor.prepareToPlay (48000, frames);
+                set (slot + 1, S::module, module);
+                set (slot + 1, S::pan, -100);
+                set (slot + 1, S::sample, S::kitSample (sample, slot));
+                REQUIRE (processor.auditionTrackFromUi (slot));
+                midi.clear();
+                processor.processBlock (audio, midi);
+                CHECK (countNoteOns (midi) == 0);
+                // A live audition can start on the final frame of the first callback.
+                auto peak = audio.getMagnitude (0, 0, frames);
+                CHECK (audio.getMagnitude (1, 0, frames) == 0.0f);
+                midi.clear();
+                processor.processBlock (audio, midi);
+                CHECK (countNoteOns (midi) == 0);
+                CHECK (std::max (peak, audio.getMagnitude (0, 0, frames)) > 0.001f);
+                CHECK (audio.getMagnitude (1, 0, frames) == 0.0f);
+            }
         }
     }
+    set (1, S::sample, 19); // Any FX track can load the final sound in kit D.
     set (1, S::tune, -12);
     set (1, S::decay, 37);
     set (1, S::filter, -40);
@@ -2330,7 +2340,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK_FALSE (restored.sound.enabled);
     CHECK (restored.sound.selected == 1);
     CHECK (restored.sound.current().sampleIndex == 2);
-    CHECK (restored.sound.patches[3] == S::Patch { 9, -40, 15, -12, 37, -67 });
+    CHECK (restored.sound.patches[3] == S::Patch { 19, -40, 15, -12, 37, -67 });
     CHECK (restored.sound.room == 33);
     CHECK (restored.sound.reverbMode == 2);
     CHECK (restored.sound.filterMode == 5);

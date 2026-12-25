@@ -1,48 +1,16 @@
 # Native fonts, vector branding and sound module samples.
+set(KSH_FACTORY_SAMPLES)
+foreach(kit IN ITEMS A B C D)
+    list(APPEND KSH_FACTORY_SAMPLES "${CMAKE_CURRENT_SOURCE_DIR}/4 Kits for Beta/${kit}.aif")
+    foreach(slot RANGE 1 7)
+        list(APPEND KSH_FACTORY_SAMPLES "${CMAKE_CURRENT_SOURCE_DIR}/4 Kits for Beta/${kit}_${slot}.aif")
+    endforeach()
+endforeach()
 juce_add_binary_data(Assets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/branding/KshWordmark.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/GantariRegular.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/GantariSemibold.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/GantariExtrabold.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/OFL.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-027.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-040.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-110.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-185.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-186.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-226.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-267.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-269.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-311.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/kick-323.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-023.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-032.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-134.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-177.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-188.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-217.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-285.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-369.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-410.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/snare-415.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-008.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-011.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-013.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-014.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-024.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-033.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-053.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-060.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-086.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/hat-088.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-005.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-006.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-011.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-027.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-064.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-175.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-205.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-240.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-249.wav"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/modules/fx-250.wav")
+    ${KSH_FACTORY_SAMPLES})
 set_target_properties(Assets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)

@@ -8,14 +8,14 @@ namespace ksh::ui
     {
         struct Choice final : juce::TextButton
         {
-            bool marked = false;
+            bool marked = false, tracking = false;
             juce::Colour accent;
 
             void paintButton (juce::Graphics& g, bool hover, bool down) override
             {
                 const auto face = getLocalBounds().toFloat().reduced (2);
                 const bool active = getToggleState();
-                const bool lit = hover || down || hasKeyboardFocus (false);
+                const bool lit = tracking || hover || down || hasKeyboardFocus (false);
                 g.setColour (active ? accent : lit ? Palette::controls.raised : Palette::controls.surface);
                 g.fillRoundedRectangle (face, 5);
                 g.setColour (lit ? accent : Palette::controls.border.withAlpha (0.5f));
@@ -31,6 +31,8 @@ namespace ksh::ui
         };
 
         juce::OwnedArray<Choice> choices;
+        juce::Component::SafePointer<juce::Component> opener;
+        std::optional<juce::MouseInputSource> pointer;
         juce::Rectangle<int> body, anchor;
         juce::Colour accent;
         int divider = 0;
@@ -110,8 +112,45 @@ namespace ksh::ui
             repaint();
         }
 
+        // JUCE normally blocks drag and release on the opener once a modal is shown.
+        bool canModalEventBeSentToComponent (const juce::Component* target) override
+        {
+            return opener != nullptr && target == opener.getComponent();
+        }
+
+        void trackPress (const juce::MouseEvent& e)
+        {
+            if (!isVisible()) return;
+            opener = e.eventComponent;
+            pointer = e.source;
+        }
+
+        void trackChoice (const juce::MouseEvent& e, bool release)
+        {
+            if (!pointer || *pointer != e.source || e.eventComponent != opener.getComponent()) return;
+            const auto point = e.getEventRelativeTo (this).getPosition();
+            Choice* hit = nullptr;
+            for (auto* choice : choices)
+            {
+                const bool over = choice->isEnabled() && choice->getBounds().contains (point);
+                if (over) hit = choice;
+                const bool tracking = over && !release;
+                if (std::exchange (choice->tracking, tracking) != tracking)
+                    choice->repaint();
+            }
+            if (!release) return;
+            pointer.reset();
+            opener = nullptr;
+            if (hit)
+                hit->onClick();
+            else if (!anchor.expanded (4).contains (point))
+                dismiss();
+        }
+
         void dismiss()
         {
+            pointer.reset();
+            opener = nullptr;
             select = {};
             if (isCurrentlyModal()) exitModalState (0);
             setVisible (false);

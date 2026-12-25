@@ -331,8 +331,6 @@ TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[nativ
     choosePage (3);
     CHECK (grid.layout.firstStep == 32);
     CHECK (grid.layout.visibleSteps() == 32);
-    preferences->setValue ("show16Tracks", true);
-    editor->sync();
     editor->setTallMode (true);
     CHECK (grid.layout.visibleTracks() == 16);
     CHECK (grid.layout.visibleSteps() == 32);
@@ -340,8 +338,6 @@ TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[nativ
     capturePhone (*editor, wrapper == juce::AudioProcessor::wrapperType_Standalone ? "standalone-wide-and-tall" : "plugin-wide-and-tall");
 
     editor->setTallMode (false);
-    preferences->setValue ("show16Tracks", false);
-    editor->sync();
     editor->setWideMode (false);
     CHECK (window.getLocalBounds() == windowBounds);
     CHECK (controlBounds() == ordinaryBounds);
@@ -629,7 +625,10 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     {
         phoneButton (editor, tab).onClick();
         if (juce::String (tab) == "Project")
-            CHECK (phoneButton (editor, "Load").getButtonText() == "Load");
+        {
+            CHECK (phoneButton (editor, "Load").getRight() < phoneButton (editor, "New").getX());
+            CHECK (phoneButton (editor, "Save as").getRight() < phoneButton (editor, "Save").getX());
+        }
         CHECK (menu.getBounds() == menuBounds);
         CHECK (menu.getToggleState());
         CHECK (menu.getButtonText().isEmpty());
@@ -772,7 +771,9 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     juce::TemporaryFile settingsFile (".settings");
-    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {}));
+    auto prefs = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
+    prefs->setValue ("visiblePadsOnly", false); // Exercise all 12 pads and Jam expansion to 16.
+    NativeEditor editor (processor, prefs);
     editor.setCompactViewport (true, 814, 390);
     editor.setSize (814, 390);
     auto& jam = phoneButton (editor, "Jam");
@@ -2577,7 +2578,16 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         CHECK (zoom.getX() == select.getRight());
         CHECK (undo.getX() - zoom.getRight() == gap);
         CHECK (redo.getX() == undo.getRight());
-        CHECK (record.getX() - pads.getRight() == gap);
+        auto& mutes = phoneButton (editor, "Mute Mode");
+        CHECK (mutes.getX() - pads.getRight() == gap);
+        CHECK (record.getX() - mutes.getRight() == gap);
+        CHECK (editor.getComponentAt (mutes.getBounds().getCentre()) == &mutes);
+        mutes.onClick();
+        CHECK (grid.isMuteMode());
+        CHECK (select.isVisible());
+        CHECK (mutes.isVisible());
+        mutes.onClick();
+        CHECK_FALSE (grid.isMuteMode());
         CHECK (menu.getX() - pattern.getRight() == gap);
         CHECK (pattern.getX() - record.getRight() == 2 * gap);
         CHECK (pads.getX() > redo.getRight());
@@ -3737,6 +3747,9 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (redo.getRight() < pads.getX());
     CHECK (tempo.getWidth() == 54);
     CHECK (phoneButton (editor, "Pattern bank").getWidth() == 50);
+    const auto& headerMutes = phoneButton (editor, "Mutes");
+    CHECK (headerMutes.getX() > pads.getRight());
+    CHECK (headerMutes.getRight() < record.getX());
     const int padGap = record.getX() - pads.getRight();
     CHECK (padGap > 0);
     CHECK (record.getRight() < tempo.getX());
@@ -3841,17 +3854,31 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     auto& firstGroove = phoneButton (editor, "Groove A, Four on the Floor");
     auto& nextGroove = phoneButton (editor, "Groove B, Half-Time");
     CHECK (firstGroove.getButtonText() == "A");
-    const auto& lastGroove = phoneButton (editor, "Groove C, Broken Beat");
-    CHECK (lastGroove.getButtonText() == "C");
+    CHECK (phoneButton (editor, "Groove C, Broken Beat").getButtonText() == "C");
+    auto& rock = phoneButton (editor, "Groove D, Rock");
+    auto& lastGroove = phoneButton (editor, "Groove E, Funk");
+    CHECK (rock.getButtonText() == "D");
+    CHECK (lastGroove.getButtonText() == "E");
     const auto grooveButtonCount = std::count_if (generator->getChildren().begin(), generator->getChildren().end(),
                                                  [] (juce::Component* child) { return child->getTitle().startsWith ("Groove "); });
-    CHECK (grooveButtonCount == 3);
+    CHECK (grooveButtonCount == 5);
     CHECK (firstGroove.getToggleState());
     CHECK (firstGroove.getRight() < nextGroove.getX());
     CHECK (density->getX() - lastGroove.getRight() >= 24);
     CHECK (chaos->getX() - density->getRight() >= 24);
     CHECK (firstGroove.getHeight() == density->getHeight());
     capturePhone (editor, "iphone-generate");
+    rock.onClick();
+    CHECK (rock.getToggleState());
+    const auto rockPattern = editor.controller.state.playback.sources[0];
+    lastGroove.onClick();
+    CHECK (lastGroove.getToggleState());
+    CHECK_FALSE (rock.getToggleState());
+    CHECK (editor.controller.state.playback.sources[0] != rockPattern);
+    editor.controller.undo();
+    CHECK (editor.controller.state.playback.sources[0] == rockPattern);
+    editor.controller.undo();
+    CHECK (editor.controller.state.playback.sources[0] == firstGroovePattern);
     nextGroove.onClick();
     CHECK (nextGroove.getToggleState());
     CHECK_FALSE (firstGroove.getToggleState());
@@ -3895,6 +3922,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     for (const auto* mode : { &mainGrid, &moduleView, &melodic, &song })
     {
         CHECK (mode->getRight() == editor.getWidth());
+        CHECK (buttonArtworkBounds (*mode).getCentreX() + mode->getX() == Catch::Approx (menu.getBounds().getCentreX()));
         CHECK (mode->getHeight() >= 42);
         CHECK (editor.getComponentAt (mode->getBounds().getCentre()) == mode);
     }
@@ -3934,6 +3962,7 @@ TEST_CASE ("iOS performance pads replace the inspector independently of record a
     }
     juce::TemporaryFile settingsFile (".settings");
     auto layoutPrefs = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
+    layoutPrefs->setValue ("visiblePadsOnly", false); // Keep disabled pads in the strip when the track count shrinks.
     layoutPrefs->setValue ("iphoneVisibleTracks", 8);
     layoutPrefs->setValue ("compactTracks", 8);
     NativeEditor editor (processor, layoutPrefs);
@@ -4487,7 +4516,8 @@ TEST_CASE ("iPhone visible tracks enlarge the grid and scroll without changing t
     CHECK_FALSE (scroll->isVisible());
     editor.setCompactViewport (false, 1338, 900);
     CHECK_FALSE (trackZoom->isVisible());
-    CHECK (editor.layout.firstTrack == 0);
+    CHECK (editor.layout.channels == 16);
+    CHECK (editor.layout.firstTrack == (reversed ? 8 : 0));
 }
 
 TEST_CASE ("Phone sound controls and Sound modules fit the track and settings menus", "[native-ui][iphone][sound]")
@@ -4560,6 +4590,19 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     // Show both directions and a neutral pan in the dial captures.
     panel->dials[1].setValue (-12, juce::sendNotificationSync);
     panel->dials[3].setValue (65, juce::sendNotificationSync);
+    ControlPreview* readout = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* candidate = dynamic_cast<ControlPreview*> (child)) readout = candidate;
+    REQUIRE (readout);
+    panel->dials[1].preview();
+    CHECK_FALSE (readout->isVisible());
+    panel->dials[3].preview();
+    REQUIRE (readout->isVisible());
+    const auto plot = readout->getBounds();
+    panel->filterEG.preview();
+    CHECK (readout->getBounds() == plot);
+    CHECK (plot.getHeight() == 124);
+    readout->setVisible (false);
     capturePhone (editor, "phone-sound");
     opener.onClick();
     phoneButton (editor, "Open menu").onClick();
@@ -4580,7 +4623,7 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     liveSolo.onClick();
     CHECK (liveSolo.getToggleState());
     liveSolo.onClick();
-    phoneButton (editor, "Exit Mute Mode").onClick();
+    phoneButton (editor, "Mutes").onClick();
     CHECK_FALSE (phoneGrid (editor).isMuteMode());
     CHECK_FALSE (mutes.getToggleState());
     phoneButton (editor, "Open menu").onClick();
@@ -4618,16 +4661,12 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     const auto chooserBounds = mute.getParentComponent()->getLocalArea (&module->moduleSelector, module->moduleSelector.getLocalBounds());
     CHECK (chooserBounds.getY() == mute.getY());
     CHECK (chooserBounds.getHeight() == solo.getHeight());
-    ControlPreview* readout = nullptr;
-    for (auto* child : editor.getChildren())
-        if (auto* candidate = dynamic_cast<ControlPreview*> (child)) readout = candidate;
-    REQUIRE (readout);
     for (auto* dial : { &module->dials[1], &module->dials[3], &module->dials.back() })
     {
         dial->preview();
         REQUIRE (readout->isVisible());
         CHECK (readout->getBounds().getCentreX() == editor.getWidth() / 8);
-        CHECK (readout->getBounds().getCentreY() == editor.getHeight() / 2);
+        CHECK (readout->getY() == 0);
         if (dial == &module->dials[3]) capturePhone (editor, "phone-rack-filter");
     }
     CHECK (module->dials[3].getX() > module->dials[2].getRight());
@@ -4636,6 +4675,7 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     auto* viewport = module->findParentComponentOfClass<juce::Viewport>();
     REQUIRE (viewport != nullptr);
     REQUIRE (viewport->getVerticalScrollBar().isVisible());
+    CHECK (viewport->getVerticalScrollBar().getWidth() >= 42);
     CHECK (viewport->getViewPositionY() > 0);
     for (int i = 0; i < 4; ++i)
     {
@@ -4760,7 +4800,7 @@ TEST_CASE ("Phone menu slides directly into rack and New Project restores the si
     CHECK_FALSE (grid.isShowing());
 }
 
-TEST_CASE ("iPhone Project New replaces chromatic assignments with six drums and six pentatonic notes", "[native-ui][iphone][phone-new]")
+TEST_CASE ("iPhone Project New respects Lock Scale and otherwise loads six drums and six pentatonic notes", "[native-ui][iphone][phone-new]")
 {
     using AP = juce::AudioProcessor;
     AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
@@ -4792,12 +4832,22 @@ TEST_CASE ("iPhone Project New replaces chromatic assignments with six drums and
     editor.setCompactViewport (true, 814, 390, true);
     editor.setSize (814, 390);
     const auto& state = editor.controller.state.playback;
-    CHECK (state.channelCount == 12);
     CHECK (editor.layout.channels == 12);
     CHECK (editor.layout.visibleTracks() == 6);
-    CHECK (state.melodic.enabled);
     CHECK (processor.isScaleLocked() == locked);
     CHECK_FALSE (processor.isDocumentModified());
+    if (locked)
+    {
+        for (int i = 0; i < editor.layout.channels; ++i)
+        {
+            const auto& track = state.channels[static_cast<size_t> (i)];
+            CHECK_FALSE (track.sound.enabled);
+            CHECK_FALSE (track.controller);
+            CHECK (track.note == 36 + i);
+        }
+        return;
+    }
+    CHECK (state.melodic.enabled);
     constexpr std::array notes { 48, 51, 53, 55, 58, 60 };
     for (size_t i = 0; i < notes.size(); ++i)
     {

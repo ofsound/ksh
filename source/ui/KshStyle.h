@@ -426,6 +426,12 @@ namespace ksh::ui
     inline juce::Rectangle<float> buttonArtworkBounds (const juce::Button& button)
     {
         const auto bounds = button.getLocalBounds().toFloat();
+        if (button.getProperties().contains ("menuGlyphCentreX"))
+        {
+            // Keep the wide drag target, with the highlight centred under the menu.
+            const auto centre = static_cast<float> (button.getProperties()["menuGlyphCentreX"]);
+            return bounds.withLeft (2.0f * centre - bounds.getRight());
+        }
         const auto height = static_cast<float> (button.getProperties()["toolbarArtworkHeight"]);
         if (height <= 0 || height >= bounds.getHeight()) return bounds;
         auto face = bounds.withSizeKeepingCentre (bounds.getWidth(), height);
@@ -526,7 +532,7 @@ namespace ksh::ui
                     const bool pair = icon == twoNotes;
                     const float headWidth = pair ? 6.2f : 4.6f;
                     const float stemOffset = pair ? 2.15f : 1.65f;
-                    const auto notes = pair ? std::initializer_list<float> { 6.5f, 17.5f }
+                    const auto notes = pair ? std::initializer_list<float> { 7.75f, 16.25f }
                                             : std::initializer_list<float> { 4.0f, 14.0f, 20.0f };
                     for (float x : notes)
                     {
@@ -702,7 +708,6 @@ namespace ksh::ui
         }
 
     public:
-        bool flipScrollwheelDirection = true;
         LookAndFeel() { refreshPalette(); }
         juce::MouseCursor getMouseCursorFor (juce::Component& component) override
         {
@@ -1334,13 +1339,13 @@ namespace ksh::ui
                                                 : juce::jmin (30.0f, r.getWidth() * 0.84f);
                 const float editScale = !patternEditIcon ? 1.0f : icon == "clear" ? 0.96f : 0.91f;
                 const float size = iconSize * editScale * (insetFooterArtwork ? footerArtworkScale : 1.0f);
-                // Align the painted right edge of each compact mode glyph with the menu button border.
-                float left = r.getCentreX() - size / 2;
-                if (b.getProperties().contains ("menuGlyphInset"))
+                if (b.getProperties().contains ("menuGlyphCentreX"))
                 {
-                    const float right = icon == "modules" ? 23.5f : icon == "song" ? 22.0f : 23.0f;
-                    left = r.getRight() - static_cast<float> (b.getProperties()["menuGlyphInset"]) - right * size / 24;
+                    const auto label = icon == "mainGrid" ? "Grid" : icon == "modules" ? "Rack" : icon == "melodic" ? "Synth" : "Song";
+                    text (g, label, r.withY (r.getCentreY() + size / 2 + 2).withHeight (14), 11,
+                          highlighted ? Palette::accent : Palette::text, true);
                 }
+                const float left = r.getCentreX() - size / 2;
                 g.addTransform (juce::AffineTransform::scale (size / 24).translated (left, r.getCentreY() - size / 2));
                 juce::Path path;
                 if (icon == "eye")
@@ -1847,12 +1852,6 @@ namespace ksh::ui
     // devices send many small deltas, so accumulate them and ignore momentum.
     struct WheelSteps
     {
-        static bool flipped (const juce::Component& control)
-        {
-            const auto* look = dynamic_cast<const LookAndFeel*> (&control.getLookAndFeel());
-            return look == nullptr || look->flipScrollwheelDirection;
-        }
-
         static bool vertical (const juce::MouseWheelDetails& wheel)
         {
             return std::abs (wheel.deltaY) > std::max (0.00001f, std::abs (wheel.deltaX));
@@ -1871,7 +1870,7 @@ namespace ksh::ui
                 return 0;
             const bool fine = event.mods.isShiftDown();
             const float axis = vertical (wheel) ? wheel.deltaY : wheel.deltaX;
-            const float delta = flipped (*event.eventComponent) ? -axis : axis;
+            const float delta = -axis;
             const bool coarse = !fine && event.mods.isCommandDown();
             if (fine != lastFine) remainder = 0;
             lastFine = fine;
@@ -1889,7 +1888,7 @@ namespace ksh::ui
             const float speed = 1.25f + std::min (1.75f, std::abs (delta) * 42.0f);
             // The envelope already maps values to time cubically. Use distance alone
             // here so batching the same trackpad motion into fewer events adds no gain.
-            const float step = linear ? delta * (fine ? 32.0f : coarse ? 256.0f : 128.0f)
+            const float step = linear ? delta * (fine ? 32.0f : coarse ? 256.0f : 80.0f)
                              : fine ? delta * 26.0f : delta * speed * static_cast<float> (range) * (coarse ? 2.0f : 1.0f);
             const float limit = fine ? 1.0f : std::max (1.0f, range * 0.18f);
             remainder += static_cast<float> (resolution) * (linear ? step : std::clamp (step, -limit, limit));
@@ -1902,7 +1901,7 @@ namespace ksh::ui
         {
             if (wheel.isInertial || !vertical (wheel) || event.mods.isAnyMouseButtonDown())
                 return 0;
-            const float delta = flipped (*event.eventComponent) ? -wheel.deltaY : wheel.deltaY;
+            const float delta = -wheel.deltaY;
             const int increment = event.mods.isCommandDown() ? coarse : 1;
             if (!wheel.isSmooth)
                 return delta > 0 ? increment : -increment;
@@ -1947,10 +1946,10 @@ namespace ksh::ui
     struct DragDistance
     {
         float previous = 0, total = 0;
-        float update (float position, bool fine)
+        float update (float position, bool fine, float fineScale = 0.2f)
         {
             // Scale only new travel so entering or leaving fine mode never jumps.
-            total += (position - previous) * (fine ? 0.2f : 1.0f);
+            total += (position - previous) * (fine ? fineScale : 1.0f);
             previous = position;
             return total;
         }
@@ -2018,8 +2017,7 @@ namespace ksh::ui
         {
             // Slider already accounts for the system's natural scrolling flag.
             auto adjusted = wheel;
-            if (WheelSteps::flipped (*this))
-                adjusted.isReversed = !wheel.isReversed;
+            adjusted.isReversed = !wheel.isReversed;
             juce::Slider::mouseWheelMove (event, adjusted);
         }
     };

@@ -1468,7 +1468,7 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
             if (!item.is_array() || item.size() != 6
                 || !item[0].is_number_integer() || item[0] < 0 || item[0] >= Constants::maxChannels
                 || !item[1].is_number_integer() || item[1] < 0 || item[1] >= 4
-                || !item[2].is_number_integer() || item[2] < 0 || item[2] >= 10
+                || !item[2].is_number_integer() || item[2] < 0 || item[2] >= TrackSound::sampleCount (item[1].get<int>())
                 || !item[3].is_string() || item[3].get_ref<const std::string&>().size() > 512
                 || !item[4].is_number_integer() || item[4] < 8000 || item[4] > 192000
                 || !item[5].is_string() || item[5].get_ref<const std::string&>().size() > UserSample::maxFrames * 8 / 3

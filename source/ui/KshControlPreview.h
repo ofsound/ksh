@@ -23,7 +23,7 @@ namespace ksh::ui
                 track = row;
                 filter = filterDial;
                 values = {};
-                if (filter || largeReadout) show();
+                if (filter || rackValue()) show();
                 else setVisible (false);
             };
             modules.previewCapture = [this] (juce::Component& arm, size_t row, const SoundLocks& held)
@@ -40,6 +40,7 @@ namespace ksh::ui
         }
 
         bool largeReadout = false;
+        std::function<juce::Rectangle<int> (juce::Component*)> inspectorFor;
 
         void refresh()
         {
@@ -57,18 +58,25 @@ namespace ksh::ui
         {
             if (!anchor) return;
             const auto accent = melodic() ? Palette::accent : Palette::channel (static_cast<int> (track), controller.drumColors);
-            auto body = getLocalBounds().toFloat().reduced (12);
+            if (inInspector) g.fillAll (Palette::shell);
+            auto body = getLocalBounds().toFloat().reduced (inInspector ? 1 : 12);
             const auto target = getLocalArea (anchor, anchor->getLocalBounds()).toFloat();
-            paintPopupPanel (g, fixedRackReadout() ? popupPanelOutline (body, 8) : popupPanelOutline (body, 8, target), accent, glow);
+            paintPopupPanel (g, (filter || rackValue()) ? popupPanelOutline (body, 8) : popupPanelOutline (body, 8, target), accent, glow);
             body.reduce (10, 6);
-            if (largeReadout)
+            if (rackValue())
                 if (auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent()))
                 {
                     auto label = body.removeFromTop (76);
                     text (g, dial->getName(), label.removeFromTop (28), 22, Palette::text, true);
                     text (g, dial->displayValue(), label, 40, accent, true);
                 }
-            if (filter) paintFilter (g, body.removeFromTop (88), accent);
+            if (filter)
+            {
+                const auto plot = inInspector && values != SoundLocks {} ? body.removeFromLeft (body.getWidth() * 0.55f)
+                                                                        : body.removeFromTop (inInspector ? body.getHeight() : 88.0f);
+                paintFilter (g, plot, accent);
+                if (inInspector) body.removeFromLeft (16);
+            }
             const auto position = modules.previewPosition();
             if (values == SoundLocks {} || position.source < 0) return;
             const auto& state = controller.state.playback;
@@ -105,6 +113,7 @@ namespace ksh::ui
         }
 
     private:
+        bool inInspector = false;
         EditorController& controller;
         ModuleView& modules;
         juce::Component::SafePointer<juce::Component> anchor;
@@ -120,9 +129,9 @@ namespace ksh::ui
             auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent());
             return dial && dial->previewActive();
         }
-        bool fixedRackReadout() const
+        bool rackValue() const
         {
-            return largeReadout && anchor && modules.isParentOf (anchor.getComponent());
+            return largeReadout && dynamic_cast<SoundDial*> (anchor.getComponent()) && modules.isParentOf (anchor.getComponent());
         }
 
         void show()
@@ -133,17 +142,18 @@ namespace ksh::ui
             expires = juce::Time::getMillisecondCounterHiRes() + 450;
             const auto target = parent->getLocalArea (anchor, anchor->getLocalBounds());
             const int rows = std::min (2, static_cast<int> (std::ranges::count_if (values, [] (auto v) { return v != 0; })));
-            const bool showValue = largeReadout && dynamic_cast<SoundDial*> (anchor.getComponent());
+            const bool showValue = rackValue();
             const int height = 36 + (showValue ? 76 : 0) + (filter ? 88 : 0) + 72 * rows;
             const int width = std::min (parent->getWidth(), rows ? 400 : 300);
             const int y = target.getY() >= height ? target.getY() - height : target.getBottom();
-            const int x = target.getCentreX() < parent->getWidth() / 2 ? parent->getWidth() - width : 0;
-            const int oppositeY = target.getY() >= height ? target.getY() - height : (parent->getHeight() - height) / 2;
-            const auto leftQuarter = parent->getLocalBounds().removeFromLeft (parent->getWidth() / 4);
-            const auto bounds = fixedRackReadout() ? leftQuarter.withSizeKeepingCentre (std::min (width, leftQuarter.getWidth()), height)
-                              : showValue ? juce::Rectangle<int> (x, oppositeY, width, height)
-                                          : juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height);
-            setBounds (bounds.constrainedWithin (parent->getLocalBounds()));
+            // Keep the plot in one place as the user moves between filter controls.
+            const auto bounds = filter || showValue
+                ? juce::Rectangle<int> (0, 0, showValue ? std::min (width, parent->getWidth() / 4) : width, height)
+                : juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height);
+            const auto inspector = filter && inspectorFor ? inspectorFor (anchor.getComponent()) : juce::Rectangle<int>();
+            inInspector = !inspector.isEmpty();
+            setInterceptsMouseClicks (inInspector, false);
+            setBounds (inInspector ? inspector : bounds.constrainedWithin (parent->getLocalBounds()));
             setVisible (true);
             toFront (false);
             repaint();

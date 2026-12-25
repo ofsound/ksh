@@ -13,7 +13,6 @@ namespace ksh::ui
         constexpr auto backgroundBrightnessPreference = "backgroundBrightness";
         constexpr auto backgroundTintPreference = "backgroundTint";
         constexpr auto textBrightnessPreference = "textBrightness";
-        constexpr auto show16TracksPreference = "show16Tracks";
        #if JUCE_MAC
         constexpr auto wideModePreference = "wideMode";
        #endif
@@ -57,7 +56,6 @@ namespace ksh::ui
             return base.withLightness (lightness + available * static_cast<float> (shade) / 200.0f);
         }
 
-        constexpr auto flipScrollwheelPreference = "flipScrollwheelDirection";
 
         std::shared_ptr<juce::PropertiesFile> sharedUiPreferences()
         {
@@ -272,8 +270,7 @@ namespace ksh::ui
                 trackColours[static_cast<size_t> (ch)] = *saved;
         Palette::setTrackColours (trackColours);
         // Carry forward display settings from projects opened before 0.3.0.
-        for (const auto& [legacy, current] : { std::pair { "show16Rows", show16TracksPreference },
-                                               std::pair { "reverseRows", "reverseTracks" },
+        for (const auto& [legacy, current] : { std::pair { "reverseRows", "reverseTracks" },
                                                std::pair { "compactRows", "compactTracks" },
                                                std::pair { "iphoneVisibleRows", "iphoneVisibleTracks" } })
             if (!uiPreferences->containsKey (current) && uiPreferences->containsKey (legacy))
@@ -281,7 +278,6 @@ namespace ksh::ui
         layout.reverseTracks = uiPreferences->getBoolValue ("reverseTracks", processor.usesStarterKit());
         layout.firstTrack = layout.reverseTracks ? layout.maxFirstTrack() : 0;
         layout.showSwing = uiPreferences->getBoolValue ("showSwing", true);
-        addChildComponent (modifierToggle);
         addChildComponent (midiOutput);
         midiOutput.setTitle ("MIDI settings");
         midiOutput.getProperties().set ("footerControl", true);
@@ -293,9 +289,6 @@ namespace ksh::ui
             else if (controller.processor.showStandaloneMidiOutputMenu)
                 controller.processor.showStandaloneMidiOutputMenu (midiOutput);
         };
-        modifierToggle.setTitle ("Shift/Option shortcuts");
-        modifierToggle.setTooltip ("Toggle Shift and Option shortcuts");
-        modifierToggle.onClick = [this] { toggleKeyboardModifiers(); };
         controller.graphicalCellValues = uiPreferences->getBoolValue ("graphicalCellValues", true);
         addChildComponent (cellDisplay);
         cellDisplay.setTitle ("Show values");
@@ -308,17 +301,6 @@ namespace ksh::ui
             sync();
         };
         addChildComponent (trackOrder);
-        addChildComponent (flipScrollwheel);
-        flipScrollwheel.setTitle (flipScrollwheel.getButtonText());
-        flipScrollwheel.setToggleable (true);
-        flipScrollwheel.onClick = [this]
-        {
-            controller.finishWheelEdit();
-            ValueControl::endPendingWheelGesture();
-            uiPreferences->setValue (flipScrollwheelPreference, !look.flipScrollwheelDirection);
-            uiPreferences->saveIfNeeded();
-            sync();
-        };
         addChildComponent (compactPads);
         compactPads.setTitle ("Show pads for visible tracks");
         compactPads.setToggleable (true);
@@ -336,16 +318,6 @@ namespace ksh::ui
         compactLink.onClick = [this]
         {
             if (auto& open = controller.processor.showLinkSettings) open (compactLink);
-        };
-        addChildComponent (show16Tracks);
-        show16Tracks.setTitle (show16Tracks.getButtonText());
-        show16Tracks.setToggleable (true);
-        show16Tracks.setTooltip ("Show 16 tracks and pads and generate on all 16 tracks");
-        show16Tracks.onClick = [this]
-        {
-            uiPreferences->setValue (show16TracksPreference, layout.trackLimit != Constants::maxChannels);
-            uiPreferences->saveIfNeeded();
-            sync();
         };
         addChildComponent (lockScale);
         lockScale.setTitle (lockScale.getButtonText());
@@ -420,6 +392,12 @@ namespace ksh::ui
         };
         addChildComponent (moduleView);
         addChildComponent (controlPreview);
+        controlPreview.inspectorFor = [this] (juce::Component* dial)
+        {
+            if (!layout.compact && !layout.touchTracks && scaleInspector.isVisible() && noteChooser.soundPanel.isParentOf (dial))
+                return scaleInspector.getBounds();
+            return juce::Rectangle<int>();
+        };
         melodicView.bindDials ([this] (SoundDial& dial, int control)
         {
             moduleView.bindPreview (dial, Constants::maxChannels, control);
@@ -857,34 +835,38 @@ namespace ksh::ui
             };
         }
         recordingStrip.addChildComponent (kits);
-        kits.setTitle ("Factory kits");
-        kits.setTooltip ("Choose a matching sample for the first eight Sound tracks");
-        kits.getProperties().set ("dropdown", true);
-        kits.onClick = [this]
+        const auto showKits = [this] (juce::TextButton& opener)
         {
             controller.finishWheelEdit();
             auto& picker = grid.choicePanel;
             picker.reset ("Factory kits", Palette::accent);
-            for (int i = 1; i <= 10; ++i)
+            for (int i = 1; i <= TrackSound::kitCount; ++i)
                 picker.add (i, "Kit " + juce::String (i));
-            picker.open (kits, kits.getLocalBounds(), 2, 4,
+            picker.open (opener, opener.getLocalBounds(), 2, 1,
                 [this, epoch = controller.state.documentEpoch] (int id)
                 {
-                    if (id < 1 || id > 10 || controller.editing() || epoch != controller.processor.getUiBridge().getDocumentEpoch()) return;
+                    if (id < 1 || id > TrackSound::kitCount || controller.editing() || epoch != controller.processor.getUiBridge().getDocumentEpoch()) return;
                     auto edits = nlohmann::json::array();
                     controller.begin ("Choose factory kit");
-                    for (int ch = 0; ch < layout.channels && edits.size() < 8; ++ch)
+                    int slot = 0;
+                    for (int ch = 0; ch < layout.channels && slot < TrackSound::kitSize; ++ch)
                     {
-                        const auto& track = controller.state.playback.channels[static_cast<size_t> (ch)];
-                        if (!track.sound.enabled) continue;
-                        if (track.userSample.audio)
-                            controller.command ("channel_sound", { ch + 1, TrackSound::module, track.sound.selected });
-                        edits.push_back ({ ch + 1, TrackSound::sample, id - 1 });
+                        if (!controller.state.playback.channels[static_cast<size_t> (ch)].sound.enabled) continue;
+                        controller.command ("channel_sound", { ch + 1, TrackSound::module, std::min (slot, TrackSound::fxModule) });
+                        edits.push_back ({ ch + 1, TrackSound::sample, TrackSound::kitSample (id - 1, slot) });
+                        ++slot;
                     }
                     if (!edits.empty()) controller.command ("channel_sound_group", edits);
                     controller.commit();
-                }, 8);
+                });
         };
+        for (auto* button : { &kits, &moduleView.rackKits })
+        {
+            button->setTitle ("Factory kits");
+            button->setTooltip ("Set the first eight Sound tracks to Kick, Snare, Hat and five FX samples");
+            button->getProperties().set ("dropdown", true);
+            button->onClick = [showKits, button] { showKits (*button); };
+        }
         recordingStrip.addAndMakeVisible (padVelocityMode);
         padVelocityMode.setTitle ("Pad velocity mode");
         padVelocityMode.setTooltip ("Hit higher on a pad for more velocity");
@@ -1235,7 +1217,6 @@ namespace ksh::ui
         scale.onChange = [this] (int v) { controller.processor.setProjectUiScalePercent (v); if (preferredSizeChanged) preferredSizeChanged(); };
         controller.changed = [this] { sync(); };
         setupCompactControls();
-        uiPreferences->addChangeListener (this);
         Palette::changes().addChangeListener (this);
         changeListenerCallback (&Palette::changes());
         sync();
@@ -1255,7 +1236,6 @@ namespace ksh::ui
         jamPlayback = JamPlayback::stopped;
         heldJamStopKey.reset();
         globalFocusChanged (nullptr);
-        uiPreferences->removeChangeListener (this);
         Palette::changes().removeChangeListener (this);
         removeMouseListener (this);
         juce::PopupMenu::dismissAllActiveMenus();
@@ -1617,7 +1597,7 @@ namespace ksh::ui
             return;
         syncing = true;
         const bool touch = layout.usesTouchInspector();
-        controller.keyboardModifiersEnabled = !touch && uiPreferences->getBoolValue ("keyboardModifiersEnabled", true);
+        controller.keyboardModifiersEnabled = !touch;
         if (!controller.keyboardModifiersEnabled)
         {
             optionTapStarted.reset();
@@ -1630,10 +1610,9 @@ namespace ksh::ui
         const int requestedScale = controller.processor.getUserUiScalePercent();
         const bool scaleChanged = previousScale != requestedScale;
         previousScale = requestedScale;
-        visiblePadsOnly = uiPreferences->getBoolValue ("visiblePadsOnly", false);
+        visiblePadsOnly = uiPreferences->getBoolValue ("visiblePadsOnly", true);
         compactPads.setToggleState (visiblePadsOnly, juce::dontSendNotification);
-        const bool expandedTracks = uiPreferences->getBoolValue (show16TracksPreference, controller.processor.usesStarterKit());
-        const int trackLimit = layout.compact ? preferredCompactTracks : expandedTracks ? Constants::maxChannels : Layout::defaultVisibleTracks;
+        const int trackLimit = layout.compact ? preferredCompactTracks : Constants::maxChannels;
         const bool trackLimitChanged = trackLimit != layout.trackLimit;
         if (trackLimitChanged)
         {
@@ -1672,8 +1651,6 @@ namespace ksh::ui
         }
        #endif
         layout.settingsInHeader = fullTabletPlugin;
-        look.flipScrollwheelDirection = uiPreferences->getBoolValue (flipScrollwheelPreference, true);
-        flipScrollwheel.setToggleState (look.flipScrollwheelDirection, juce::dontSendNotification);
         for (auto* inspector : std::array<juce::Component*, 3> { &preview, &randomPanel, &scaleInspector })
             if (inspector->getProperties().set (transparentInspectorProperty, layout.usesTransparentInspector()))
                 inspector->repaint();
@@ -1739,7 +1716,6 @@ namespace ksh::ui
                 layout.randomVisible = false;
             generate.setToggleState (false, juce::dontSendNotification);
         }
-        show16Tracks.setToggleState (expandedTracks, juce::dontSendNotification);
         randomPanel.setGeneratorTrackLimit (trackLimit);
         if (jamTarget && (jamTarget->source != controller.source() || jamTarget->epoch != controller.state.documentEpoch))
             cancelJam();
@@ -1889,7 +1865,6 @@ namespace ksh::ui
         muteModeButton.setToggleState (grid.isMuteMode(), juce::dontSendNotification);
         dc.setToggleState (controller.drumColors, juce::dontSendNotification);
         cellDisplay.setToggleState (!controller.graphicalCellValues, juce::dontSendNotification);
-        modifierToggle.setToggleState (controller.keyboardModifiersEnabled, juce::dontSendNotification);
         trackOrder.setToggleState (layout.reverseTracks, juce::dontSendNotification);
         lockScale.setToggleState (controller.processor.isScaleLocked(), juce::dontSendNotification);
         projectHeader.setProjectName (controller.processor.hasUnsupportedProjectVersion() ? juce::String ("Unsupported project version")
@@ -2870,8 +2845,6 @@ namespace ksh::ui
         settingsView.setWantsKeyboardFocus (true);
         settings.setToggleable (true);
         settings.onClick = [this] { showSettingsView (!settingsView.isVisible()); };
-        settingsView.close.onClick = [this] { showSettingsView (false); };
-        settingsView.expanded.onClick = show16Tracks.onClick;
         settingsView.visiblePads.onClick = compactPads.onClick;
         settingsView.link.onClick = [this]
         {
@@ -2885,8 +2858,6 @@ namespace ksh::ui
             // The preview swatches are painted outside the switch bounds.
             settingsView.channelColors.getParentComponent()->repaint();
         };
-        settingsView.shortcuts.onClick = modifierToggle.onClick;
-        settingsView.wheel.onClick = flipScrollwheel.onClick;
         settingsView.lock.onClick = [this]
         {
             lockScale.onClick();
@@ -2984,15 +2955,12 @@ namespace ksh::ui
             button.setVisible (available);
             button.setToggleState (active, juce::dontSendNotification);
         };
-        check (view.expanded, show16Tracks.getToggleState());
         check (view.visiblePads, visiblePadsOnly);
         view.link.setVisible (layout.standalone && controller.processor.showLinkSettings);
         check (view.reverse, layout.reverseTracks);
         check (view.values, !controller.graphicalCellValues);
         check (view.lock, processor.isScaleLocked());
         check (view.channelColors, controller.drumColors);
-        check (view.shortcuts, controller.keyboardModifiersEnabled, !layout.usesTouchInspector());
-        check (view.wheel, look.flipScrollwheelDirection, !layout.touchTracks);
         check (view.tips, footerHelp.isHelpEnabled(), !layout.touchTracks && !layout.settingsInHeader);
        #if JUCE_MAC
         check (view.tall, layout.tallMode, tallModeAvailable());
@@ -3016,19 +2984,6 @@ namespace ksh::ui
         view.earlier.setEnabled (offset > view.offset.minimum);
         view.later.setEnabled (offset < view.offset.maximum);
         view.layoutSections();
-    }
-
-    void NativeEditor::toggleKeyboardModifiers()
-    {
-        if (layout.usesTouchInspector())
-            return;
-        cancelCompactGestures();
-        controller.keyboardModifiersEnabled = !controller.keyboardModifiersEnabled;
-        uiPreferences->setValue ("keyboardModifiersEnabled", controller.keyboardModifiersEnabled);
-        uiPreferences->saveIfNeeded();
-        modifierKeysChanged (juce::ModifierKeys::getCurrentModifiersRealtime());
-        sync();
-        grid.repaint();
     }
 
     void NativeEditor::updateSwingScale()
@@ -3240,15 +3195,8 @@ namespace ksh::ui
         menu.addSubMenu ("Recording Offset (" + juce::String (offset) + " ms)", offsets);
     }
 
-    void NativeEditor::changeListenerCallback (juce::ChangeBroadcaster* broadcaster)
+    void NativeEditor::changeListenerCallback (juce::ChangeBroadcaster*)
     {
-        if (broadcaster == uiPreferences.get())
-        {
-            if (uiPreferences->getBoolValue (show16TracksPreference, controller.processor.usesStarterKit()) != show16Tracks.getToggleState()
-                || uiPreferences->getBoolValue (flipScrollwheelPreference, true) != look.flipScrollwheelDirection)
-                sync();
-            return;
-        }
         look.refreshPalette();
         trackScroll.setColour (juce::ScrollBar::thumbColourId, Palette::white.withAlpha (0.10f));
         footerHelp.refreshInk();
@@ -3285,13 +3233,21 @@ namespace ksh::ui
             recordingPads[static_cast<size_t> (channel)].flash (velocity, timestampMs);
     }
 
+    void NativeEditor::parentHierarchyChanged()
+    {
+        if (layout.standalone)
+            globalFocusChanged (getCurrentlyFocusedComponent());
+    }
+
     void NativeEditor::globalFocusChanged (juce::Component* focused)
     {
         // A focused control can consume these keys before they bubble to the editor.
         juce::Component* target = nullptr;
-        const bool soundControl = layout.standalone && focused != nullptr
-            && (settingsView.isParentOf (focused) || focused == &settings || songView.isParentOf (focused) || focused == &songToggle || melodicView.isParentOf (focused) || moduleView.isParentOf (focused) || noteChooser.isParentOf (focused) || focused == &moduleToggle || focused == &melodicToggle);
-        if (jamTarget || jamPlayback != JamPlayback::stopped || heldJamStopKey || soundControl)
+        // JUCE targets the top-level peer when no child has keyboard focus.
+        const bool transport = layout.standalone && isTimerRunning()
+            && (focused == nullptr || focused->isParentOf (this) || isParentOf (focused));
+        const bool jamKeys = jamTarget || jamPlayback != JamPlayback::stopped || heldJamStopKey;
+        if (jamKeys || transport)
         {
             auto* root = getTopLevelComponent();
             auto* recipient = focused != nullptr ? focused : root;
@@ -3299,7 +3255,7 @@ namespace ksh::ui
             {
                 // JUCE sends keys to a blocking popup even when focus stays in the editor.
                 if (recipient->isCurrentlyBlockedByAnotherModalComponent())
-                    target = getCurrentlyModalComponent();
+                    target = jamKeys ? getCurrentlyModalComponent() : nullptr;
                 else if (recipient != this)
                     target = recipient;
             }
@@ -3335,12 +3291,14 @@ namespace ksh::ui
         if (handleJamStopKey (key))
             return true;
         return layout.standalone && key == juce::KeyPress::spaceKey
-            && (settingsView.isVisible() || songView.isVisible() || noteChooser.isVisible() || moduleView.isVisible() || melodicView.isVisible()) && keyPressed (key);
+            && !textFocused() && !isProjectDialogOpen() && !patternPicker.isVisible()
+            && !grid.choicePanel.isVisible() && !melodicView.browsing()
+            && getCurrentlyModalComponent() == nullptr && keyPressed (key);
     }
 
     bool NativeEditor::keyStateChanged (bool down, juce::Component*)
     {
-        return keyStateChanged (down);
+        return (jamTarget || jamPlayback != JamPlayback::stopped || heldJamStopKey) && keyStateChanged (down);
     }
 
     bool NativeEditor::handleJamStopKey (const juce::KeyPress& key)
@@ -3532,13 +3490,8 @@ namespace ksh::ui
                 layout.firstStep = 0;
                 if (controller.applyJamTake (*take, target->source, target->epoch))
                 {
-                    if (const int tracks = take->requiredTracks(); tracks > layout.trackLimit)
-                    {
-                        if (layout.compact)
-                            compactTracks.setValue (tracks, juce::sendNotificationSync);
-                        else
-                            show16Tracks.onClick();
-                    }
+                    if (const int tracks = take->requiredTracks(); layout.compact && tracks > layout.trackLimit)
+                        compactTracks.setValue (tracks, juce::sendNotificationSync);
                     // Link can start playback asynchronously on the audio thread.
                     jamPlayback = JamPlayback::starting;
                     globalFocusChanged (getCurrentlyFocusedComponent());

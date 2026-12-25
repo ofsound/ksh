@@ -69,7 +69,7 @@ namespace ksh::ui
         juce::Colour accent;
         std::function<bool()> hasMod;
         std::function<void()> jumpToMod;
-        std::function<void()> preview, openSamples;
+        std::function<void()> preview;
         static constexpr auto factorySampleTip = "Click the folder to browse your sounds or drop audio here. Drag vertically or use +/- to change slots.";
         juce::String sampleTitle;
         double coarsePitch = 0;
@@ -109,7 +109,7 @@ namespace ksh::ui
             setSliderStyle (RotaryVerticalDrag);
             setTextBoxStyle (NoTextBox, false, 0, 0);
             setRange (id == TrackSound::tune ? -24 : id == TrackSound::filter || id == TrackSound::pan ? -100 : 0,
-                      id == TrackSound::tune ? 24 : id == TrackSound::sample ? 9 : 100, id == TrackSound::sample ? 1.0 : 0.1);
+                      id == TrackSound::tune ? 24 : id == TrackSound::sample ? TrackSound::kitCount - 1 : 100, id == TrackSound::sample ? 1.0 : 0.1);
             if (id == TrackSound::filterEnv)
                 setRange (-100, 100, 0.1);
             if (id == TrackSound::division) setRange (0, TrackSound::lastDivision, 1);
@@ -257,8 +257,8 @@ namespace ksh::ui
                 return;
             }
             if (pressed && preview && sampleTitle.isEmpty()) preview();
-            // Let a click browse without starting a rack edit or capturing the pointer.
-            if (pressed && (openSamples || ((event.source.isTouch() || ((chooseType || modMenu) && !event.source.isMouse()))
+            // Wait for a deliberate drag before starting a sample edit.
+            if (pressed && (control == TrackSound::sample || ((event.source.isTouch() || ((chooseType || modMenu) && !event.source.isMouse()))
                                            && event.getNumberOfClicks() == 1)))
             {
                 pendingPress.emplace (event);
@@ -281,7 +281,7 @@ namespace ksh::ui
             }
             fineDrag = event.source.isMouse() ? event.mods.isShiftDown() : hasSecondTouch (event);
             auto point = touchDrag.position (event);
-            if (event.source.isMouse()) point.y = touchDrag.y.update (event.position.y, fineDrag);
+            if (event.source.isMouse()) point.y = touchDrag.y.update (event.position.y, fineDrag, control == TrackSound::tune ? 0.025f : 0.2f);
             juce::Slider::mouseDrag (event.withNewPosition (point));
         }
         void mouseUp (const juce::MouseEvent& event) override
@@ -289,14 +289,12 @@ namespace ksh::ui
             if (!touchDrag.accepts (event)) return;
             touchDrag.pointer.reset();
             stopTimer();
-            const bool browse = pressed && openSamples && pendingPress && !event.mouseWasDraggedSinceMouseDown() && !menuPress && getLocalBounds().contains (event.getPosition());
             pressed = false;
             repaint();
             if (!menuPress && !pendingPress)
                 juce::Slider::mouseUp (event);
             pendingPress.reset();
             menuPress = false;
-            if (browse) openSamples();
         }
         bool linearWheel = false;
         WheelSteps wheelSteps;
@@ -306,8 +304,16 @@ namespace ksh::ui
                 return juce::Component::mouseWheelMove (event, wheel);
             if (sampleTitle.isNotEmpty() || !isEnabled() || wheelController == nullptr || isMouseButtonDown())
                 return;
-            const int resolution = event.mods.isShiftDown() && getInterval() < 1 ? 10 : 1;
-            const double delta = static_cast<double> (wheelSteps.readContinuous (event, wheel,
+            const bool normalEnvelope = linearWheel && !event.mods.isShiftDown() && !event.mods.isCommandDown();
+            const int resolution = getInterval() >= 1 ? 1 : event.mods.isShiftDown() ? 10
+                                 : normalEnvelope ? (wheel.isSmooth ? 10 : 2) : 1;
+            auto motion = wheel;
+            if (control == TrackSound::tune && event.mods.isShiftDown() && wheel.isSmooth)
+            {
+                motion.deltaX *= 0.125f;
+                motion.deltaY *= 0.125f;
+            }
+            const double delta = static_cast<double> (wheelSteps.readContinuous (event, motion,
                 juce::roundToInt (getMaximum() - getMinimum()), 0, linearWheel, resolution)) / resolution;
             if (!juce::approximatelyEqual (delta, 0.0))
                 wheelController->wheelEdit (*this, 0, "Adjust " + getName(), [this, delta]
@@ -326,7 +332,7 @@ namespace ksh::ui
         void setDecaySample (const TrackSound& sound, const UserSample& user)
         {
             userWaveform = user.matches (sound) ? user.audio : nullptr;
-            waveform = userWaveform ? userWaveform.get() : &SoundEngine::waveform (static_cast<size_t> (sound.selected * 10 + sound.current().sampleIndex));
+            waveform = userWaveform ? userWaveform.get() : &SoundEngine::waveform (sound.factorySampleIndex());
             sampleTune = juce::roundToInt (sound.precise (TrackSound::tune, sound.current().semitones) * 100) + sound.current().cents;
         }
 
@@ -449,7 +455,7 @@ namespace ksh::ui
                     return;
                 }
                 const auto number = area.reduced (static_cast<float> (sampleButtonWidth()), 0);
-                const auto type = font (std::min (24.0f, number.getWidth() * 0.50f), true);
+                const auto type = font (std::min ({ 32.0f, number.getWidth() * 0.82f, number.getHeight() }), true);
                 g.setFont (label.length() > 1 ? type.withExtraKerningFactor (0.05f) : type);
                 g.setColour (pressed ? Palette::text : accent);
                 drawValue (g, label, number);
@@ -630,8 +636,6 @@ namespace ksh::ui
             }
             if (control == TrackSound::decay && chooseType)
                 menu.addSectionHeader ("Decay slope");
-            if (control == TrackSound::delay)
-                menu.addSectionHeader ("Delay feedback");
             if (control == TrackSound::filterEnv) menu.addSectionHeader ("Filter envelope duration");
             const int active = pitchDial() ? static_cast<int> (control == TrackSound::fineTune) : control == TrackSound::division ? juce::roundToInt (getValue()) : effectType;
             const auto names = chooseType ? effectNames() : std::span<const char* const> {};
@@ -766,7 +770,7 @@ namespace ksh::ui
                 addAndMakeVisible (*dial);
             }
             if (melodic) return;
-            dials.front().openSamples = [this]
+            browseButton.onClick = [this]
             {
                 if (auto* editor = dials.front().wheelController; editor && editor->browseSamples && sampleTrack >= 0)
                     editor->browseSamples (sampleTrack);
@@ -774,7 +778,6 @@ namespace ksh::ui
             browseButton.setTitle ("Browse samples");
             browseButton.setTooltip ("Browse and audition samples on this track");
             browseButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-            browseButton.onClick = [this] { dials.front().openSamples(); };
             dials.front().addAndMakeVisible (browseButton);
             for (auto* button : { &previousSample, &nextSample })
             {
@@ -825,12 +828,14 @@ namespace ksh::ui
             filterEG.setValue (sound.precise (TrackSound::filterEnv, p.filterEnvelope), juce::dontSendNotification);
             delaySync.setValue (sound.sync, juce::dontSendNotification);
             auto& sample = dials.front();
+            const int maximum = TrackSound::sampleCount (sound.selected) - 1;
+            if (juce::roundToInt (sample.getMaximum()) != maximum) sample.setRange (0, maximum, 1);
             const juce::String filename = user ? juce::String (userSample.name.empty() ? "User" : userSample.name) : juce::String();
             if (sample.sampleTitle != filename)
             {
                 sample.sampleTitle = filename;
                 sample.setTooltip (user ? filename : juce::String (SoundDial::factorySampleTip));
-                sample.setMouseCursor (user ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::UpDownResizeCursor);
+                sample.setMouseCursor (user ? juce::MouseCursor::NormalCursor : juce::MouseCursor::UpDownResizeCursor);
                 sample.setDoubleClickReturnValue (!user, 0);
                 browseButton.setTooltip (user ? filename : juce::String ("Browse and audition samples on this track"));
                 sample.repaint();
@@ -976,14 +981,11 @@ namespace ksh::ui
 
             void paintButton (juce::Graphics& g, bool hover, bool down) override
             {
-                const auto face = getLocalBounds().withTrimmedTop (artworkInset).toFloat().reduced (1);
-                const auto colour = static_cast<SoundDial*> (getParentComponent())->accent;
-                g.setColour (colour.withAlpha (down ? 0.30f : hover || hasKeyboardFocus (false) ? 0.20f : 0.09f));
-                g.fillRoundedRectangle (face, 5);
-                g.setColour (colour.withAlpha (0.42f));
-                g.drawRoundedRectangle (face, 5, 1);
-                const float size = std::min (23.0f, face.getHeight() - 2);
-                phoneMenu::drawIcon (g, phoneMenu::folder, face.withSizeKeepingCentre (size, size), colour);
+                const auto face = getLocalBounds().withTrimmedTop (artworkInset).toFloat();
+                const auto accent = static_cast<SoundDial*> (getParentComponent())->accent;
+                const auto ink = accent.interpolatedWith (Palette::text, down ? 0.65f : hover || hasKeyboardFocus (false) ? 0.35f : 0.0f);
+                const float size = std::min (27.0f, face.getHeight() + 2);
+                phoneMenu::drawIcon (g, phoneMenu::folder, face.withSizeKeepingCentre (size, size), ink);
             }
         } browseButton;
         SampleButton previousSample { "-" }, nextSample { "+" };
@@ -994,8 +996,7 @@ namespace ksh::ui
             sample.setBounds (bounds);
             const int width = sample.sampleButtonWidth();
             auto buttons = sample.getLocalBounds();
-            // Match the rack selector's painted edge while keeping the full folder hit area.
-            // Its border starts 1.5 px inside the button, versus 0.5 px for the folder.
+            // Keep the glyph aligned with the rack selector without shrinking the hit area.
             browseButton.artworkInset = sample.rackDial
                 ? std::clamp (moduleSelector.getY() - bounds.getY() + 1, 0, sample.folderHeight() - 20)
                 : 0;
