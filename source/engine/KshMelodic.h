@@ -11,7 +11,11 @@ namespace ksh
 {
 struct MelodicPatch
 {
-    enum Control : size_t { tilt, focus, impact, material, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, driveType, reverbType, filterResonance, division, motion, filterEnv, delayFeedback, count };
+    enum Control : size_t { tilt, focus, impact, material, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, driveType, reverbType, filterResonance, division, motion, filterEnv, delayFeedback, glide, voiceMode, portamento, count };
+    enum VoiceMode { poly, mono, legato };
+    enum Portamento { steps, overlap, always };
+    static bool modern (size_t size) { return size == glide || size == count; }
+    static double glideMs (double value) { return 0.2 * value * value; }
     // Normalised integer controls keep project equality and undo exact.
     std::array<int, count> values { 50, 50, 70, 32, 12, 32, 16, 24, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 2 };
     int filterTimeIndex = 2;
@@ -61,12 +65,12 @@ struct MelodicPatch
         if (patch && document.contains ("fine"))
         {
             const auto& offsets = document["fine"];
-            if (!offsets.is_array() || offsets.size() != count) return {};
-            for (size_t i = 0; i < count; ++i)
+            if (!offsets.is_array() || offsets.size() != document.at ("patch").size() || !modern (offsets.size())) return {};
+            for (size_t i = 0; i < offsets.size(); ++i)
             {
                 if (!offsets[i].is_number_integer() || offsets[i] < -5 || offsets[i] > 5) return {};
                 if (offsets[i] == 0) continue;
-                if (!((i >= impact && i <= level) || i == filter || i == reverb || i == delay || i == filterResonance || i == motion || i == filterEnv)) return {};
+                if (!((i >= impact && i <= level) || i == filter || i == reverb || i == delay || i == filterResonance || i == motion || i == filterEnv || i == glide)) return {};
                 patch->fine[i] = offsets[i].get<int8_t>();
                 const auto value = patch->precise (static_cast<Control> (i));
                 if (value > 100 || value < (i == filter || i == motion || i == filterEnv ? -100 : 0)) return {};
@@ -81,20 +85,20 @@ struct MelodicPatch
         // so no saved value can defeat the three macros, even on session restore.
         const auto size = data.size();
         const bool old = size == 28 || size == 29;
-        if (!data.is_array() || (!old && size != count && size != motion && size != driveType && size != attackSlope && size != filterType && size != octaveShift))
+        if (!data.is_array() || (!old && !modern (size) && size != motion && size != driveType && size != attackSlope && size != filterType && size != octaveShift))
             return {};
         MelodicPatch patch;
         for (size_t index = 0; index < size; ++index)
         {
             const auto& value = data[index];
             if (!value.is_number_integer()) return {};
-            if (size != count && (index == 2 || index == 25))
+            if (!modern (size) && (index == 2 || index == 25))
             {
                 if (value < 0 || value > 100) return {};
                 continue;
             }
             const size_t i = !old || index < 24 ? index : index == 24 ? impact : index - 2;
-            const int limit = i == octaveShift || i == delayFeedback ? 3 : i == semitones ? 12 : i == division ? TrackSound::lastDivision
+            const int limit = i == voiceMode || i == portamento ? 2 : i == octaveShift || i == delayFeedback ? 3 : i == semitones ? 12 : i == division ? TrackSound::lastDivision
                             : i == filterResonance && size == motion ? 4 : i == filterType ? TrackSound::lastFilter
                             : i == driveType ? TrackSound::bitcrusher : i == reverbType ? 2 : 100;
             const int minimum = i == octaveShift || i == semitones || i == filter || i == motion || i == filterEnv || (i >= attackSlope && i <= releaseSlope) ? -limit : 0;
@@ -117,11 +121,12 @@ struct MelodicRack
         { T::motion, "Motion", -100, 100 },
         // Append new lanes so v1 projects retain their original lane IDs.
         { T::attack, "Attack", 0, 100 }, { T::decay, "Decay", 0, 100 }, { T::sustain, "Sustain", 0, 100 },
-        { T::spectrumX, "X (Tilt)", 0, 100 }, { T::spectrumY, "Y (Focus)", 0, 100 }
+        { T::spectrumX, "X (Tilt)", 0, 100 }, { T::spectrumY, "Y (Focus)", 0, 100 }, T::lanes[11],
+        { T::glideTime, "Glide", 0, 100 }
     }};
     static constexpr std::array controls { P::impact, P::material, P::release, P::filter, P::drive,
                                            P::reverb, P::delay, P::width, P::level, P::filterEnv, P::division,
-                                           P::motion, P::attack, P::decay, P::sustain, P::tilt, P::focus };
+                                           P::motion, P::attack, P::decay, P::sustain, P::tilt, P::focus, P::filterResonance, P::glide };
     static_assert (controls.size() == lanes.size());
     static constexpr std::array<size_t, 7> rackDials { 0, 11, 2, 3, 4, 5, 6 };
     static constexpr std::span<const T::Lane> lanesFor (bool synth)
@@ -147,6 +152,14 @@ struct MelodicRack
         const auto& lane = lanes[storedLane (e[2].get<size_t>(), old)];
         return e[3] >= (allowErase ? 0 : 1) && e[3] <= lane.high - lane.low + 1;
     }
+};
+
+// Parallel to generated note-ons, never exported as MIDI.
+struct MelodicArticulation
+{
+    int holdSamples = 0;
+    bool slide = false;
+    bool bridge = false;
 };
 
 struct MelodicLockEvent

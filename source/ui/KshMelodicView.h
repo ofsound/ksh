@@ -45,10 +45,10 @@ private:
     class PluckPreview;
     std::unique_ptr<PluckPreview> previewWave;
     TrackPlaybackButton power { "Melodic" }, solo { "S" };
-    juce::TextButton undo, redo, load { "Load" }, save { "Save" }, back { "Back" };
+    juce::TextButton voiceMenu, undo, redo, load { "Load" }, save { "Save" }, back { "Back" };
     juce::Rectangle<int> presetName;
     std::array<juce::TextButton, 4> pitchButtons;
-    std::array<SoundDial, 16> dials;
+    std::array<SoundDial, 17> dials;
     juce::Rectangle<float> envelope, envelopeValues;
     struct EnvelopeDrag
     {

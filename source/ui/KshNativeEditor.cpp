@@ -319,16 +319,6 @@ namespace ksh::ui
         {
             if (auto& open = controller.processor.showLinkSettings) open (compactLink);
         };
-        addChildComponent (lockScale);
-        lockScale.setTitle (lockScale.getButtonText());
-        lockScale.setToggleable (true);
-        lockScale.setTooltip ("Keep the current track assignments when opening or creating a project");
-        lockScale.onClick = [this]
-        {
-            auto& target = controller.processor;
-            target.setScaleLocked (!target.isScaleLocked());
-            lockScale.setToggleState (target.isScaleLocked(), juce::dontSendNotification);
-        };
         addChildComponent (songView);
         addChildComponent (grid.choicePanel);
         addChildComponent (songToggle);
@@ -563,7 +553,7 @@ namespace ksh::ui
         noteChooser.undoButton = &undoButton;
         noteChooser.redoButton = &redoButton;
         noteChooser.audioAvailable = controller.processor.hasSoundOutput();
-        noteChooser.soundPanel.filterEG.wheelController = noteChooser.soundPanel.delaySync.wheelController = &controller;
+        noteChooser.soundPanel.filterRes.wheelController = noteChooser.soundPanel.filterEG.wheelController = noteChooser.soundPanel.delaySync.wheelController = &controller;
         for (auto& dial : noteChooser.soundPanel.dials)
             dial.wheelController = &controller;
         noteChooser.soundSolo.onClick = [this]
@@ -769,6 +759,14 @@ namespace ksh::ui
             theme.backdrop = tone;
             editTheme (theme);
         };
+        for (auto* logo : { &settingsView.wordmark, &phoneAboutWordmark })
+        {
+            logo->onAccentSelected = preview.onAccentSelected;
+            logo->onThemeGesture = preview.onThemeGesture;
+            logo->onAccentColourEdited = preview.onAccentColourEdited;
+            logo->onBackgroundToneEdited = preview.onBackgroundToneEdited;
+            logo->onTextBrightnessEdited = preview.onTextBrightnessEdited;
+        }
         const std::array<juce::String, 6> projectLabels { "NEW", "LOAD", "SAVE", juce::String::fromUTF8 ("◀"), juce::String::fromUTF8 ("▶"), "SAVE AS" };
         const std::array<juce::String, 6> projectTips { "", "", "", "Previous project in this folder", "Next project in this folder", "" };
         for (int i = 0; i < static_cast<int> (projectButtons.size()); ++i)
@@ -1415,7 +1413,7 @@ namespace ksh::ui
         sound.sampleTrack = ch;
         for (auto& dial : sound.dials)
             moduleView.bindPreview (dial, static_cast<size_t> (ch), dial.control);
-        for (auto* dial : { &sound.filterEG, &sound.delaySync })
+        for (auto* dial : { &sound.filterRes, &sound.filterEG, &sound.delaySync })
             moduleView.bindPreview (*dial, static_cast<size_t> (ch), dial->control);
         noteChooserOriginal = channel;
         noteChooserEpoch = controller.processor.getUiBridge().getDocumentEpoch();
@@ -1868,7 +1866,6 @@ namespace ksh::ui
         dc.setToggleState (controller.drumColors, juce::dontSendNotification);
         cellDisplay.setToggleState (!controller.graphicalCellValues, juce::dontSendNotification);
         trackOrder.setToggleState (layout.reverseTracks, juce::dontSendNotification);
-        lockScale.setToggleState (controller.processor.isScaleLocked(), juce::dontSendNotification);
         projectHeader.setProjectName (controller.processor.hasUnsupportedProjectVersion() ? juce::String ("Unsupported project version")
                                                                                          : controller.processor.getProjectName());
         projectBrowser.refreshCurrentProject();
@@ -2860,11 +2857,6 @@ namespace ksh::ui
             // The preview swatches are painted outside the switch bounds.
             settingsView.channelColors.getParentComponent()->repaint();
         };
-        settingsView.lock.onClick = [this]
-        {
-            lockScale.onClick();
-            syncSettingsView();
-        };
         settingsView.tips.onClick = [this]
         {
             uiPreferences->setValue ("footerTooltips", !footerHelp.isHelpEnabled());
@@ -2961,7 +2953,6 @@ namespace ksh::ui
         view.link.setVisible (layout.standalone && controller.processor.showLinkSettings);
         check (view.reverse, layout.reverseTracks);
         check (view.values, !controller.graphicalCellValues);
-        check (view.lock, processor.isScaleLocked());
         check (view.channelColors, controller.drumColors);
         check (view.tips, footerHelp.isHelpEnabled(), !layout.touchTracks && !layout.settingsInHeader);
        #if JUCE_MAC

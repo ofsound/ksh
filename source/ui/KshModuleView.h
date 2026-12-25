@@ -259,7 +259,6 @@ namespace ksh::ui
                 if (id == TrackSound::driveType) values[P::driveType] = value;
                 if (id == TrackSound::reverbType) values[P::reverbType] = value;
                 if (id == TrackSound::filterType) values[P::filterType] = value;
-                if (id == TrackSound::resonance) synth.patch.set (P::filterResonance, value * 25);
             }
             if (drums.empty())
                 controller.command ("melodic", synth.json(), "Adjust Melodic");
@@ -569,7 +568,7 @@ namespace ksh::ui
                 }
                 if (!rack.strips[track].isVisible() || origin)
                     return;
-                const int parameter = control == TrackSound::filterType || control == TrackSound::resonance ? TrackSound::filter
+                const int parameter = control == TrackSound::filterType ? TrackSound::filter
                                     : control == TrackSound::decaySlope ? TrackSound::decay
                                     : control == TrackSound::driveType ? TrackSound::drive
                                     : control == TrackSound::filterTime ? TrackSound::filterEnv
@@ -635,6 +634,7 @@ namespace ksh::ui
 
             for (auto& dial : panel.dials)
                 connectDial (dial, i);
+            connectDial (panel.filterRes, i);
             connectDial (panel.filterEG, i);
             connectDial (panel.delaySync, i);
             panel.setTitle ("Module track " + juce::String (static_cast<int> (i + 1)));
@@ -1116,7 +1116,7 @@ namespace ksh::ui
             viewport.setBounds (area.withTrimmedTop (compact ? 0 : 10));
             const int available = viewport.getWidth();
             const int scrollbar = viewport.getScrollBarThickness();
-            const int minimumWidth = Strip::identitySize (phone) + Strip::endPadding (phone) + 2 * 42 + 4 + 76 + SoundPanel::minimumSampleWidth + 10 * 42;
+            const int minimumWidth = Strip::identitySize (phone) + Strip::endPadding (phone) + 2 * 42 + 4 + SoundPanel::minimumStripWidth;
             const int rows = phone ? 4 : count >= 9 && strips[synthRow].isVisible() ? 9 : 8;
             const int usable = viewport.getHeight() - (available - scrollbar < minimumWidth && count > rows ? scrollbar : 0);
             const int height = juce::jlimit (phone ? 60 : compact ? 82 : rows == 9 ? 64 : 72, 140, usable / rows);

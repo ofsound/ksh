@@ -538,7 +538,7 @@ TEST_CASE ("Songs and independent sound locks round trip in v1 projects", "[engi
     state["song"]["blocks"][0][1] = 0;
     CHECK_FALSE (engine.deserializeForPersistence (state));
     state["song"] = saved["song"];
-    state["soundLocks"][0][3] = 11;
+    state["soundLocks"][0][3] = TrackSound::lanes.size();
     CHECK_FALSE (engine.deserializeForPersistence (state));
 }
 
@@ -549,15 +549,24 @@ TEST_CASE ("Fine dial values survive persistence and give way to Mod", "[engine]
     engine.setChannelSound (0, TrackSound::module, 1);
     engine.setChannelSound (0, TrackSound::filter, -12.3);
     engine.setChannelSound (0, TrackSound::volume, 79.8);
+    engine.setChannelSound (0, TrackSound::resonance, 63.7);
     auto data = engine.serializeForPersistence();
     REQUIRE (engine.deserializeForPersistence (data));
     auto sound = engine.channelAt (0).sound;
     CHECK (std::abs (sound.precise (TrackSound::filter, sound.current().tone) + 12.3) < 1e-6);
     CHECK (std::abs (sound.precise (TrackSound::volume, sound.level) - 79.8) < 1e-6);
     SoundLocks locks {};
+    CHECK (sound.resonanceTenths == 637);
+    locks[11] = TrackSound::lanes[11].encode (34);
     locks[3] = TrackSound::lanes[3].encode (0);
     sound.applyLocks (locks);
     CHECK (std::abs (sound.precise (TrackSound::filter, sound.current().tone)) < 1e-6);
+    CHECK (sound.resonanceTenths == 340);
+    data["soundFine"][0][2] = 1001;
+    CHECK_FALSE (engine.deserializeForPersistence (data));
+    data["soundFine"][0].erase (2);
+    REQUIRE (engine.deserializeForPersistence (data));
+    CHECK (engine.channelAt (0).sound.resonanceTenths == 750);
     data["soundFine"][0][1][0] = 12;
     CHECK_FALSE (engine.deserializeForPersistence (data));
     MelodicSettings synth;
@@ -573,4 +582,49 @@ TEST_CASE ("Tune scale snapping repeats on both sides of C", "[engine][mod]")
     CHECK (snapTune (-2.1f, minor) == -2);
     CHECK (snapTune (-11.8f, minor) == -12);
     CHECK (snapTune (23.8f, minor) == 24);
+}
+
+TEST_CASE ("Note slides and Glide Mod survive saves and legacy patches", "[engine][melodic][glide]")
+{
+    EngineFixture fixture;
+    auto& engine = fixture.engine;
+    using P = MelodicPatch;
+    MelodicSettings settings { true, {} };
+    settings.patch.set (P::glide, 21.3);
+    settings.patch.set (P::voiceMode, P::legato);
+    settings.patch.set (P::portamento, P::always);
+    settings.patch.set (P::impact, 82.4);
+    settings.patch.set (P::filterEnv, -40);
+    engine.setMelodic (settings);
+    engine.setCell (0, 1, 3, Cell { .enabled = true, .noteGlide = true });
+    REQUIRE (engine.editMelodicLocks ({ { 0, 3, 18, 81, true }, { 0, 2, 11, 101 } }));
+    auto saved = engine.serializeForPersistence();
+    REQUIRE (engine.deserializeForPersistence (saved));
+    const auto snapshot = engine.makePlaybackSnapshot();
+    CHECK (snapshot.melodic == settings);
+    CHECK (snapshot.sources[0][1][3].noteGlide);
+    CHECK (snapshot.sources[0][1][3].ccGlide == 0);
+    auto mod = settings.patch;
+    MelodicRack::apply (mod, snapshot.sourceSettings[0].melodicLocks[3]);
+    CHECK (mod.values[P::glide] == 80);
+    auto bad = saved;
+    bad["noteGlides"][0][1] = -1;
+    CHECK_FALSE (engine.deserializeForPersistence (bad));
+    bad = saved;
+    bad["melodic"]["patch"][P::voiceMode] = 3;
+    CHECK_FALSE (engine.deserializeForPersistence (bad));
+    for (auto key : { "patch", "fine" })
+    {
+        auto& data = saved["melodic"][key];
+        data.erase (data.begin() + 27, data.end());
+    }
+    saved.erase ("noteGlides");
+    REQUIRE (engine.deserializeForPersistence (saved));
+    const auto legacy = engine.makePlaybackSnapshot();
+    CHECK_FALSE (legacy.sources[0][1][3].noteGlide);
+    CHECK (legacy.melodic.patch.values[P::voiceMode] == P::poly);
+    CHECK (legacy.melodic.patch.values[P::glide] == 0);
+    CHECK (std::abs (legacy.melodic.patch.precise (P::impact) - 82.4) < 0.001);
+    CHECK (legacy.melodic.patch.values[P::filterEnv] == -40);
+    CHECK (legacy.sourceSettings[0].melodicLocks[2][11] == 101);
 }

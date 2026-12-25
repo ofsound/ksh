@@ -3622,13 +3622,7 @@ TEST_CASE ("iPhone settings remember context and pattern clearing requires the s
     CHECK_FALSE (trackSettings.getToggleState());
     phoneButton (editor, "Open menu").onClick();
     CHECK (phoneButton (editor, "Settings").getToggleState());
-    auto& lockScale = phoneButton (editor, "Lock Scale");
-    CHECK_FALSE (lockScale.getToggleState());
-    lockScale.onClick();
-    CHECK (lockScale.getToggleState());
-    CHECK (processor.isScaleLocked());
     phoneButton (editor, "Close menu").onClick();
-    CHECK_FALSE (lockScale.isVisible());
 }
 
 TEST_CASE ("Compact touch layouts clear selection without moving mode controls", "[native-ui][iphone][auv3]")
@@ -4391,8 +4385,7 @@ TEST_CASE ("iPhone visible tracks enlarge the grid and scroll without changing t
     REQUIRE (tracks != nullptr);
     CHECK (trackZoom->isVisible());
     CHECK (tracks->isVisible());
-    const auto& lockScale = phoneButton (editor, "Lock Scale");
-    CHECK (tracks->getX() > lockScale.getRight());
+    CHECK (tracks->getX() > phoneButton (editor, "Recording timing options").getRight());
     CHECK (trackZoom->getX() > tracks->getRight());
     CHECK (trackZoom->getY() == tracks->getY());
     CHECK (tracks->getY() < phoneButton (editor, "Channel colors").getY());
@@ -4698,6 +4691,7 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     editor.setSize (812, 390);
     REQUIRE (module->findParentComponentOfClass<ModuleView>()->isVisible());
     CHECK (editor.controller.state.playback.channels[0].sound.current().sampleIndex == 3);
+    checkDial (module->filterRes);
     for (const auto& dial : module->dials)
         checkDial (dial);
     for (auto* child : editor.getChildren())
@@ -4800,7 +4794,7 @@ TEST_CASE ("Phone menu slides directly into rack and New Project restores the si
     CHECK_FALSE (grid.isShowing());
 }
 
-TEST_CASE ("iPhone Project New respects Lock Scale and otherwise loads six drums and six pentatonic notes", "[native-ui][iphone][phone-new]")
+TEST_CASE ("iPhone Project New loads six drums and six pentatonic notes", "[native-ui][iphone][phone-new]")
 {
     using AP = juce::AudioProcessor;
     AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
@@ -4810,8 +4804,6 @@ TEST_CASE ("iPhone Project New respects Lock Scale and otherwise loads six drums
     auto prefs = std::make_shared<juce::PropertiesFile> (file.getFile(), juce::PropertiesFile::Options {});
     prefs->setValue ("compactTracks", 16);
     prefs->setValue ("iphoneVisibleTracks", 8);
-    const bool locked = GENERATE (false, true);
-    processor.setScaleLocked (locked);
     for (int i = 0; i < 16; ++i)
     {
         REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { i + 1, 0, 1, 1 }));
@@ -4834,19 +4826,7 @@ TEST_CASE ("iPhone Project New respects Lock Scale and otherwise loads six drums
     const auto& state = editor.controller.state.playback;
     CHECK (editor.layout.channels == 12);
     CHECK (editor.layout.visibleTracks() == 6);
-    CHECK (processor.isScaleLocked() == locked);
     CHECK_FALSE (processor.isDocumentModified());
-    if (locked)
-    {
-        for (int i = 0; i < editor.layout.channels; ++i)
-        {
-            const auto& track = state.channels[static_cast<size_t> (i)];
-            CHECK_FALSE (track.sound.enabled);
-            CHECK_FALSE (track.controller);
-            CHECK (track.note == 36 + i);
-        }
-        return;
-    }
     CHECK (state.melodic.enabled);
     constexpr std::array notes { 48, 51, 53, 55, 58, 60 };
     for (size_t i = 0; i < notes.size(); ++i)

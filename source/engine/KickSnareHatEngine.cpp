@@ -1221,6 +1221,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     nlohmann::json spans = nlohmann::json::array();
     nlohmann::json splitGates = nlohmann::json::array();
     nlohmann::json ccValues = nlohmann::json::array();
+    nlohmann::json noteGlides = nlohmann::json::array();
     nlohmann::json ccGlides = nlohmann::json::array();
     nlohmann::json splitCcValues = nlohmann::json::array();
     auto locks = nlohmann::json::array();
@@ -1255,6 +1256,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                     spans.push_back ({ source, channel, step, cell.span });
                 if (cell.ccValue >= 0)
                     ccValues.push_back ({ source, channel, step, cell.ccValue });
+                if (cell.noteGlide) noteGlides.push_back ({ source, channel, step });
                 if (cell.ccGlide != 0)
                     ccGlides.push_back ({ source, channel, step, cell.ccGlide });
                 for (int split = 0; split < Constants::maxRoll; ++split)
@@ -1309,7 +1311,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
             }
             const bool tuned = std::ranges::any_of (sound.patches, [] (const auto& patch) { return patch.cents != 0; });
             const bool envelope = tuned || sound.filterTimeIndex != 2 || sound.feedbackMode != 2 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch) { return patch.filterEnvelope != 0; });
-            const bool extended = envelope || sound.slope != 0 || sound.resonanceAmount != 0;
+            const bool extended = envelope || sound.slope != 0 || sound.resonanceTenths != 0;
             const bool shaped = extended || sound.filterMode != 0 || std::any_of (sound.patches.begin(), sound.patches.end(), [] (const auto& patch)
             {
                 return patch.semitones != 0 || patch.decayAmount != 100;
@@ -1332,7 +1334,8 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                 if (extended)
                 {
                     entry.push_back (sound.slope);
-                    entry.push_back (sound.resonanceAmount);
+                    // Keep the v1 preset index. Non-preset values carry exact tenths in soundFine.
+                    entry.push_back ((sound.resonanceTenths + 125) / 250);
                     if (envelope)
                         for (const auto& patch : sound.patches) entry.push_back (patch.filterEnvelope);
                 }
@@ -1342,7 +1345,9 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
             if (tuned)
                 for (const auto& patch : sound.patches) entry.push_back (patch.cents);
             soundTracks.push_back (std::move (entry));
-            if (sound.fine != TrackSound::Fine {})
+            if (sound.resonanceTenths % 250 != 0)
+                soundFine.push_back ({ channel, sound.fine, sound.resonanceTenths });
+            else if (sound.fine != TrackSound::Fine {})
                 soundFine.push_back ({ channel, sound.fine });
         }
         if (channelState.controller || channelState.ccNumber != 1
@@ -1446,6 +1451,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
         state["soundLocks"] = std::move (locks);
     if (! ccValues.empty())
         state["ccValues"] = std::move (ccValues);
+    if (!noteGlides.empty()) state["noteGlides"] = std::move (noteGlides);
     if (! ccGlides.empty())
         state["ccGlides"] = std::move (ccGlides);
     if (! splitCcValues.empty())
@@ -1558,18 +1564,27 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
                 return false;
     }
 
+    if (const auto slides = state.find ("noteGlides"); slides != state.end())
+    {
+        if (!slides->is_array() || slides->size() > Constants::sourceCount * Constants::maxChannels * Constants::maxSteps) return false;
+        for (const auto& e : *slides)
+            if (!e.is_array() || e.size() != 3 || !std::ranges::all_of (e, [] (const auto& v) { return v.is_number_integer() && v >= 0; })
+                || e[0] >= Constants::sourceCount || e[1] >= Constants::maxChannels || e[2] >= Constants::maxSteps) return false;
+    }
+
     if (const auto fine = state.find ("soundFine"); fine != state.end())
     {
         if (!fine->is_array() || fine->size() > Constants::maxChannels) return false;
         for (const auto& row : *fine)
-            if (!row.is_array() || row.size() != 2 || !row[0].is_number_integer() || row[0] < 0 || row[0] >= Constants::maxChannels
+            if (!row.is_array() || (row.size() != 2 && row.size() != 3) || !row[0].is_number_integer() || row[0] < 0 || row[0] >= Constants::maxChannels
+                || (row.size() == 3 && (!row[2].is_number_integer() || row[2] < 0 || row[2] > 1000))
                 || !row[1].is_array() || row[1].size() != TrackSound::Fine {}.size()
                 || !std::ranges::all_of (row[1], [] (const auto& v) { return v.is_number_integer() && v >= -5 && v <= 5; })) return false;
     }
 
     if (const auto entries = state.find ("melodicLocks"); entries != state.end())
     {
-        const bool old = state.contains ("melodic") && state["melodic"]["patch"].size() != MelodicPatch::count;
+        const bool old = state.contains ("melodic") && !MelodicPatch::modern (state["melodic"]["patch"].size());
         if (!entries->is_array() || !std::all_of (entries->begin(), entries->end(),
                 [old] (const auto& e) { return MelodicRack::validEdit (e, false, old); }))
             return false;
@@ -1825,7 +1840,7 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
             if (entry.size() >= 34)
             {
                 sound.set (TrackSound::decaySlope, entry[32].get<int>());
-                sound.set (TrackSound::resonance, entry[33].get<int>());
+                sound.set (TrackSound::resonance, entry[33].get<int>() * 25);
             }
             sound.set (TrackSound::driveType, entry.size() >= 22 ? entry[20].get<int>() : 0);
             sound.set (TrackSound::reverbType, entry.size() >= 22 ? entry[21].get<int>() : 0);
@@ -1836,7 +1851,11 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
 
     if (const auto fine = state.find ("soundFine"); fine != state.end())
         for (const auto& row : *fine)
-            channels[row[0].get<size_t>()].sound.fine = row[1].get<TrackSound::Fine>();
+        {
+            auto& sound = channels[row[0].get<size_t>()].sound;
+            sound.fine = row[1].get<TrackSound::Fine>();
+            if (row.size() == 3) sound.resonanceTenths = row[2].get<int>();
+        }
 
     if (const auto tracks = state.find ("ccRows"); tracks != state.end())
         for (const auto& track : *tracks)
@@ -1976,12 +1995,15 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
         }
     }
 
+    if (const auto slides = state.find ("noteGlides"); slides != state.end())
+        for (const auto& e : *slides)
+            sources[e[0].get<size_t>()][e[1].get<size_t>()][e[2].get<size_t>()].noteGlide = true;
     for (auto& settings : sourceSettings) settings.melodicLocks = {};
     if (const auto entries = state.find ("melodicLocks"); entries != state.end())
         for (const auto& e : *entries)
         {
             auto& locks = sourceSettings[e[0].get<size_t>()].melodicLocks[e[1].get<size_t>()];
-            const bool old = state.contains ("melodic") && state["melodic"]["patch"].size() != MelodicPatch::count;
+            const bool old = state.contains ("melodic") && !MelodicPatch::modern (state["melodic"]["patch"].size());
             const auto lane = MelodicRack::storedLane (e[2].get<size_t>(), old);
             locks.write (lane, e[3].get<uint8_t>());
             if (e.size() == 5) locks.setGlide (lane, e[4].get<bool>());

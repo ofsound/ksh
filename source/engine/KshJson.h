@@ -38,6 +38,7 @@ inline void to_json (nlohmann::json& json, const Cell& cell)
         json["splitVelocities"] = cell.splitVelocities;
     if (cell.ccValue >= 0)
         json["ccValue"] = cell.ccValue;
+    if (cell.noteGlide) json["noteGlide"] = true;
     if (cell.ccGlide != 0)
         json["ccGlide"] = cell.ccGlide;
     if (cell.splitCcValues != Cell {}.splitCcValues)
@@ -85,6 +86,7 @@ inline void from_json (const nlohmann::json& json, Cell& cell)
 
     cell.nudge = json.value ("nudge", 0);
     cell.ccValue = json.value ("ccValue", -1);
+    cell.noteGlide = json.value ("noteGlide", false);
     cell.ccGlide = json.value ("ccGlide", 0);
     cell.span = json.value ("span", CellDefaults::span);
     cell.splitGates = json.value ("splitGates", Cell {}.splitGates);

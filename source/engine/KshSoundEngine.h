@@ -55,6 +55,11 @@ public:
             if (eventCount < synth.motion.size()) synth.motion[eventCount++] = { offset, locks };
         }
         std::span<const MelodicLockEvent> melodicEvents() const { return { synth.motion.data(), eventCount }; }
+        void addArticulation (MelodicArticulation a)
+        {
+            if (noteCount < synth.notes.size()) synth.notes[noteCount++] = a;
+        }
+        std::span<const MelodicArticulation> articulations() const { return { synth.notes.data(), noteCount }; }
         void setLocks (size_t track, int sampleOffset, const SoundLocks&);
         void triggerSound (int track, int sampleOffset, int velocity, const DrumLocks* origin = nullptr);
         void finishTracks (bool soloMelodic);
@@ -66,7 +71,7 @@ public:
         juce::AudioBuffer<float>& output;
         const PlaybackSnapshot& state;
         double tempo;
-        size_t eventCount = 0;
+        size_t eventCount = 0, noteCount = 0;
         int position = 0;
         std::array<TrackSound, Constants::maxChannels> sounds;
         std::array<bool, Constants::maxChannels> locked {};
@@ -76,6 +81,7 @@ public:
     };
 
 private:
+    std::vector<MelodicArticulation> notes;
     std::vector<MelodicLockEvent> motion;
     struct Meter
     {

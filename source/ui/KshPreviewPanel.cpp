@@ -378,7 +378,10 @@ namespace ksh::ui
             if (controller.lockGlideState().has_value())
                 controller.toggleLockGlide();
             else
-                controller.toggleCcGlide (controller.selection (true));
+            {
+                const auto targets = controller.selection (true);
+                controller.toggleStepGlide (targets, std::ranges::any_of (targets, [this] (Location p) { return controller.isControllerTrack (p.channel); }));
+            }
         };
         addAndMakeVisible (probability);
         addAndMakeVisible (nudge);
@@ -1071,8 +1074,10 @@ namespace ksh::ui
         const bool ccOnly = active && ccCount == static_cast<ptrdiff_t> (selected.size());
         const bool mixedTypes = ccCount > 0 && !ccOnly;
         const auto lockGlide = controller.lockGlideState();
-        const bool showGlide = (lockGlide.has_value() || ccCount > 0) && stepInspectorVisible;
-        glide.setTooltip (lockGlide ? "Glide to the next Mod value on this parameter" : "Glide from this CC step to the next");
+        const bool notes = !lockGlide && !ccCount && std::ranges::any_of (selected, [this] (Location p) { return controller.canSlide (p.channel); });
+        glide.setTitle (notes ? "Glide into note" : "Glide to next");
+        const bool showGlide = (notes || lockGlide.has_value() || ccCount > 0) && stepInspectorVisible;
+        glide.setTooltip (notes ? "Slide into this note using the synth Glide time" : lockGlide ? "Glide to the next Mod value on this parameter" : "Glide from this CC step to the next");
         if (glide.isVisible() != showGlide)
         {
             glide.setVisible (showGlide);
@@ -1082,8 +1087,9 @@ namespace ksh::ui
         if (lockGlide)
             glide.setToggleState (*lockGlide, juce::dontSendNotification);
         else if (showGlide)
-            glide.setToggleState (std::ranges::all_of (selected, [this] (Location location)
-                { return !controller.isControllerTrack (location.channel) || controller.glidesToNext (location); }), juce::dontSendNotification);
+            glide.setToggleState (std::ranges::all_of (selected, [this, notes] (Location location)
+                { return notes ? !controller.canSlide (location.channel) || controller.stepGlides (location)
+                               : !controller.isControllerTrack (location.channel) || controller.glidesToNext (location); }), juce::dontSendNotification);
         if (std::exchange (ccValueInspector, ccOnly) != ccOnly)
         {
             velocity.minimum = ccOnly ? 0 : -127;

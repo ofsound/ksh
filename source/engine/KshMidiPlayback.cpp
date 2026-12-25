@@ -532,7 +532,7 @@ int MidiPlaybackRunner::sampleOffsetForBeat (double beat) const
                                         static_cast<double> (std::numeric_limits<int>::max())));
 }
 
-bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track, int source, int sourceStep)
+bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track, int source, int sourceStep, MelodicArticulation articulation)
 {
     if (blockAttackCount >= maxBlockAttacks)
         return false;
@@ -541,7 +541,7 @@ bool MidiPlaybackRunner::collectAttack (int onSample, int midiChannel, int pitch
                    + static_cast<size_t> (clampInt (pitch, 0, 127));
     const int durationSamples = std::max (1, static_cast<int> (std::llround (durationMs * sampleRate / 1000.0)));
     blockAttacks[blockAttackCount] = { onSample, durationSamples, blockAttackCount, key,
-                                      static_cast<juce::uint8> (clampInt (velocity, 1, 127)), static_cast<int8_t> (source), static_cast<int8_t> (sourceStep), track };
+                                      static_cast<juce::uint8> (clampInt (velocity, 1, 127)), static_cast<int8_t> (source), static_cast<int8_t> (sourceStep), track, articulation };
     ++blockAttackCount;
     return true;
 }
@@ -553,20 +553,20 @@ void MidiPlaybackRunner::scheduleHit (double beat,
                                       int earliestHitSample,
                                       int span,
                                       int roll,
-                                      bool trackMuted)
+                                      bool trackMuted, MelodicArticulation articulation)
 {
     const int offset = sampleOffsetForBeat (beat);
     const int onSample = std::max ({ 0, earliestHitSample, offset });
 
     if (onSample >= numSamples)
     {
-        if (pendingNoteOnCount < pendingNoteOns.size())
-            pendingNoteOns[pendingNoteOnCount++] = { std::max (beat, blockStartBeat + earliestHitSample * beatsPerSample), hit, span, roll };
+        if (pendingNoteOnCount < maxPendingNoteOns)
+            pendingNoteOns[pendingNoteOnCount++] = { std::max (beat, blockStartBeat + earliestHitSample * beatsPerSample), hit, span, roll, articulation };
         return;
     }
 
     if (!trackMuted && !wasRecordedHit (hit, blockStartSample + offset)
-        && collectAttack (onSample, hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1, hit.uiSource - 1, hit.uiSourceStep - 1))
+        && collectAttack (onSample, hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1, hit.uiSource - 1, hit.uiSourceStep - 1, articulation))
         result.addNoteHit (hit);
 }
 
@@ -712,6 +712,33 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
             const int baseVelocity = roll > 1 ? cell.splitVelocity (rollIndex) : cell.velocity;
             const double range = static_cast<double> (baseVelocity) * (static_cast<double> (macros.velocityHumanize) / 100.0);
             const int velocity = clampInt (static_cast<int> (std::lround (baseVelocity + velocityVariation * range)), 1, 127);
+            MelodicArticulation articulation;
+            articulation.slide = cell.noteGlide && rollIndex == 0;
+            if (snapshot.melodic.enabled && !track.sound.enabled && rollIndex == roll - 1)
+            {
+                // Span sustains a single hit. Bridge at most one empty step to
+                // a slide across Note tracks, following each track's own loop.
+                double hold = spanned && roll == 1 ? intervalSteps : 0;
+                for (int distance = cell.span; snapshot.hasNoteGlides && distance <= cell.span + 1; ++distance)
+                {
+                    bool found = false;
+                    for (int row = 0; row < snapshot.channelCount; ++row)
+                    {
+                        const auto& other = snapshot.channels[static_cast<size_t> (row)];
+                        if (other.controller || other.sound.enabled || (macros.mutedTracks & (1u << row))) continue;
+                        const auto next = playbackCell (snapshot, row, source, globalStep + distance).second;
+                        if (!next.enabled || !next.probability || macros.isStepMuted (next.source, row, next.sourceStep)) continue;
+                        found = true;
+                        if (!next.noteGlide) continue;
+                        const auto offset = splitOffsetInSteps (next, 0, globalStep + distance, macros.swing,
+                                                                snapshot.swingSubdivisionIndex, timingRange);
+                        hold = std::max (hold, distance + offset - delaySteps);
+                        articulation.bridge = true;
+                    }
+                    if (found) break;
+                }
+                if (hold > 0) articulation.holdSamples = 1 + static_cast<int> (std::round (hold * beatsPerStep / beatsPerSample));
+            }
             scheduleHit (beat,
                          numSamples,
                          NativeHit {
@@ -729,7 +756,7 @@ void MidiPlaybackRunner::evaluateGlobalStep (const PlaybackSnapshot& snapshot,
                          result,
                          earliestHitSample,
                          cell.span,
-                         roll, (macros.mutedTracks & (1u << channel)) != 0);
+                         roll, (macros.mutedTracks & (1u << channel)) != 0, articulation);
         }
     }
 }
@@ -929,7 +956,7 @@ void MidiPlaybackRunner::collectPendingNoteOns (const PlaybackSnapshot& snapshot
             auto hit = pending.hit;
             hit.durationMs = rollNoteDurationMs (stepDurationMs * pending.span, pending.roll);
             if (!wasRecordedHit (hit, blockStartSample + offset)
-                && collectAttack (std::max (0, offset), hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1, hit.uiSource - 1, hit.uiSourceStep - 1))
+                && collectAttack (std::max (0, offset), hit.midiChannel, hit.pitch, hit.velocity, hit.durationMs, hit.uiChannel - 1, hit.uiSource - 1, hit.uiSourceStep - 1, pending.articulation))
                 result.addNoteHit (hit);
         }
         else
@@ -991,6 +1018,7 @@ void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot
             }
             continue;
         }
+        if (soundEngine) soundEngine->addArticulation (attack->articulation);
         const auto key = attack->key;
         const auto onset = blockStartSample + attack->sampleOffset;
         auto& deadline = gateDeadlines[key];

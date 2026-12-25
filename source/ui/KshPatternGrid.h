@@ -58,6 +58,7 @@ namespace ksh::ui
         std::function<void (int)> openTrackPlayback;
         void openSoundDrawing (int channel, int lane);
         juce::Rectangle<float> modSoloBounds() const;
+        juce::Rectangle<float> modModeBounds (bool steps) const;
         juce::Rectangle<float> modButtonBounds (int index) const;
         void showSoundLane (int channel, int lane);
         juce::Rectangle<float> velocityDrawingBounds() const;
@@ -282,6 +283,18 @@ namespace ksh::ui
         juce::TimedCallback velocityTapTimer { [this] { finishVelocityTap(); } };
         std::optional<juce::Point<float>> velocityDrawPoint;
         bool velocityDrawTouchTap = false;
+        bool modSteps = false;
+        struct ModPress
+        {
+            int step;
+            juce::Point<float> down;
+            uint8_t code;
+            bool moved = false;
+        };
+        std::optional<ModPress> modPress;
+        void pressModPoint (const juce::MouseEvent&);
+        void editModPoint (float dy, bool toggle = false, bool erase = false);
+        void paintModSteps (juce::Graphics&, int, juce::Rectangle<float>, size_t, TrackSound::Lane, LoopRange, juce::Colour, bool);
         std::array<int, Constants::maxChannels> lockLanes {}; // One-based, zero shows steps.
         std::array<int, Constants::maxChannels> recentDrumLanes {};
         int recentMelodicLane = 0;

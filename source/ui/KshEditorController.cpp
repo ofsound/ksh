@@ -40,6 +40,7 @@ namespace ksh::ui
             for (size_t i = 0; i < a.soundLocks.size(); ++i)
                 visit (target.soundLocks[i], a.soundLocks[i], b.soundLocks[i]);
             visit (target.soundLocks.glideBits, a.soundLocks.glideBits, b.soundLocks.glideBits);
+            visit (target.noteGlide, a.noteGlide, b.noteGlide);
             visit (target.ccGlide, a.ccGlide, b.ccGlide);
             visit (target.probability, a.probability, b.probability);
             visit (target.cycle, a.cycle, b.cycle);
@@ -284,22 +285,30 @@ namespace ksh::ui
     {
         return isControllerTrack (location.channel) && cell (location).ccGlide != 0;
     }
-    void EditorController::toggleCcGlide (const std::vector<Location>& locations)
+    bool EditorController::canSlide (int track) const
+    {
+        const auto& stateNow = state.playback;
+        return stateNow.melodic.enabled && juce::isPositiveAndBelow (track, stateNow.channelCount)
+            && !isControllerTrack (track) && !stateNow.channels[static_cast<size_t> (track)].sound.enabled
+            && processor.hasSoundOutput();
+    }
+    void EditorController::toggleStepGlide (const std::vector<Location>& locations, bool cc)
     {
         if (editing())
             return;
 
-        const auto isCcStep = [this] (Location p) { return isControllerTrack (p.channel) && cell (p).enabled; };
-        if (!std::ranges::any_of (locations, isCcStep))
+        const auto eligible = [this, cc] (Location p) { return (cc ? isControllerTrack (p.channel) : canSlide (p.channel)) && cell (p).enabled; };
+        if (!std::ranges::any_of (locations, eligible))
             return;
-        const bool glide = std::ranges::any_of (locations, [&] (Location p) { return isCcStep (p) && !glidesToNext (p); });
-        begin ("Glide to next");
+        const bool glide = std::ranges::any_of (locations, [&] (Location p) { return eligible (p) && !stepGlides (p); });
+        begin (cc ? "Glide to next" : "Glide into note");
         for (const auto location : locations)
         {
-            if (!isCcStep (location))
+            if (!eligible (location))
                 continue;
             auto next = cell (location);
-            next.ccGlide = glide ? 1 : 0;
+            if (cc) next.ccGlide = glide ? 1 : 0;
+            else next.noteGlide = glide;
             editCell (location, next);
         }
         commit();

@@ -2514,3 +2514,38 @@ TEST_CASE ("Parameter glides interpolate only the chosen lane and follow playbac
     state.sourceSettings[0].loopRanges[0] = { 0, 8 };
     CHECK (parameterRamp (state, 0, 9, 0, {}).at (0)[3] == 101);
 }
+
+TEST_CASE ("Note slides bridge tracks without extending external MIDI gates", "[engine][melodic][glide]")
+{
+    EngineFixture fixture;
+    fixture.clearAll();
+    auto& engine = fixture.engine;
+    engine.setStaticSource (0);
+    engine.setRate ("16n");
+    engine.setMelodic ({ true, {} });
+    engine.setCell (0, 0, 0, Cell { .enabled = true });
+    engine.setCell (0, 1, 2, Cell { .enabled = true, .noteGlide = true, .span = 3 });
+    const auto state = engine.makePlaybackSnapshot();
+    MidiPlaybackRunner runner;
+    runner.prepare (48000);
+    SoundEngine synth;
+    synth.prepare (48000);
+    juce::AudioBuffer<float> audio (2, 18000);
+    audio.clear();
+    juce::MidiBuffer midi;
+    SoundEngine::Block block (synth, audio, state, 120);
+    runner.processBlock (state, 0, 120, true, 18000, midi, {}, {}, 0, {}, 0, nullptr, {}, &block);
+    const auto notes = block.articulations();
+    REQUIRE (notes.size() == 2);
+    CHECK_FALSE (notes[0].slide);
+    CHECK (notes[0].bridge);
+    CHECK (notes[0].holdSamples == 12001);
+    CHECK (notes[1].slide);
+    CHECK (notes[1].holdSamples == 18001);
+    REQUIRE (midi.getNumEvents() == 4);
+    auto it = midi.begin();
+    CHECK ((*it++).samplePosition == 0);
+    CHECK ((*it++).samplePosition == 4800);
+    CHECK ((*it++).samplePosition == 12000);
+    CHECK ((*it).samplePosition == 16800);
+}

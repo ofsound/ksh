@@ -157,7 +157,7 @@ TEST_CASE ("plugin state roundtrips through getStateInformation", "[plugin][pers
     CHECK_FALSE (engine.sources[0][15][4].enabled);
 }
 
-TEST_CASE ("Scale lock carries mixed track assignments through project changes", "[plugin][persistence][scale]")
+TEST_CASE ("Legacy scale lock does not override project or starter track assignments", "[plugin][persistence][scale]")
 {
     auto current = std::make_unique<PluginProcessor>();
     auto incoming = std::make_unique<PluginProcessor>();
@@ -167,38 +167,28 @@ TEST_CASE ("Scale lock carries mixed track assignments through project changes",
     REQUIRE (incoming->dispatchUiEngineCommand ("channel_cc", { 2, 1, 0, 3 }));
     REQUIRE (incoming->dispatchUiEngineCommand ("channel_label", { 1, "Incoming" }));
     REQUIRE (incoming->dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 84 }));
-    const auto locked = readScale (*current);
+    const auto original = readScale (*current);
     const auto incomingScale = readScale (*incoming);
-    REQUIRE (locked[15].controller);
+    REQUIRE (original[15].controller);
     REQUIRE (incomingScale[1].controller);
     const auto project = incoming->enginePersistenceState().dump();
 
-    current->markDocumentClean();
-    current->setScaleLocked (true);
-    CHECK_FALSE (current->isDocumentModified());
-    CHECK_FALSE (current->enginePersistenceState().contains ("scaleLocked"));
-    const auto hostState = getPluginState (*current);
-    REQUIRE (current->loadStateFromData (project.data(), static_cast<int> (project.size())));
-    {
-        const auto loaded = current->enginePlaybackSnapshot();
-        CHECK (captureScale (loaded.channels) == locked);
-        CHECK (loaded.channels[0].label == "Incoming");
-        CHECK (loaded.sources[0][0][0].enabled);
-    }
+    auto legacy = current->enginePersistenceState();
+    legacy["scaleLocked"] = true;
+    setPluginStateText (*current, legacy.dump());
+    CHECK (readScale (*current) == original);
+    CHECK_FALSE (getPluginState (*current).toString().contains ("scaleLocked"));
+    const bool imported = GENERATE (false, true);
+    REQUIRE (current->loadStateFromData (project.data(), static_cast<int> (project.size()), imported));
+    const auto loaded = current->enginePlaybackSnapshot();
+    CHECK (captureScale (loaded.channels) == incomingScale);
+    CHECK (loaded.channels[0].label == "Incoming");
+    CHECK (loaded.sources[0][0][0].enabled);
 
+    setPluginStateText (*current, legacy.dump());
     current->resetProject();
-    CHECK (readScale (*current) == locked);
-    REQUIRE (current->loadStateFromData (project.data(), static_cast<int> (project.size()), true));
-    CHECK (readScale (*current) == locked);
-    setPluginState (*current, getPluginState (*incoming));
-    CHECK_FALSE (current->isScaleLocked());
-    CHECK (readScale (*current) == incomingScale);
-    setPluginState (*current, hostState);
-    CHECK (current->isScaleLocked());
-    CHECK (readScale (*current) == locked);
-    current->setScaleLocked (false);
-    REQUIRE (current->loadStateFromData (project.data(), static_cast<int> (project.size())));
-    CHECK (readScale (*current) == incomingScale);
+    incoming->resetProject();
+    CHECK (readScale (*current) == readScale (*incoming));
 }
 
 TEST_CASE ("User scale presets round-trip independently of project data", "[plugin][persistence][scale]")

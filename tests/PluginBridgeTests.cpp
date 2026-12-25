@@ -2318,7 +2318,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     set (1, S::filterType, 5);
     set (1, S::filterEnv, -67);
     set (1, S::filterTime, 4);
-    set (1, S::resonance, 4);
+    set (1, S::resonance, 100);
     set (1, S::decaySlope, 3);
     set (1, S::drive, 15);
     set (1, S::reverb, 33);
@@ -2345,7 +2345,7 @@ TEST_CASE ("Sound tracks render independent one shots without sending MIDI", "[p
     CHECK (restored.sound.reverbMode == 2);
     CHECK (restored.sound.filterMode == 5);
     CHECK (restored.sound.slope == 3);
-    CHECK (restored.sound.resonanceAmount == 4);
+    CHECK (restored.sound.resonanceTenths == 1000);
     CHECK (restored.sound.driveMode == 3);
     CHECK (restored.sound.echo == 40);
     CHECK (restored.sound.sync == 4);
@@ -2649,6 +2649,8 @@ TEST_CASE ("The three Melodic macros are independently lockable", "[melodic][loc
     CHECK (patch.values[P::motion] == -100);
     CHECK (P::parse (patch.values) == patch);
     auto previous = nlohmann::json (patch.values);
+    // The 29-field legacy layout predates Glide, Voice and Portamento.
+    previous.erase (previous.begin() + 27, previous.end());
     previous[2] = 0;
     previous.insert (previous.begin() + 24, { 100, 0 });
     CHECK (P::parse (previous) == patch);
@@ -3094,4 +3096,86 @@ TEST_CASE ("Filter time changes only the synth sweep and attack can start immedi
     CHECK (render (0, 0) == Catch::Approx (render (4, 0)));
     CHECK (std::abs (render (0, 60) - render (4, 60)) > 1.0e-6f);
     CHECK (ksh::MelodicSettings::parse (settings.json()) == settings);
+}
+
+TEST_CASE ("Legato ties retain the ringing voice while Mono retriggers", "[melodic][glide]")
+{
+    using P = ksh::MelodicPatch;
+    ksh::MelodicSynth synth;
+    synth.prepare (48000);
+    ksh::MelodicSettings settings { true, {} };
+    settings.patch.set (P::glide, 20);
+    settings.patch.set (P::release, 0);
+    const auto render = [&] (int mode, bool tie)
+    {
+        synth.reset();
+        settings.patch.set (P::voiceMode, mode);
+        juce::AudioBuffer<float> audio (2, 12000);
+        audio.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 48, 1.0f), 0);
+        if (tie)
+        {
+            midi.addEvent (juce::MidiMessage::noteOff (1, 48), 4800);
+            midi.addEvent (juce::MidiMessage::noteOn (1, 48, 1.0f), 6000);
+        }
+        midi.addEvent (juce::MidiMessage::noteOff (1, 48), 10500);
+        const std::array notes { ksh::MelodicArticulation { 6001, false, true }, ksh::MelodicArticulation { 0, true, false } };
+        synth.render (audio, settings, midi, {}, false, 120, {}, notes);
+        return audio;
+    };
+    auto tie = render (P::legato, true);
+    CHECK (tie.getMagnitude (4900, 1000) > 0.001f);
+    CHECK (tie.getMagnitude (11000, 900) < 1e-6f);
+    const auto continuous = render (P::legato, false);
+    tie.addFrom (0, 0, continuous, 0, 0, 12000, -1.0f);
+    CHECK (tie.getMagnitude (0, 0, 12000) < 1e-6f);
+    auto retrigger = render (P::mono, true);
+    retrigger.addFrom (0, 0, continuous, 0, 0, 12000, -1.0f);
+    CHECK (retrigger.getMagnitude (0, 6000, 2000) > 0.001f);
+}
+
+TEST_CASE ("Live portamento distinguishes overlaps, separated chords and held key return", "[melodic][glide]")
+{
+    using P = ksh::MelodicPatch;
+    ksh::MelodicSynth synth;
+    synth.prepare (48000);
+    ksh::MelodicSettings settings { true, {} };
+    settings.patch.set (P::release, 0);
+    const auto render = [&] (int mode, int port, int glide, bool overlap)
+    {
+        synth.reset();
+        settings.patch.set (P::voiceMode, mode);
+        settings.patch.set (P::portamento, port);
+        settings.patch.set (P::glide, glide);
+        juce::AudioBuffer<float> audio (2, 15000);
+        audio.clear();
+        juce::MidiBuffer live;
+        for (int root : { 48, 55 })
+        {
+            live.addEvent (juce::MidiMessage::noteOn (1, root, 1.0f), 0);
+            live.addEvent (juce::MidiMessage::noteOff (1, root), overlap ? 13000 : 3000);
+            live.addEvent (juce::MidiMessage::noteOn (1, root + 3, 1.0f), 5000);
+            live.addEvent (juce::MidiMessage::noteOff (1, root + 3), 10000);
+            if (mode != P::poly) break;
+        }
+        synth.render (audio, settings, {}, live, false);
+        return audio;
+    };
+    for (int mode : { P::poly, P::mono, P::legato })
+    {
+        const auto plain = render (mode, P::always, 0, false);
+        for (int port : { P::steps, P::overlap, P::always })
+        {
+            auto separated = render (mode, port, 20, false);
+            separated.addFrom (0, 0, plain, 0, 0, 15000, -1.0f);
+            CHECK ((separated.getMagnitude (0, 5000, 3500) > 0.001f) == (port == P::always));
+            auto held = render (mode, port, 20, true);
+            CHECK (held.getMagnitude (10500, 2000) > 0.001f);
+            CHECK (held.getMagnitude (13500, 1000) < 1e-6f);
+            const auto direct = render (mode, port, 0, true);
+            held.addFrom (0, 0, direct, 0, 0, 15000, -1.0f);
+            CHECK (held.getMagnitude (0, 5000, 3500) > 0.001f);
+        }
+    }
 }

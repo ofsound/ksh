@@ -160,8 +160,8 @@ struct ParameterLocks : std::array<uint8_t, N>
 };
 
 // Drum locks live in every cell. The wider set is shared once per pattern step.
-using DrumLocks = ParameterLocks<11>;
-using SoundLocks = ParameterLocks<17>;
+using DrumLocks = ParameterLocks<12>;
+using SoundLocks = ParameterLocks<19>;
 
 struct Cell
 {
@@ -171,6 +171,7 @@ struct Cell
     DrumLocks soundLocks {};
     int8_t source = -1;
     int8_t sourceStep = 0;
+    bool noteGlide = false;
     int velocity = 100;
     int probability = 100;
     int cycle = 1;
@@ -298,6 +299,7 @@ inline bool Cell::unconditional() const
     out.span = clampInt (cell.span, 1, Constants::maxSteps);
     out.ccValue = clampInt (cell.ccValue, -1, 127);
     out.splitCcValues = cell.splitCcValues;
+    out.noteGlide = cell.noteGlide;
     out.ccGlide = clampInt (cell.ccGlide, 0, 1);
     out.splitGates = cell.splitGates;
     for (int i = 0; i < Constants::maxRoll; ++i)
@@ -307,7 +309,7 @@ inline bool Cell::unconditional() const
 
 struct TrackSound
 {
-    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion, attack, sustain, spectrumX, spectrumY, filterTime, fineTune };
+    enum Control { module, sample, filter, drive, reverb, delay, division, volume, pan, driveType, reverbType, tune, decay, filterType, decaySlope, resonance, filterEnv, impact, material, release, width, delayFeedback, motion, attack, sustain, spectrumX, spectrumY, filterTime, fineTune, glideTime };
     struct Lane
     {
         Control control;
@@ -324,11 +326,11 @@ struct TrackSound
     static constexpr int fxPerKit = kitSize - fxModule;
     static constexpr int sampleCount (int type) { return type == fxModule ? kitCount * fxPerKit : kitCount; }
     static constexpr int kitSample (int kit, int slot) { return slot < fxModule ? kit : kit * fxPerKit + slot - fxModule; }
-    static constexpr std::array<Lane, 11> lanes {{
+    static constexpr std::array<Lane, DrumLocks {}.size()> lanes {{
         { sample, "Sample", 0, kitCount * fxPerKit - 1 }, { tune, "Tune", -24, 24 }, { decay, "Decay", 0, 100 },
         { filter, "Filter", -100, 100 }, { drive, "Drive", 0, 100 }, { reverb, "Reverb", 0, 100 },
         { delay, "Delay", 0, 100 }, { pan, "Pan", -100, 100 }, { volume, "Volume", 0, 100 },
-        { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, lastDivision }
+        { filterEnv, "Env", -100, 100 }, { division, "Sync", 0, lastDivision }, { resonance, "Res", 0, 100 }
     }};
     void applyLocks (const auto& locks)
     {
@@ -339,7 +341,6 @@ struct TrackSound
 
     static constexpr std::array filterTimeScale { 0.6, 0.8, 1.0, 1.2, 1.4 };
     static constexpr std::array slopeNames { "Natural", "Linear", "Fast", "Extra fast" };
-    static constexpr std::array resonanceNames { "Original", "Light", "Medium", "Strong", "Peak" };
     static constexpr int firstBandpass = 3;
     static constexpr std::array filterNames { "Classic", "Ladder 12 dB", "Ladder 24 dB",
                                               "Bandpass Wide", "Bandpass Medium", "Bandpass Narrow" };
@@ -370,7 +371,8 @@ struct TrackSound
     int selected = 0;
     std::array<Patch, 4> patches {};
     int room = 0, echo = 0, sync = 3, feedbackMode = 2, filterTimeIndex = 2, level = 80, balance = 0;
-    int driveMode = 0, reverbMode = 0, filterMode = 0, slope = 0, resonanceAmount = 0;
+    int driveMode = 0, reverbMode = 0, filterMode = 0, slope = 0, resonanceTenths = 0;
+    double resonancePercent() const { return resonanceTenths * 0.1; }
     bool operator== (const TrackSound&) const = default;
     size_t factorySampleIndex() const
     {
@@ -444,7 +446,7 @@ struct TrackSound
             case division: sync = std::clamp (value, 0, lastDivision); break;
             case volume: level = std::clamp (value, 0, 100); break;
             case decaySlope: slope = std::clamp (value, 0, 3); break;
-            case resonance: resonanceAmount = std::clamp (value, 0, 4); break;
+            case resonance: resonanceTenths = std::max (0, tenths); break;
             case filterType: filterMode = std::clamp (value, 0, lastFilter); break;
             case driveType: driveMode = std::clamp (value, 0, bitcrusher); break;
             case reverbType: reverbMode = std::clamp (value, 0, 2); break;

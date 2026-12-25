@@ -69,11 +69,6 @@ namespace ksh::ui
                  &duplicate, &tempoButton, &metronomeOptions, &channelDirection, &channelSolo })
             addChildComponent (*button);
         addChildComponent (phoneAboutWordmark);
-        phoneAboutWordmark.onAccentSelected = preview.onAccentSelected;
-        phoneAboutWordmark.onThemeGesture = preview.onThemeGesture;
-        phoneAboutWordmark.onAccentColourEdited = preview.onAccentColourEdited;
-        phoneAboutWordmark.onBackgroundToneEdited = preview.onBackgroundToneEdited;
-        phoneAboutWordmark.onTextBrightnessEdited = preview.onTextBrightnessEdited;
         tempoButton.setTitle ("Set tempo");
         tempoButton.getProperties().set ("transport", true);
         tempoButton.getProperties().set ("tempoReadout", true);
@@ -579,7 +574,6 @@ namespace ksh::ui
         styleMenuButton (colorPresets, phoneMenu::palette);
         styleMenuButton (cellDisplay, phoneMenu::values, "Show values");
         styleMenuButton (trackOrder, phoneMenu::tracks);
-        styleMenuButton (lockScale, phoneMenu::lock);
         styleMenuButton (compactMutes, phoneMenu::grid);
         if (!usePhoneLayout)
             for (auto* button : { &gridMenu, &moduleButton, &melodicButton, &songMenu })
@@ -653,7 +647,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &lockScale, &compactMutes, &compactPads, &compactLink, &gridMenu, &moduleButton, &melodicButton, &songMenu, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &compactMutes, &compactPads, &compactLink, &gridMenu, &moduleButton, &melodicButton, &songMenu, &compactTracks, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &channelNote, &trackPlayback, &loopStart, &loopLength, &colorPresets,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -1645,7 +1639,6 @@ namespace ksh::ui
                 place (compactAccent, 580, 130, 206, 48);
                 place (compactTracks, 255, 224, 150, 44);
                 place (trackZoom, 418, 224, 150, 44);
-                place (lockScale, 580, 224, 180, 44);
                 place (compactMutes, 28, 180, 208, 42);
                 place (recordOptions, 580, 292, 206, 44);
                 place (colorPresets, 28, 342, 208, 44);
@@ -1759,7 +1752,7 @@ namespace ksh::ui
             case Panel::view:
             {
                 const auto firstLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
-                placeLine (firstLine, { &lockScale, &compactMutes });
+                place (compactMutes, firstLine);
                 if (layout.standalone)
                 {
                     auto metronomeLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);

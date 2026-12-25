@@ -1145,7 +1145,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const bool renderSynth = hasSoundOutput() && macros.deviceActive;
         soundBlock->finishTracks (renderSynth && snapshot->melodic.enabled && !snapshot->melodic.muted && isMelodicSolo());
         if (renderSynth)
-            melodicSynth.render (buffer, snapshot->melodic, midiOut, midiMessages, forwardInput, bpm, soundBlock->melodicEvents());
+            melodicSynth.render (buffer, snapshot->melodic, midiOut, midiMessages, forwardInput, bpm, soundBlock->melodicEvents(), soundBlock->articulations(), isPlaying);
         else
             melodicSynth.reset();
         soundBlock->finish();
@@ -1689,8 +1689,6 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
             return;
         }
         state = persistenceStateLocked (!hasStandaloneTransport());
-        if (isScaleLocked())
-            state["scaleLocked"] = true;
         if (hasStandaloneTransport())
         {
             state["standaloneTransportPlaying"] = 0;
@@ -1734,12 +1732,6 @@ void PluginProcessor::clearUnsupportedProjectStateLocked()
 {
     unsupportedProjectState.reset();
     unsupportedProjectVersion.store (false, std::memory_order_release);
-}
-
-void PluginProcessor::setScaleLocked (bool locked)
-{
-    if (scaleLocked.exchange (locked, std::memory_order_relaxed) != locked)
-        uiBridge.invalidate();
 }
 
 bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInBytes, ProjectLoad load, uint64_t recoveryEpoch)
@@ -1805,8 +1797,6 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         if (recovering && (previousProject.empty() || recoveryEpoch != uiBridge.getDocumentEpoch()))
             return false;
         const bool replacingProject = load == ProjectLoad::project || load == ProjectLoad::importedProject;
-        const auto lockedScale = replacingProject && isScaleLocked()
-            ? std::optional { engine.getScaleMapping() } : std::nullopt;
         const bool checkpoint = replacingProject && unsupportedProjectState.isEmpty();
         const auto previousState = checkpoint ? persistenceStateLocked (!hasStandaloneTransport()) : engine.serializeForPersistence();
         auto previousProjectText = checkpoint ? previousState.dump() : std::string {};
@@ -1818,8 +1808,6 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
             restored = engine.deserializeForPersistence (*payload);
             if (restored && engine.getChannelCount() < ksh::Constants::defaultChannelCount)
                 engine.setChannelCount (ksh::Constants::defaultChannelCount);
-            if (restored && lockedScale)
-                engine.setScaleMapping (*lockedScale);
         }
         catch (...)
         {
@@ -1845,11 +1833,6 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         if (! restored)
             return false;
 
-        if (isHostState)
-        {
-            const auto locked = payload->find ("scaleLocked");
-            scaleLocked.store (locked != payload->end() && locked->is_boolean() && locked->get<bool>(), std::memory_order_relaxed);
-        }
         patternRecordingQuantizeStrength.store (payload->value ("patternRecordQuantizeStrength", 100), std::memory_order_release);
         patternRecordingOffsetMs.store (payload->value ("patternRecordOffsetMs", 0), std::memory_order_release);
         acknowledgeHostMacrosLocked();
@@ -2489,7 +2472,7 @@ bool PluginProcessor::setStarterLayout (bool onPhone, bool compactTablet)
     if (!initialKitVersion || starterBankSize == 8)
         return false;
     const auto initial = std::exchange (initialKitVersion, std::nullopt);
-    if (engine.playbackSnapshotVersion() != *initial || isDocumentModified() || isScaleLocked()
+    if (engine.playbackSnapshotVersion() != *initial || isDocumentModified()
         || !unsupportedProjectState.isEmpty())
         return false;
 
@@ -2507,15 +2490,12 @@ void PluginProcessor::resetProject()
     {
         std::scoped_lock lock { engineStateMutex };
         auto checkpoint = unsupportedProjectState.isEmpty() ? persistenceStateLocked (!hasStandaloneTransport()).dump() : std::string {};
-        const auto lockedScale = isScaleLocked() ? std::optional { engine.getScaleMapping() } : std::nullopt;
         const auto previousSuppression = suppressEngineCallbacks.exchange (true, std::memory_order_acq_rel);
 
         try
         {
             const auto resetOk = engine.deserializeForPersistence (makeDefaultPersistenceState());
-            if (resetOk && lockedScale)
-                engine.setScaleMapping (*lockedScale);
-            else if (resetOk && usesStarterKit())
+            if (resetOk && usesStarterKit())
                 assignStarterKit (engine, starterBankSize);
         }
         catch (...)

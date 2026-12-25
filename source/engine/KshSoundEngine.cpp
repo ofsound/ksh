@@ -164,6 +164,7 @@ juce::Result SoundEngine::readOneShot (const juce::File& file, UserSample& sampl
 
 void SoundEngine::prepare (double sampleRate, int blockSize)
 {
+    notes.resize (static_cast<size_t> (std::max (512, blockSize)) * Constants::maxChannels);
     motion.resize (static_cast<size_t> (std::max (512, blockSize)));
     reset();
     rackGain.reset (sampleRate, 0.005);
@@ -367,7 +368,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
     const auto& patch = sound.current();
     const double tone = sound.precise (TrackSound::filter, patch.tone);
     const double depth = juce::approximatelyEqual (tone, 0.0) && sound.filterMode < TrackSound::firstBandpass ? 0.0 : sound.precise (TrackSound::filterEnv, patch.filterEnvelope) * 0.05;
-    const float baseQ = static_cast<float> (sound.resonanceAmount) / 4;
+    const float baseQ = static_cast<float> (sound.resonanceTenths) / 1000;
     const float resonance = baseQ + (1.0f - baseQ) * static_cast<float> (std::abs (depth) * 0.13);
     const bool useLadder = ladder.configure (sound.filterMode, tone, rate, 0.22f + 0.66f * resonance);
     const double classicTone = useLadder ? 0 : tone;

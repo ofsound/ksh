@@ -7786,6 +7786,36 @@ TEST_CASE ("Settings preserves the active view and edits recording in place", "[
     processor.markDocumentClean();
     gear->onClick();
     REQUIRE (view->isVisible());
+    auto& logo = view->wordmark;
+    REQUIRE (logo.getViewportIgnoreDragFlag());
+    for (const juce::String title : { "Orange accent", "Blue accent", "Text brightness", "Background tone" })
+    {
+        CAPTURE (title, tablet);
+        auto* control = chooserButton (logo, title);
+        REQUIRE (control);
+        const auto origin = title == "Background tone" ? juce::Point<float> { 8, 8 } : control->getLocalBounds().toFloat().getCentre();
+        REQUIRE (view->getComponentAt (view->getLocalPoint (control, origin).toInt()) == control);
+        auto& target = static_cast<juce::Component&> (*control);
+        const auto end = origin.translated (30, -20);
+        constexpr int left = juce::ModifierKeys::leftButtonModifier;
+        target.mouseDown (gridEvent (target, origin, origin, left));
+        target.mouseDrag (gridEvent (target, end, origin, left, true));
+        target.mouseUp (gridEvent (target, end, origin, 0, true));
+        if (title == "Background tone")
+            CHECK (Palette::backgroundTone() == Palette::BackgroundTone { 14, 21 });
+        else if (title == "Text brightness")
+            CHECK (Palette::textBrightness() == 20);
+        else
+        {
+            CHECK (Palette::blueAccentSelected() == (title == "Blue accent"));
+            CHECK (Palette::accentOverride (title == "Blue accent").has_value());
+        }
+        editor.controller.undo();
+        CHECK (Palette::backgroundTone() == Palette::BackgroundTone {});
+        CHECK (Palette::textBrightness() == 0);
+        CHECK_FALSE (Palette::accentOverride (false));
+        CHECK_FALSE (Palette::accentOverride (true));
+    }
     CHECK (view->tips.isVisible() == !tablet);
     CHECK (view->visiblePads.getToggleState());
     view->visiblePads.onClick();
@@ -7953,6 +7983,12 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     CHECK (view->getBounds() == editor.getLocalBounds().withTrimmedTop (Layout::headerHeight).withTrimmedBottom (Layout::footerHeight));
     CHECK (view->tips.isVisible());
     CHECK (view->reverse.isVisible());
+    auto* appearance = view->tips.getParentComponent();
+    REQUIRE (appearance != nullptr);
+    CHECK (appearance->getTitle() == "Appearance");
+    CHECK (view->visiblePads.getParentComponent() == appearance);
+    CHECK (view->reverse.getParentComponent() == appearance);
+    CHECK (view->values.getParentComponent() == appearance);
     CHECK (view->zen.isVisible() == standalone);
     if (standalone) CHECK (view->zen.getToggleState());
     CHECK (view->audio.isVisible() == standalone);
@@ -8017,12 +8053,6 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         CHECK (colors->getCurrentState().isChecked() != initialColors);
         clickToggle (*numbers);
         clickToggle (*colors);
-        auto* scaleLock = view->lock.getAccessibilityHandler();
-        REQUIRE (scaleLock != nullptr);
-        clickToggle (*scaleLock);
-        CHECK (processor.isScaleLocked());
-        clickToggle (*scaleLock);
-        CHECK_FALSE (processor.isScaleLocked());
     }
     if (standalone)
         view->audio.onClick();
@@ -8862,13 +8892,14 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     REQUIRE (panel.isVisible());
     CHECK (panel.dials[3].getY() >= panel.dials[2].getBottom());
     CHECK (panel.filterEG.getY() == panel.dials[3].getY());
-    CHECK (panel.filterEG.getX() == panel.dials[3].getRight());
+    CHECK (panel.filterRes.getX() == panel.dials[3].getRight());
+    CHECK (panel.filterEG.getX() == panel.filterRes.getRight());
     CHECK (panel.dials[3].getHeight() > 112);
     ControlPreview* singlePreview = nullptr;
     for (auto* child : editor.getChildren())
         if (auto* candidate = dynamic_cast<ControlPreview*> (child)) singlePreview = candidate;
     REQUIRE (singlePreview);
-    for (auto* dial : { &panel.dials[3], &panel.filterEG })
+    for (auto* dial : { &panel.dials[3], &panel.filterRes, &panel.filterEG })
     {
         REQUIRE (dial->preview);
         dial->preview();
@@ -8922,9 +8953,9 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     soundSolo->onClick();
     CHECK (editor.controller.soloedChannels().none());
     panel.dials[2].chooseType (2);
-    panel.dials[3].chooseResonance (3);
+    panel.filterRes.setValue (73.6, juce::sendNotificationSync);
     CHECK (editor.controller.state.playback.channels[0].sound.slope == 2);
-    CHECK (editor.controller.state.playback.channels[0].sound.resonanceAmount == 3);
+    CHECK (editor.controller.state.playback.channels[0].sound.resonanceTenths == 736);
     CHECK (panel.moduleSelector.getButtonText() == "Kick");
     auto& selector = panel.moduleSelector;
     CHECK (selector.getTriggeredOnMouseDown());
@@ -9463,6 +9494,9 @@ TEST_CASE ("Melodic presets keep metadata and reject duplicate or malformed file
     const auto file = temp.getFile();
     MelodicPreset sound { {}, "Night", "KSH", "A soft pad", "2026-12-01", "2026-12-14" };
     sound.patch.filterTimeIndex = 1;
+    sound.patch.set (MelodicPatch::glide, 22.5);
+    sound.patch.set (MelodicPatch::portamento, MelodicPatch::always);
+    sound.patch.set (MelodicPatch::voiceMode, MelodicPatch::legato);
     sound.patch.values[MelodicPatch::focus] = 94;
     sound.patch.values[MelodicPatch::attackSlope] = -81;
     sound.patch.values[MelodicPatch::decaySlope] = 43;
@@ -9555,7 +9589,6 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     for (auto* dial : timbre)
     {
         CHECK_FALSE (dial->chooseType);
-        CHECK_FALSE (dial->chooseResonance);
         CHECK (dial->getWidth() >= 42);
         CHECK (dial->getHeight() >= 42);
     }
@@ -9730,7 +9763,6 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         CHECK (dial->effectType == before.patch.values[key]);
         if (key == P::filterType)
         {
-            CHECK_FALSE (dial->chooseResonance);
             SoundDial* resonance = nullptr;
             for (auto* child : view->getChildren())
                 if (child->getTitle() == "Filter Res") resonance = dynamic_cast<SoundDial*> (child);
@@ -9743,6 +9775,19 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         }
     }
     auto* solo = chooserButton (*view, "Solo Melodic");
+    auto* voice = chooserButton (*view, "Voice and portamento");
+    REQUIRE (voice);
+    CHECK (voice->getWidth() >= 80);
+    CHECK (voice->getButtonText() == "Poly / Steps");
+    SoundDial* glideDial = nullptr;
+    for (auto* child : view->getChildren())
+        if (child->getTitle() == "Glide") glideDial = dynamic_cast<SoundDial*> (child);
+    REQUIRE (glideDial);
+    CHECK (glideDial->getWidth() >= 42);
+    glideDial->setValue (20, juce::sendNotificationSync);
+    CHECK (glideDial->formatValue (20) == "80 ms");
+    CHECK (patch.values[P::glide] == 20);
+    editor.controller.undo();
     auto* octave = chooserButton (*view, "Octave down");
     auto* semitone = chooserButton (*view, "Semitone up");
     REQUIRE ((solo && octave && semitone));
@@ -10605,4 +10650,110 @@ TEST_CASE ("Factory kits and rack solos share the Sound tracks without replacing
         CHECK_FALSE (state.sourceChannelMutes[0][1]);
         CHECK (grid->moduleMix().solo.none());
     }
+}
+
+TEST_CASE ("The Glide inspector marks selected Note destinations across tracks in one undo", "[native-ui][glide]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    auto& controller = editor.controller;
+    const Location first { 14, 2 }, second { 15, 4 };
+    controller.begin ("Notes");
+    for (const auto pos : { first, second })
+    {
+        REQUIRE (controller.canSlide (pos.channel));
+        controller.editCell (pos, Cell { .enabled = true });
+        controller.selected.set (static_cast<size_t> (pos.key()));
+    }
+    controller.commit();
+    controller.notify();
+    auto* glide = chooserButton (editor, "Glide into note");
+    REQUIRE (glide);
+    REQUIRE (glide->isVisible());
+    glide->onClick();
+    CHECK (controller.cell (first).noteGlide);
+    CHECK (controller.cell (second).noteGlide);
+    CHECK_FALSE (controller.cell (first).ccGlide);
+    controller.undo();
+    CHECK_FALSE (controller.cell (first).noteGlide);
+    CHECK_FALSE (controller.cell (second).noteGlide);
+    CHECK (controller.cell (second).enabled);
+}
+
+TEST_CASE ("Expanded Mod Steps shares points with Draw and edits one point at a time", "[native-ui][locks][mod-steps]")
+{
+    const bool synth = GENERATE (true, false);
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    if (!synth) editor.setCompactViewport (true, 814, 390, true);
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    const int ch = synth ? 15 : 0;
+    const size_t lane = synth ? 18 : 3;
+    grid->openSoundDrawing (ch, static_cast<int> (lane + 1));
+    const auto graph = grid->velocityDrawingBounds();
+    REQUIRE_FALSE (graph.isEmpty());
+    auto& controller = editor.controller;
+    const auto locks = [&] (int step) -> SoundLocks
+    {
+        return synth ? controller.state.playback.sourceSettings[0].melodicLocks[static_cast<size_t> (step)]
+                     : controller.cell ({ ch, step }).soundLocks;
+    };
+    const auto point = [&] (int step, float y)
+    {
+        return graph.getRelativePoint (0.0f, y).withX (grid->layout.cell ({ ch, step }).getCentreX());
+    };
+    const auto left = juce::ModifierKeys::leftButtonModifier;
+    const auto click = [&] (juce::Point<float> p, int clicks = 1, bool right = false)
+    {
+        grid->mouseDown (gridEvent (*grid, p, p, right ? juce::ModifierKeys::rightButtonModifier : left, false, clicks));
+        grid->mouseUp (gridEvent (*grid, p, p, 0, false, clicks));
+    };
+    const auto steps = grid->modModeBounds (true);
+    CHECK (steps.getRight() < grid->modSoloBounds().getX());
+    CHECK (steps.getBottom() < graph.getY());
+    const auto a = point (1, 0.8f), b = point (5, 0.2f);
+    click (a);
+    const auto original = locks (1);
+    REQUIRE (original[lane] > 0);
+    click (steps.getCentre());
+    click (b);
+    CHECK (locks (1) == original);
+    REQUIRE (locks (5)[lane] > original[lane]);
+    click (a, 1, true);
+    REQUIRE (locks (1).glides (lane));
+    grid->mouseDown (gridEvent (*grid, a, a, left));
+    grid->mouseDrag (gridEvent (*grid, point (4, 0.6f), a, left, true));
+    grid->mouseUp (gridEvent (*grid, point (4, 0.6f), a, 0, true));
+    CHECK (locks (1)[lane] > original[lane]);
+    CHECK (locks (1).glides (lane));
+    for (int i = 2; i < 5; ++i) CHECK (locks (i)[lane] == 0);
+    grid->mouseDown (gridEvent (*grid, b, b, left));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (550);
+    grid->mouseUp (gridEvent (*grid, b, b, 0));
+    REQUIRE (locks (5).glides (lane));
+    click (b, 1, true);
+    CHECK_FALSE (locks (5).glides (lane));
+    click (point (7, 0.45f));
+    captureMainView (editor, synth ? "mod-steps.png" : "mod-steps-phone.png");
+    const auto saved = locks (1);
+    click (grid->modModeBounds (false).getCentre());
+    click (steps.getCentre());
+    CHECK (locks (1) == saved);
+    click (b, 2);
+    CHECK (locks (5)[lane] == 0);
+    CHECK (grid->velocityDrawingBounds() == graph);
+    click (graph.getTopLeft().translated (1, -6));
+    CHECK (grid->velocityDrawingBounds().isEmpty());
+    CHECK (locks (1) == saved);
+    controller.undo();
+    CHECK (locks (1)[lane] == 0);
+    CHECK (locks (7)[lane] == 0);
 }

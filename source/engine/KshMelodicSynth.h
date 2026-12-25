@@ -13,7 +13,8 @@ public:
     void prepare (double);
     void reset();
     void render (juce::AudioBuffer<float>&, const MelodicSettings&, const juce::MidiBuffer&,
-                 const juce::MidiBuffer& live, bool forwarded, double bpm = 120, std::span<const MelodicLockEvent> motion = {});
+                 const juce::MidiBuffer& live, bool forwarded, double bpm = 120, std::span<const MelodicLockEvent> motion = {},
+                 std::span<const MelodicArticulation> articulations = {}, bool playing = true);
     soundEffects::FilterScope scope;
     std::atomic<float> filterLevel { 0 };
     std::atomic<bool> noteHit { false };
@@ -53,7 +54,17 @@ private:
         Envelope envelope, filterEnvelope;
         uint64_t age = 0;
         int note = 0, channel = 0;
-        bool held = false;
+        bool held = false, bridging = false;
+        uint64_t holdUntil = 0, onset = 0;
+        double pitch = 0, pitchStep = 0;
+        int remaining = 0;
+        void release()
+        {
+            held = bridging = false;
+            holdUntil = 0;
+            envelope.noteOff();
+            filterEnvelope.noteOff();
+        }
         float velocity = 0, pan = 0;
         float burst = 1, low = 0, coefficient = 0, increment = 0;
         int filterCountdown = 0, filterMode = 0;
@@ -61,6 +72,24 @@ private:
         soundEffects::FilterPeak peak;
     };
     std::array<Voice, polyphony> voices;
+    struct HeldKey { int channel, note, velocity; };
+    using KeyStack = std::array<HeldKey, 128 * 33>;
+    const std::unique_ptr<KeyStack> heldKeys = std::make_unique<KeyStack>();
+    size_t heldCount = 0;
+    uint64_t clockSamples = 0;
+    struct Chord
+    {
+        struct Origin { double pitch; bool held; };
+        std::array<Origin, polyphony> origins {};
+        size_t count = 0;
+        uint64_t start = 0;
+        bool valid = false;
+    };
+    using ChordHistory = std::array<Chord, 33>;
+    const std::unique_ptr<ChordHistory> chords = std::make_unique<ChordHistory>();
+    void clearVoices();
+    void startNote (HeldKey, MelodicArticulation);
+    void tune (Voice&, bool start);
     std::array<bool, 33> pedal {};
     std::array<float, 33> bend {};
     MelodicPatch patch;
@@ -83,6 +112,6 @@ private:
     uint32_t random = 42, keys = 0;
     bool active = false;
     void configure (Voice&, bool start);
-    void event (int channel, int type, int note, int value);
+    void event (int channel, int type, int note, int value, MelodicArticulation = {});
 };
 }

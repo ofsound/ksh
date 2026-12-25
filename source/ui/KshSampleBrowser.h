@@ -240,7 +240,10 @@ namespace ksh::ui
             autoPlay.setBounds (actions.removeFromLeft (std::clamp (actions.getWidth() - 244, 0, 128)));
             use.setBounds (actions.removeFromRight (144));
             cancel.setBounds (actions.removeFromRight (100));
-            footer = area.removeFromBottom (getHeight() > 500 ? 84 : 48);
+            // Keep the lists stationary while stepping between samples.
+            const int previewHeight = std::clamp (getHeight() / 5, 56, 160);
+            footer = area.removeFromBottom (std::min (previewHeight, std::max (48, area.getHeight() - 132)));
+            if (use.isEnabled()) updateWaveform();
             auto left = area.removeFromLeft (area.getWidth() / 3);
             area.removeFromLeft (12);
             search.setBounds (area.removeFromTop (42));
@@ -265,18 +268,36 @@ namespace ksh::ui
                 g.drawRect (rows->list.getBounds().expanded (1));
             }
             auto info = footer.toFloat();
-            if (candidate.audio)
+            if (!use.isEnabled() || duration.isEmpty())
             {
-                auto wave = info.removeFromRight (info.getWidth() * 0.38f).reduced (10, 6);
-                g.setColour (Palette::accent);
-                for (size_t i = 0; i < peaks.size(); ++i)
-                {
-                    const float x = wave.getX() + wave.getWidth() * static_cast<float> (i) / static_cast<float> (peaks.size());
-                    const float h = std::max (0.6f, peaks[i] * wave.getHeight() * 0.5f);
-                    g.drawVerticalLine (juce::roundToInt (x), wave.getCentreY() - h, wave.getCentreY() + h);
-                }
+                text (g, message, info, 16, Palette::text, true, left);
+                return;
             }
-            text (g, message, info, 16, Palette::text, true, left);
+
+            auto details = info.removeFromLeft (info.getWidth() / 3).withTrimmedRight (14);
+            const bool tall = details.getHeight() >= 100;
+            const bool replacing = candidate.audio && initial.audio
+                && !initial.matches (controller.state.playback.channels[static_cast<size_t> (track)].sound);
+            const float line = tall ? 29.0f : 21.0f;
+            details = details.withSizeKeepingCentre (details.getWidth(), line * (replacing ? 3 : 2));
+            text (g, message, details.removeFromTop (line), tall ? 22 : 17, Palette::text, true, left);
+            text (g, duration, details.removeFromTop (line), tall ? 19 : 15, Palette::accent, true, left);
+            if (replacing)
+                text (g, "Replaces " + juce::String (initial.name), details, 14, Palette::muted, false, left);
+
+            const auto plot = waveformBounds();
+            g.setColour (Palette::app);
+            g.fillRoundedRectangle (plot.expanded (8, 4), 5);
+            g.setColour (Palette::muted.withAlpha (0.18f));
+            for (int i = 1; i < 8; ++i)
+            {
+                const float x = plot.getX() + plot.getWidth() * static_cast<float> (i) / 8;
+                g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
+            }
+            g.setColour (Palette::accent.withAlpha (0.42f));
+            g.drawHorizontalLine (juce::roundToInt (plot.getCentreY()), plot.getX(), plot.getRight());
+            g.setColour (Palette::accent);
+            g.fillPath (waveform);
         }
 
     private:
@@ -310,7 +331,45 @@ namespace ksh::ui
         std::shared_ptr<std::atomic<bool>> pending;
         uint64_t epoch = 0, scan = 0, request = 0;
         UserSample candidate, initial;
-        std::array<float, 256> peaks {};
+        juce::Path waveform;
+        juce::String duration;
+
+        juce::Rectangle<float> waveformBounds() const
+        {
+            auto area = footer.toFloat().withTrimmedLeft (static_cast<float> (footer.getWidth() / 3 + 12));
+            return area.reduced (8, area.getHeight() >= 100 ? 16.0f : 10.0f);
+        }
+
+        void updateWaveform()
+        {
+            waveform.clear();
+            duration.clear();
+            if (track < 0) return;
+            const auto& sound = controller.state.playback.channels[static_cast<size_t> (track)].sound;
+            const auto& audio = candidate.audio ? *candidate.audio : SoundEngine::waveform (sound.factorySampleIndex());
+            const auto& data = audio.samples;
+            if (data.empty() || audio.sampleRate <= 0) return;
+            const auto seconds = static_cast<double> (data.size()) / audio.sampleRate;
+            duration = seconds < 1 ? juce::String (juce::roundToInt (seconds * 1000)) + " ms"
+                                   : juce::String (seconds, 3) + " s";
+            const auto plot = waveformBounds();
+            if (plot.isEmpty()) return;
+            // Cache signed extrema at display resolution so short transients survive downsampling.
+            const auto columns = static_cast<size_t> (std::max (1, juce::roundToInt (plot.getWidth())));
+            const float width = plot.getWidth() / static_cast<float> (columns);
+            const auto range = juce::FloatVectorOperations::findMinAndMax (data.data(), static_cast<int> (data.size()));
+            const float scale = plot.getHeight() * 0.47f / std::max ({ 0.001f, -range.getStart(), range.getEnd() });
+            for (size_t i = 0; i < columns; ++i)
+            {
+                const auto first = i * data.size() / columns;
+                const auto last = std::max (first + 1, (i + 1) * data.size() / columns);
+                const auto span = juce::FloatVectorOperations::findMinAndMax (data.data() + first, static_cast<int> (last - first));
+                const float top = plot.getCentreY() - std::max (0.0f, span.getEnd()) * scale;
+                const float bottom = plot.getCentreY() - std::min (0.0f, span.getStart()) * scale;
+                if (bottom > top)
+                    waveform.addRectangle (plot.getX() + static_cast<float> (i) * width, top, width, bottom - top);
+            }
+        }
         bool commitWhenReady = false;
 
         void grabFocus() { if (isShowing()) grabKeyboardFocus(); }
@@ -582,18 +641,7 @@ namespace ksh::ui
         void showCandidate (juce::String label)
         {
             message = label;
-            peaks.fill (0);
-            if (candidate.audio && initial.audio && !initial.matches (controller.state.playback.channels[static_cast<size_t> (track)].sound))
-                message = "Replaces " + juce::String (initial.name) + " on this track";
-            if (candidate.audio)
-            {
-                const auto& data = candidate.audio->samples;
-                for (size_t i = 0; i < data.size(); ++i)
-                {
-                    auto& peak = peaks[i * peaks.size() / data.size()];
-                    peak = std::max (peak, std::abs (data[i]));
-                }
-            }
+            if (!commitWhenReady) updateWaveform();
             if (!controller.processor.setTrackSample (track, epoch, candidate, true)) { close(); return; }
             use.setEnabled (true);
             replay.setEnabled (true);

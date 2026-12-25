@@ -126,7 +126,8 @@ namespace ksh::ui
             addChildComponent (recordMod);
             recordMod.setTitle ("Record sound modulation");
             recordMod.setClickingTogglesState (true);
-            recordMod.setColour (juce::TextButton::buttonOnColourId, Palette::recording);
+            noteMode.setConnectedEdges (juce::Button::ConnectedOnRight);
+            soundMode.setConnectedEdges (juce::Button::ConnectedOnLeft);
             recordMod.setTooltip ("During playback, turn a dial to record modulation until release.");
             addChildComponent (soundSolo);
             soundSolo.setTitle ("Solo sound track");
@@ -189,7 +190,43 @@ namespace ksh::ui
         std::function<void (int)> onChoose, onNavigate;
         std::function<void (bool, int, int)> onControllerChange;
         std::function<void()> onDismiss;
-        SoundAction soundSolo { false }, recordMod { true };
+        class HeaderButton final : public juce::TextButton
+        {
+        public:
+            explicit HeaderButton (const char* label, bool record = false)
+                : juce::TextButton (label), showRecord (record) {}
+
+            void paintButton (juce::Graphics& g, bool hover, bool down) override
+            {
+                const auto bounds = getLocalBounds().toFloat();
+                const auto accent = findColour (juce::TextButton::buttonOnColourId, true);
+                const bool active = getToggleState();
+                const bool lit = hover || down || hasKeyboardFocus (false);
+                if (!isEnabled()) g.beginTransparencyLayer (0.4f);
+                juce::Path face;
+                const bool left = !isConnectedOnLeft(), right = !isConnectedOnRight();
+                face.addRoundedRectangle (0.75f, 0.75f, bounds.getWidth() - 1.5f, bounds.getHeight() - 1.5f,
+                                          5, 5, left, right, left, right);
+                const auto base = Palette::controls.app.withAlpha (1.0f).darker (0.55f);
+                g.setColour (base.interpolatedWith (accent, active ? 0.13f : lit ? 0.08f : 0.0f));
+                g.fillPath (face);
+                g.setColour (accent.withAlpha (active || lit ? 1.0f : 0.58f));
+                g.strokePath (face, juce::PathStrokeType (1.5f));
+                auto label = bounds;
+                if (showRecord)
+                {
+                    label = bounds.withSizeKeepingCentre (56, bounds.getHeight());
+                    g.setColour (active ? Palette::recording : Palette::text);
+                    g.fillEllipse (label.removeFromLeft (13).withSizeKeepingCentre (13, 13));
+                    label.removeFromLeft (7);
+                }
+                ksh::ui::text (g, getButtonText(), label, 16, active ? accent : Palette::text, true);
+                if (!isEnabled()) g.endTransparencyLayer();
+            }
+        private:
+            const bool showRecord;
+        };
+        HeaderButton soundSolo { "S" }, recordMod { "Mod", true };
         SoundPanel soundPanel { SoundPanel::Mode::singleTrack };
         TrackSound displayedSound;
         void showPlaybackSound (const TrackSound& value)
@@ -206,7 +243,6 @@ namespace ksh::ui
         {
             if (isColourSpecified (juce::TextButton::buttonOnColourId) && findColour (juce::TextButton::buttonOnColourId) == colour)
                 return;
-            soundSolo.setColour (juce::TextButton::buttonOnColourId, colour);
             soundPanel.sync (displayedSound, colour);
             setColour (juce::TextButton::buttonOnColourId, colour);
             repaint();
@@ -534,30 +570,6 @@ namespace ksh::ui
                 ksh::ui::text (g, getButtonText(), r.withTrimmedTop (r.getHeight() - 28), 13, !isEnabled() ? Palette::faint : getToggleState() || !black ? Palette::controls.app : Palette::text, true);
             }
         };
-        class ModeButton : public juce::TextButton
-        {
-        public:
-            ModeButton (const char* label, bool left) : juce::TextButton (label), leftSegment (left) {}
-
-            void paintButton (juce::Graphics& g, bool hover, bool down) override
-            {
-                const auto bounds = getLocalBounds().toFloat();
-                const auto accent = findColour (juce::TextButton::buttonOnColourId, true);
-                const bool active = getToggleState();
-                const bool lit = hover || down || hasKeyboardFocus (false);
-                juce::Path face;
-                const bool end = !leftSegment && !isConnectedOnRight();
-                face.addRoundedRectangle (0.5f, 0.5f, bounds.getWidth() - 1, bounds.getHeight() - 1,
-                                          5, 5, leftSegment, end, leftSegment, end);
-                g.setColour (Palette::controls.app.withAlpha (1.0f).overlaidWith (accent.withAlpha (active ? 0.19f : lit ? 0.10f : 0.04f)));
-                g.fillPath (face);
-                g.setColour (accent.withAlpha (active || lit ? 0.8f : 0.32f));
-                g.strokePath (face, juce::PathStrokeType (1));
-                ksh::ui::text (g, getButtonText(), bounds, 14.0f, active ? accent : Palette::text, true);
-            }
-        private:
-            const bool leftSegment;
-        };
         static constexpr int notesPerOctave = 12;
         static constexpr int keyCount = 132;
         int visibleOctaves() const { return menuPage ? 2 : 4; }
@@ -570,7 +582,7 @@ namespace ksh::ui
         juce::Component keyboard, keyStrip;
         std::array<PianoKey, keyCount> keys;
         juce::TextButton previous { "<" }, next { ">" };
-        ModeButton noteMode { "NOTE", true }, ccMode { "CC", false }, soundMode { "SOUND", false };
+        HeaderButton noteMode { "NOTE" }, ccMode { "CC" }, soundMode { "SOUND" };
         TrackSound sound;
         ValueControl ccNumber, ccChannel;
         bool controllerMode = false;

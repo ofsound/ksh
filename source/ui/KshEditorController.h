@@ -176,7 +176,9 @@ namespace ksh::ui
         std::optional<bool> lockGlideState() const;
         void toggleLockGlide();
         bool glidesToNext (Location) const;
-        void toggleCcGlide (const std::vector<Location>&);
+        bool canSlide (int track) const;
+        bool stepGlides (Location p) const { return isControllerTrack (p.channel) ? glidesToNext (p) : cell (p).noteGlide; }
+        void toggleStepGlide (const std::vector<Location>&, bool cc);
         void selectSource (int sourceIndex, bool copy = false);
         void command (std::string_view, const nlohmann::json&, const juce::String& label = {});
         void begin (const juce::String& label, const juce::String& parameter = {});

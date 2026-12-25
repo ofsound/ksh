@@ -106,7 +106,6 @@ namespace ksh::ui
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
         juce::TextButton compactPads { "Visible pads" }, compactLink { "Ableton Link" };
         bool visiblePadsOnly = true;
-        juce::TextButton lockScale { "Lock Scale" };
         juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, gridMenu { "Grid" }, songMenu { "Song" }, compactMutes { "Mute Mode" };
         const std::array<juce::TextButton*, 4> viewButtons { &gridToggle, &moduleToggle, &melodicToggle, &songToggle };
         void syncViewButtons();

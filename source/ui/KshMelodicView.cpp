@@ -29,9 +29,12 @@ namespace
         DialSpec { Patch::attack, "Attack" },
         DialSpec { Patch::decay, "Decay" },
         DialSpec { Patch::sustain, "Sustain" },
-        DialSpec { Patch::release, "Release" }
+        DialSpec { Patch::release, "Release" },
+        DialSpec { Patch::glide, "Glide", TrackSound::glideTime }
     };
-    constexpr size_t bottomDials = controls.size() - 4;
+    constexpr size_t bottomDials = controls.size() - 5;
+    constexpr std::array voices { "Poly", "Mono", "Legato" };
+    constexpr std::array ports { "Steps", "Overlap", "Always" };
     constexpr std::array pitchControls { Patch::octaveShift, Patch::semitones, Patch::semitones, Patch::octaveShift };
     constexpr std::array pitchNames { "Octave down", "Semitone down", "Semitone up", "Octave up" };
 }
@@ -224,6 +227,32 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
             apply (settings, pitchButtons[i].getTitle());
         };
     }
+    addAndMakeVisible (voiceMenu);
+    voiceMenu.setTitle ("Voice and portamento");
+    voiceMenu.setMouseClickGrabsKeyboardFocus (false);
+    voiceMenu.getProperties().set ("gridToolbarAction", true);
+    voiceMenu.setTooltip ("Choose Poly, Mono or Legato and when to glide. Steps follows marked notes and live key overlaps.");
+    voiceMenu.onClick = [this]
+    {
+        const auto& values = controller.state.playback.melodic.patch.values;
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Voice");
+        for (int i = 0; i < 3; ++i)
+            menu.addItem (i + 1, voices[static_cast<size_t> (i)], true, values[Patch::voiceMode] == i);
+        menu.addSectionHeader ("Portamento");
+        for (int i = 0; i < 3; ++i)
+            menu.addItem (i + 4, ports[static_cast<size_t> (i)], true, values[Patch::portamento] == i);
+        menu.setLookAndFeel (&getLookAndFeel());
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&voiceMenu).withParentComponent (getTopLevelComponent())
+                                .withDeletionCheck (*this).withMinimumWidth (160).withStandardItemHeight (42),
+            [safe = SafePointer<MelodicView> (this), document = epoch] (int id)
+            {
+                if (!safe || !safe->isVisible() || !id || safe->controller.state.documentEpoch != document) return;
+                auto settings = safe->controller.state.playback.melodic;
+                settings.patch.values[id <= 3 ? Patch::voiceMode : Patch::portamento] = (id - 1) % 3;
+                safe->apply (settings, id <= 3 ? "Voice mode" : "Portamento");
+            });
+    };
     undo.getProperties().set ("icon", "undo");
     redo.getProperties().set ("icon", "redo");
     undo.setTitle ("Undo");
@@ -245,6 +274,8 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
             dial.linearWheel = true;
             dial.formatValue = [stage = spec.value] (double value)
             {
+                if (stage == Patch::glide)
+                    return value <= 0 ? juce::String ("Off") : juce::String (Patch::glideMs (value), value < 10 ? 1 : 0) + " ms";
                 if (stage == Patch::sustain)
                     return value <= 0 ? juce::String ("Silent") : juce::String (20 * std::log10 (value * 0.01), 1) + " dB";
                 Patch patch;
@@ -258,6 +289,8 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
             dial.shortCaption = "Filt Res";
         if (spec.value == Patch::motion)
             dial.setRange (-100, 100, 0.1);
+        if (spec.value == Patch::glide)
+            dial.setTooltip ("Time to reach the next pitch. Choose when to glide in the Voice menu beside Transpose.");
         if (spec.value == Patch::material)
         {
             dial.setTooltip ("Blend from pure through hollow to bright while keeping the harmonics in tune.");
@@ -309,8 +342,6 @@ void MelodicView::bindDials (const std::function<void (SoundDial&, int)>& bind)
         const auto found = std::ranges::find (MelodicRack::controls, key);
         if (found != MelodicRack::controls.end())
             bind (dials[i], MelodicRack::lanes[static_cast<size_t> (found - MelodicRack::controls.begin())].control);
-        else if (key == Patch::filterResonance)
-            bind (dials[i], TrackSound::resonance);
     }
 }
 
@@ -356,6 +387,8 @@ void MelodicView::sync()
         const int value = settings.patch.values[pitchControls[i]];
         pitchButtons[i].setEnabled (i < 2 ? value > -limit : value < limit);
     }
+    const auto& values = settings.patch.values;
+    voiceMenu.setButtonText (juce::String (voices[static_cast<size_t> (values[Patch::voiceMode])]) + " / " + ports[static_cast<size_t> (values[Patch::portamento])]);
     power.setToggleState (settings.enabled, juce::dontSendNotification);
     power.setDescription (settings.enabled ? "Melodic On" : "Melodic Off");
     undo.setEnabled (controller.canUndo());
@@ -378,9 +411,9 @@ void MelodicView::updatePlayback (bool force)
     {
         dials[i].accent = Palette::accent;
         if (controls[i].value == Patch::filterEnv)
-            dials[i].syncEffect (patch.filterTimeIndex, 0, Palette::accent);
+            dials[i].syncEffect (patch.filterTimeIndex, Palette::accent);
         if (controls[i].menu != Patch::count)
-            dials[i].syncEffect (patch.values[controls[i].menu], (patch.values[Patch::filterResonance] + 12) / 25, Palette::accent);
+            dials[i].syncEffect (patch.values[controls[i].menu], Palette::accent);
         dials[i].setValue (patch.precise (controls[i].value), juce::dontSendNotification);
     }
     repaint();
@@ -451,7 +484,7 @@ void MelodicView::browse (bool saving)
 void MelodicView::setPhoneHeader (bool phone)
 {
     const int height = phone ? Layout::compactHeaderHeight : 0;
-    for (auto* button : std::initializer_list<juce::Button*> { &power, &solo, &recordMod, &undo, &redo, &load, &save, &back })
+    for (auto* button : std::initializer_list<juce::Button*> { &power, &solo, &recordMod, &undo, &redo, &load, &save, &back, &voiceMenu })
         button->getProperties().set ("toolbarArtworkHeight", height);
     for (auto& button : pitchButtons)
         button.getProperties().set ("toolbarArtworkHeight", height);
@@ -493,6 +526,8 @@ void MelodicView::resized()
     }
     header.removeFromLeft (groupGap);
     if (wrap) header = presetRow;
+    voiceMenu.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 16.0f);
+    place (voiceMenu, compact ? std::min (120, header.getWidth() - fileWidth * (back.isVisible() ? 3 : 2)) : 162);
     for (auto* button : { &back, &save, &load })
         if (button->isVisible()) button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
     presetName = header.withTrimmedLeft (std::max (0, header.getWidth() - 252)).reduced (8, 0);
@@ -534,9 +569,10 @@ void MelodicView::resized()
     const int opticalOffset = fields.getHeight() == 148 ? 3 : 0;
     const auto centredTop = (envelope.getBottom() + spectrum.getBottom() - fields.getHeight()) * 0.5f;
     fields.setY (std::max (fields.getY(), juce::roundToInt (centredTop) + opticalOffset));
+    dials.back().setBounds (fields.removeFromRight (fields.getWidth() / 5));
     envelopeValues = fields.toFloat();
-    for (size_t i = bottomDials; i < dials.size(); ++i)
-        dials[i].setBounds (fields.removeFromLeft (fields.getWidth() / static_cast<int> (dials.size() - i)));
+    for (size_t i = bottomDials; i < dials.size() - 1; ++i)
+        dials[i].setBounds (fields.removeFromLeft (fields.getWidth() / static_cast<int> (dials.size() - 1 - i)));
     browser.setBounds (getLocalBounds());
 }
 
@@ -797,8 +833,9 @@ void MelodicView::paint (juce::Graphics& g)
         };
         caption ("Power", power.getBounds());
         caption ("Solo", solo.getBounds());
-        caption ("History", undo.getBounds().getUnion (redo.getBounds()));
+        caption ("Undo", undo.getBounds().getUnion (redo.getBounds()));
         caption ("Transpose", pitchButtons.front().getBounds().getUnion (pitchButtons.back().getBounds()));
+        caption ("Voice / Glide", voiceMenu.getBounds());
         caption ("Preset", load.getBounds().getUnion (save.getBounds()));
     }
     if (current != juce::File())

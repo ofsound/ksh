@@ -432,9 +432,16 @@ TEST_CASE ("Sample browser follows the latest arrow key, cancels previews and co
     const auto dir = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
     if (dir.isNotEmpty())
     {
-        auto stream = juce::File (dir).getChildFile ("samples.png").createOutputStream();
-        REQUIRE (stream);
-        REQUIRE (juce::PNGImageFormat().writeImageToStream (browser.createComponentSnapshot (browser.getLocalBounds()), *stream));
+        const auto capture = [&] (const char* name)
+        {
+            auto stream = juce::File (dir).getChildFile (name).createOutputStream();
+            REQUIRE (stream);
+            REQUIRE (juce::PNGImageFormat().writeImageToStream (browser.createComponentSnapshot (browser.getLocalBounds()), *stream));
+        };
+        capture ("samples.png");
+        browser.setSize (1400, 800);
+        capture ("samples-full.png");
+        browser.setSize (814, 409);
     }
     browser.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
     CHECK_FALSE (controller.canUndo());

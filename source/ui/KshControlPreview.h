@@ -200,7 +200,7 @@ namespace ksh::ui
                 tone = sound.precise (TrackSound::filter, sound.current().tone);
                 mode = sound.filterMode;
                 env = sound.precise (TrackSound::filterEnv, sound.current().filterEnvelope);
-                resonance = sound.resonanceAmount * 25;
+                resonance = sound.resonancePercent();
             }
             const bool band = mode >= TrackSound::firstBandpass;
             const bool bypass = !band && juce::approximatelyEqual (tone, 0.0);

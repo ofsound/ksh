@@ -2,6 +2,7 @@
 
 #include "KshLayout.h"
 #include "KshStyle.h"
+#include "KshPreviewPanel.h"
 
 namespace ksh::ui
 {
@@ -57,10 +58,11 @@ namespace ksh::ui
             void paint (juce::Graphics& g) override
             {
                 const auto bounds = getLocalBounds().toFloat();
-                g.setColour (Palette::app);
-                g.fillRoundedRectangle (bounds, 8);
-                g.setColour (Palette::border.withAlpha (0.6f));
-                g.drawRoundedRectangle (bounds.reduced (0.5f), 8, 1);
+                if (getTitle().isEmpty())
+                {
+                    if (paintDetails) paintDetails (g);
+                    return;
+                }
                 auto bar = bounds.reduced (20, 0).withHeight (54);
                 text (g, getTitle(), bar, 23, Palette::text, true, juce::Justification::centredLeft);
                 g.setColour (Palette::border.withAlpha (0.7f));
@@ -74,13 +76,14 @@ namespace ksh::ui
 
         juce::Viewport viewport;
         juce::Component content;
-        Section tracks { "Tracks & Grid" }, recording { "Recording" }, colors { "Colors" },
-                window { "Window" }, devices { "Audio & MIDI" }, controls { "Help & Controls" };
+        Section about { "" }, recording { "Recording" }, colors { "Colors" },
+                window { "Window" }, devices { "Audio & MIDI" }, appearance { "Appearance" };
+        juce::HyperlinkButton website { "ofsound.example", juce::URL ("https://ofsound.example") };
 
     public:
+        AccentWordmark wordmark;
         Switch visiblePads { "Show pads for visible tracks", "Follow the tracks on screen" },
                reverse { "Reverse track order", "Place Track 1 at the bottom" }, values { "Show values", "Display numbers on steps" },
-               lock { "Lock Scale", "Keep track assignments across projects" },
                channelColors { "Track colors", "Use a separate color for each track" },
                tall { "Tall Mode", "Fit all 16 tracks vertically" }, wide { "Wide Mode", "Show 32 steps across the grid" },
                zen { "Zen Mode", "Use the full screen" },
@@ -99,12 +102,22 @@ namespace ksh::ui
             addAndMakeVisible (viewport);
             viewport.setViewedComponent (&content, false);
             viewport.setScrollBarsShown (true, false);
-            for (auto* section : { &tracks, &recording, &controls, &colors, &window, &devices })
+            for (auto* section : { &about, &recording, &appearance, &colors, &window, &devices })
                 content.addAndMakeVisible (*section);
 
-            for (auto* item : { &visiblePads, &reverse, &values, &lock }) tracks.addAndMakeVisible (*item);
+            about.addAndMakeVisible (wordmark);
+            wordmark.setViewportIgnoreDragFlag (true);
+            about.addAndMakeVisible (website);
+            website.setFont (font (17, true), false);
+            website.setTooltip ("Placeholder website");
+            about.paintDetails = [this] (juce::Graphics& g)
+            {
+                auto credits = about.getLocalBounds().withTop (wordmark.getBottom()).withBottom (website.getY()).toFloat();
+                text (g, juce::String::fromUTF8 ("© 2026 ofsound"), credits.removeFromTop (23), 16, Palette::text, true);
+                text (g, "Built with JUCE and Ableton Link", credits, 15, Palette::muted);
+            };
+            for (auto* item : { &visiblePads, &reverse, &values, &tips }) appearance.addAndMakeVisible (*item);
             for (auto* item : { &tall, &wide, &zen }) window.addAndMakeVisible (*item);
-            controls.addAndMakeVisible (tips);
             const auto action = [] (juce::Component& parent, juce::TextButton& button, const juce::String& title)
             {
                 parent.addAndMakeVisible (button);
@@ -193,13 +206,12 @@ namespace ksh::ui
         {
             if (viewport.getWidth() < 1) return;
             window.setVisible (tall.isVisible() || wide.isVisible() || zen.isVisible());
-            controls.setVisible (tips.isVisible());
             devices.setVisible (link.isVisible() || midi.isVisible() || audio.isVisible() || melodic.isVisible());
             // Four groups fit a 2 x 2 layout. With more groups, keep the three
             // primary sections together and centre the remaining ones below.
-            const int extras = window.isVisible() + devices.isVisible() + controls.isVisible();
+            const int extras = 1 + window.isVisible() + devices.isVisible();
             const int columns = extras == 1 ? 2 : 3;
-            const int rows = extras == 0 ? 1 : 2;
+            constexpr int rows = 2;
             constexpr int gap = 20;
             const int lines = rows * 4;
             const int unit = juce::jlimit (Layout::touchTarget, 84, (viewport.getHeight() - rows * (72 + gap)) / lines);
@@ -209,7 +221,7 @@ namespace ksh::ui
             const int top = (content.getHeight() - height) / 2;
             const int firstHeight = 72 + 4 * unit;
             int index = 0;
-            for (auto* section : { &tracks, &recording, &controls, &colors, &window, &devices })
+            for (auto* section : { &about, &recording, &appearance, &colors, &window, &devices })
             {
                 if (!section->isVisible()) continue;
                 const bool second = index >= columns;
@@ -232,9 +244,14 @@ namespace ksh::ui
                             : line.withSizeKeepingCentre (line.getWidth(), Layout::touchTarget));
                     }
             };
-            stack (tracks);
+            website.setColour (juce::HyperlinkButton::textColourId, Palette::accent);
+            website.setBounds (about.getLocalBounds().withSizeKeepingCentre (156, Layout::touchTarget)
+                                   .withY (about.getHeight() / 2 + 80));
+            wordmark.setBounds (about.getLocalBounds().withBottom (website.getY() - 46));
+            const auto area = wordmark.getLocalBounds().toFloat();
+            wordmark.setArtworkBounds (area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 288.0f), area.getHeight()));
             stack (window);
-            stack (controls);
+            stack (appearance);
             stack (devices);
             auto body = recording.body();
             const int recordingLine = body.getHeight() / 4;

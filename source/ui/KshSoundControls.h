@@ -156,21 +156,17 @@ namespace ksh::ui
             return TrackSound::reverbNames;
         }
 
-        void syncEffect (int type, int resonance, juce::Colour colour)
+        void syncEffect (int type, juce::Colour colour)
         {
             setColour (juce::PopupMenu::highlightedTextColourId, colour);
             if (std::exchange (effectType, type) != type) repaint();
-            resonanceAmount = resonance;
             auto description = juce::String (effectNames()[static_cast<size_t> (type)]);
             if (control == TrackSound::filterEnv) description = "Filter envelope duration " + description;
             if (control == TrackSound::decay) description += " slope. Drag up to lengthen or down to shorten the tail.";
-            if (control == TrackSound::filter && chooseResonance)
-                description += " - Resonance: " + juce::String (TrackSound::resonanceNames[static_cast<size_t> (resonance)]);
             setTooltip (description + " - Right-click or touch and hold to change. Double-click to reset.");
         }
 
-        std::function<void (int)> chooseType, chooseResonance;
-        int resonanceAmount = 0;
+        std::function<void (int)> chooseType;
         int effectType = 0;
         bool moduleDial = true, rackDial = false;
         int rackArtworkWidth = 0;
@@ -641,22 +637,12 @@ namespace ksh::ui
             const auto names = chooseType ? effectNames() : std::span<const char* const> {};
             for (int i = 0; i < static_cast<int> (names.size()); ++i)
                 menu.addItem (i + 1, names[static_cast<size_t> (i)], true, i == active);
-            if (chooseResonance)
-            {
-                juce::PopupMenu resonance;
-                for (size_t i = 0; i < TrackSound::resonanceNames.size(); ++i)
-                    resonance.addItem (100 + static_cast<int> (i), TrackSound::resonanceNames[i], true, static_cast<int> (i) == resonanceAmount);
-                menu.addSeparator();
-                menu.addSubMenu ("Resonance", std::move (resonance));
-            }
             menu.showMenuAsync (effectMenuOptions(),
                                 [safe = juce::Component::SafePointer<SoundDial> (this)] (int choice)
             {
                 if (!safe || !safe->isShowing()) return;
                 if (choice == 200 && safe->jumpToMod)
                     safe->jumpToMod();
-                else if (choice >= 100 && safe->chooseResonance)
-                    safe->chooseResonance (choice - 100);
                 else if (choice > 0 && safe->chooseType)
                     safe->chooseType (choice - 1);
             });
@@ -672,6 +658,8 @@ namespace ksh::ui
         std::function<void (bool)> gesture;
         juce::TextButton moduleSelector;
         static constexpr int minimumSampleWidth = 3 * 42;
+        static constexpr int compactSelector = 54, compactSample = 108;
+        static constexpr int minimumStripWidth = compactSelector + compactSample + 11 * 42 + 6;
         static int selectorWidth (int width) { return std::clamp (width / 10, 76, 132); }
         static int sampleWidth (int width) { return std::clamp (width / 7, minimumSampleWidth, 162); }
         struct StripLayout
@@ -681,17 +669,20 @@ namespace ksh::ui
 
         static StripLayout stripLayout (int width, int buttonHeight)
         {
-            const int selector = selectorWidth (width), sample = sampleWidth (width);
+            const bool tight = width < 76 + minimumSampleWidth + 11 * 42 + 6;
+            const int selector = tight ? compactSelector : selectorWidth (width);
+            const int sample = tight ? compactSample : sampleWidth (width);
             const int available = width - selector - sample;
             // Spend only surplus width on the three gaps between control groups.
-            const int gap = std::max (0, std::min ({ (available - 10 * 42) / 6, available / 34, 28 }));
-            return { selector, sample, gap, (available - 3 * gap) / 10, buttonHeight };
+            const int gap = std::max (0, std::min ({ (available - 11 * 42) / 3, available / 34, 28 }));
+            return { selector, sample, gap, (available - 3 * gap) / 11, buttonHeight };
         }
 
         void setRackBounds (juce::Rectangle<int> bounds, StripLayout layout)
         {
             const bool sameSize = getWidth() == bounds.getWidth() && getHeight() == bounds.getHeight();
             rackLayout = layout;
+            updateSelectorLabel();
             setBounds (bounds);
             if (sameSize) resized();
         }
@@ -699,7 +690,7 @@ namespace ksh::ui
         enum class Mode { rack, singleTrack, melodic };
         const bool melodic;
         std::vector<SoundDial> dials;
-        SoundDial filterEG, delaySync;
+        SoundDial filterRes, filterEG, delaySync;
         explicit SoundPanel (Mode mode = Mode::rack) : melodic (mode == Mode::melodic), dials (mode == Mode::singleTrack ? 9 : 7)
         {
             addAndMakeVisible (moduleSelector);
@@ -745,8 +736,6 @@ namespace ksh::ui
                 }
                 if (d.control == TrackSound::decay)
                     d.chooseType = [this] (int value) { change (TrackSound::decaySlope, value); };
-                if (d.control == TrackSound::filter)
-                    d.chooseResonance = [this] (int value) { change (TrackSound::resonance, value); };
                 if (d.control == TrackSound::filter || d.control == TrackSound::drive || d.control == TrackSound::reverb || d.control == TrackSound::delay)
                 {
                     const auto type = d.control == TrackSound::filter ? TrackSound::filterType
@@ -759,10 +748,13 @@ namespace ksh::ui
                 d.onDragEnd = [this] { gesture (false); };
                 addAndMakeVisible (d);
             }
+            filterRes.configure (TrackSound::resonance, "Res");
+            filterRes.setTitle (melodic ? "Melodic Filter Res" : "Filter Res");
+            filterRes.setTooltip ("Emphasize the cutoff or tighten the bandpass width.");
             filterEG.configure (TrackSound::filterEnv, "Env");
             filterEG.chooseType = [this] (int value) { change (TrackSound::filterTime, value); };
             delaySync.configure (TrackSound::division, "Sync");
-            for (auto* dial : { &filterEG, &delaySync })
+            for (auto* dial : { &filterRes, &filterEG, &delaySync })
             {
                 dial->onValueChange = [this, dial] { change (dial->control, dial->getValue()); };
                 dial->onDragStart = [this] { gesture (true); };
@@ -796,8 +788,9 @@ namespace ksh::ui
             const auto& values = patch.values;
             moduleSelector.setColour (juce::TextButton::buttonOnColourId, colour);
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
-            filterEG.accent = delaySync.accent = colour;
-            filterEG.syncEffect (patch.filterTimeIndex, 0, colour);
+            filterRes.accent = filterEG.accent = delaySync.accent = colour;
+            filterRes.setValue (patch.precise (P::filterResonance), juce::dontSendNotification);
+            filterEG.syncEffect (patch.filterTimeIndex, colour);
             delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (patch.precise (P::filterEnv), juce::dontSendNotification);
             delaySync.setValue (values[P::division], juce::dontSendNotification);
@@ -806,7 +799,7 @@ namespace ksh::ui
             for (size_t i = 0; i < dials.size(); ++i)
             {
                 auto& dial = dials[i];
-                if (i >= 3) dial.syncEffect (values[types[i - 3]], (values[P::filterResonance] + 12) / 25, colour);
+                if (i >= 3) dial.syncEffect (values[types[i - 3]], colour);
                 dial.accent = colour;
                 dial.setValue (patch.precise (MelodicRack::controls[MelodicRack::rackDials[i]]), juce::dontSendNotification);
             }
@@ -816,14 +809,15 @@ namespace ksh::ui
         {
             const bool user = userSample.matches (sound);
             selectedModule = user ? UserSample::moduleIndex : sound.selected;
-            moduleSelector.setButtonText (user ? "User" : sound.name());
+            updateSelectorLabel();
             previousSample.setVisible (!user);
             nextSample.setVisible (!user);
             moduleSelector.setColour (juce::TextButton::buttonOnColourId, colour);
             moduleSelector.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             const auto& p = sound.current();
-            filterEG.accent = delaySync.accent = colour;
-            filterEG.syncEffect (sound.filterTimeIndex, 0, colour);
+            filterRes.accent = filterEG.accent = delaySync.accent = colour;
+            filterRes.setValue (sound.resonancePercent(), juce::dontSendNotification);
+            filterEG.syncEffect (sound.filterTimeIndex, colour);
             delaySync.setColour (juce::PopupMenu::highlightedTextColourId, colour);
             filterEG.setValue (sound.precise (TrackSound::filterEnv, p.filterEnvelope), juce::dontSendNotification);
             delaySync.setValue (sound.sync, juce::dontSendNotification);
@@ -857,7 +851,7 @@ namespace ksh::ui
                                     : dial.control == TrackSound::filter ? sound.filterMode
                                     : dial.control == TrackSound::drive ? sound.driveMode
                                     : dial.control == TrackSound::delay ? sound.feedbackMode : sound.reverbMode;
-                    dial.syncEffect (type, sound.resonanceAmount, colour);
+                    dial.syncEffect (type, colour);
                 }
                 dials[i].accent = colour;
                 dials[i].setValue (sound.precise (dial.control, values[i]), juce::dontSendNotification);
@@ -868,7 +862,7 @@ namespace ksh::ui
         {
             auto area = getLocalBounds();
             const bool singleTrack = dials.size() == 9;
-            const std::array<SoundDial*, 11> ordered { &dials[0], &dials[1], &dials[2], &dials[3], &filterEG, &dials[4],
+            const std::array<SoundDial*, 12> ordered { &dials[0], &dials[1], &dials[2], &dials[3], &filterRes, &filterEG, &dials[4],
                 &dials[5], &dials[6], &delaySync, singleTrack ? &dials[7] : nullptr, singleTrack ? &dials[8] : nullptr };
             if (singleTrack && area.getHeight() >= 134)
             {
@@ -885,12 +879,13 @@ namespace ksh::ui
                 dials[7].setBounds (top.removeFromLeft (top.getWidth() / 2));
                 dials[8].setBounds (top);
 
-                // Filter, Env, Drive, Reverb, Delay and Sync.
+                // Let Sync yield spare width to the six effect dials.
+                delaySync.setBounds (area.removeFromRight (std::min (128, area.getWidth() / 7)));
                 for (size_t i = 3; i < 9; ++i)
                     ordered[i]->setBounds (area.removeFromLeft (area.getWidth() / static_cast<int> (9 - i)));
                 return;
             }
-            if (!singleTrack || area.getWidth() >= 88 + minimumSampleWidth + 10 * 42)
+            if (!singleTrack || area.getWidth() >= 88 + minimumSampleWidth + 11 * 42)
             {
                 if (singleTrack)
                     area = area.withSizeKeepingCentre (area.getWidth(), std::min (112, area.getHeight()));
@@ -906,12 +901,12 @@ namespace ksh::ui
                 int remaining = area.getWidth() - (singleTrack ? 3 : 2) * layout.gap;
                 // Share the effects gap around Drive without shrinking the dial targets.
                 const int driveGap = layout.gap * 3 / 5;
-                const size_t end = singleTrack ? 11 : 9;
+                const size_t end = singleTrack ? 12 : 10;
                 for (size_t i = 2; i < end; ++i)
                 {
-                    if (i == 3 || i == 9) area.removeFromLeft (layout.gap);
-                    if (i == 5) area.removeFromLeft (driveGap);
-                    if (i == 6) area.removeFromLeft (layout.gap - driveGap);
+                    if (i == 3 || i == 10) area.removeFromLeft (layout.gap);
+                    if (i == 6) area.removeFromLeft (driveGap);
+                    if (i == 7) area.removeFromLeft (layout.gap - driveGap);
                     const int width = remaining / static_cast<int> (end - i);
                     ordered[i]->setBounds (area.removeFromLeft (width));
                     remaining -= width;
@@ -951,6 +946,19 @@ namespace ksh::ui
 
     private:
         StripLayout rackLayout {};
+
+        void updateSelectorLabel()
+        {
+            if (melodic || selectedModule < 0) return;
+            const bool compact = rackLayout.selector == compactSelector;
+            if (selectedModule == UserSample::moduleIndex)
+                moduleSelector.setButtonText (compact ? "U" : "User");
+            else
+            {
+                const juce::String name = TrackSound::names[static_cast<size_t> (selectedModule)];
+                moduleSelector.setButtonText (compact && selectedModule != TrackSound::fxModule ? name.substring (0, 1) : name);
+            }
+        }
 
         struct SampleButton final : juce::TextButton
         {

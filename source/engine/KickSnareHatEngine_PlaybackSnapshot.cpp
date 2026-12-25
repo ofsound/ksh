@@ -45,11 +45,12 @@ void KickSnareHatEngine::fillPlaybackSnapshot (PlaybackSnapshot& snapshot) const
     snapshot.melodic = melodic;
     snapshot.deviceActive = deviceActive;
     snapshot.hasEarlyCells = false;
-    snapshot.hasSpannedCells = false;
+    snapshot.hasSpannedCells = snapshot.hasNoteGlides = false;
     for (const auto& pattern : sources)
         for (const auto& channel : pattern)
             for (const auto& cell : channel)
             {
+                snapshot.hasNoteGlides = snapshot.hasNoteGlides || (cell.enabled && cell.noteGlide);
                 snapshot.hasEarlyCells = snapshot.hasEarlyCells || (cell.enabled && cell.nudge < 0);
                 snapshot.hasSpannedCells = snapshot.hasSpannedCells || (cell.enabled && cell.span > 1);
             }

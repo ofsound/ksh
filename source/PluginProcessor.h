@@ -66,8 +66,6 @@ public:
     [[nodiscard]] bool hasUnsupportedProjectVersion() const { return unsupportedProjectVersion.load (std::memory_order_acquire); }
     [[nodiscard]] bool canRestorePreviousProject() const;
     [[nodiscard]] bool restorePreviousProject();
-    [[nodiscard]] bool isScaleLocked() const { return scaleLocked.load (std::memory_order_relaxed); }
-    void setScaleLocked (bool);
 
     /** True after an in-app edit since the last load, save, or new project. */
     [[nodiscard]] bool isDocumentModified() const { return documentModified.load (std::memory_order_acquire); }
@@ -427,7 +425,6 @@ private:
     uint64_t hostRateBaseline = 0; // engineStateMutex
     std::optional<int> restoredHostRate; // engineStateMutex
     std::atomic<bool> documentModified { false };
-    std::atomic<bool> scaleLocked { false };
     std::string previousProject; // engineStateMutex
     juce::MemoryBlock unsupportedProjectState; // engineStateMutex
     std::atomic<bool> unsupportedProjectVersion { false };

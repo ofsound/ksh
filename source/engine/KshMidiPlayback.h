@@ -166,6 +166,7 @@ private:
         juce::uint8 velocity;
         int8_t source, sourceStep;
         int track;
+        MelodicArticulation articulation;
     };
 
     struct PendingNoteOn
@@ -174,6 +175,7 @@ private:
         NativeHit hit {};
         int span = 1;
         int roll = 1;
+        MelodicArticulation articulation;
     };
 
     struct ControllerPoint
@@ -220,7 +222,7 @@ private:
     std::array<size_t, midiKeyCount> restartNoteOffKeys {};
     size_t restartNoteOffCount = 0;
     size_t activeKeyCount = 0;
-    std::array<PendingNoteOn, maxPendingNoteOns> pendingNoteOns {};
+    const std::unique_ptr<PendingNoteOn[]> pendingNoteOns = std::make_unique<PendingNoteOn[]> (maxPendingNoteOns);
     size_t pendingNoteOnCount = 0;
     using ControllerPoints = std::array<ControllerPoint, Constants::maxChannels * Constants::maxSteps * Constants::maxRoll * 2>;
     const std::unique_ptr<ControllerPoints> controllerPoints = std::make_unique<ControllerPoints>();
@@ -286,12 +288,12 @@ private:
                       int earliestHitSample,
                       int span,
                       int roll,
-                      bool trackMuted);
+                      bool trackMuted, MelodicArticulation articulation);
     void collectPendingNoteOns (const PlaybackSnapshot&, const PlaybackMacros&, int activeSource, int numSamples,
                                 double stepDurationMs, MidiPlaybackResult&);
     void collectAuditionNotes (int numSamples, double callbackTimeMs);
     void emitRestartNoteOffs (juce::MidiBuffer&);
-    bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track, int source = -1, int sourceStep = -1);
+    bool collectAttack (int onSample, int midiChannel, int pitch, int velocity, int durationMs, int track, int source = -1, int sourceStep = -1, MelodicArticulation articulation = {});
     void renderAttacksAndGates (const PlaybackSnapshot&, int numSamples, juce::MidiBuffer&, SoundEngine::Block*, auto advanceLocks);
     void scheduleController (const PlaybackSnapshot&, const PlaybackMacros&, const Cell&, int part, int track, int source,
                              int globalStep, double stepBeat, double beatsPerStep, double beat, int earliestSample, int endSample);

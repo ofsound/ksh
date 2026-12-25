@@ -123,7 +123,7 @@ struct PlaybackSnapshot : PlaybackMacros
     double stepIntervalMs = 125.0;
     int swingSubdivisionIndex = Constants::defaultSwingSubdivisionIndex;
     bool hasEarlyCells = false;
-    bool hasSpannedCells = false;
+    bool hasSpannedCells = false, hasNoteGlides = false;
 };
 
 } // namespace ksh

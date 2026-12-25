@@ -85,8 +85,8 @@ void MelodicSynth::prepare (double sampleRate)
 void MelodicSynth::reset()
 {
     filterLevel.store (0, std::memory_order_relaxed);
-    for (auto& voice : voices)
-        voice.envelope.reset();
+    clearVoices();
+    clockSamples = 0;
     verb.reset();
     delay.reset();
     peakFilter.reset();
@@ -123,10 +123,16 @@ void MelodicSynth::configure (Voice& voice, bool start)
     if (voiceFilter && p[P::filterType] != 0)
         voice.ladder.configure (p[P::filterType], patch.precise (P::filter), rate, ladderResonance (p[P::filterType], filterQ));
 
+    tune (voice, start);
+}
+
+void MelodicSynth::tune (Voice& voice, bool start)
+{
+    const auto& p = patch.values;
     // Four noise-driven complex poles. Sample the spectral envelope at each
     // resonance so moving XY doesn't require a separate FFT for every note.
     const int transpose = 12 * p[P::octaveShift] + p[P::semitones];
-    const double fundamental = 440 * std::exp2 ((voice.note + transpose - 69 + static_cast<double> (bend[static_cast<size_t> (voice.channel)])) / 12);
+    const double fundamental = 440 * std::exp2 ((voice.pitch + transpose - 69 + static_cast<double> (bend[static_cast<size_t> (voice.channel)])) / 12);
     // Tone moves from breath to a focused mallet. The exponential Q
     // needs a slower rise at the top to leave room for pitched sounds.
     const double hardness = patch.precise (P::impact) * 0.01;
@@ -189,13 +195,62 @@ void MelodicSynth::configure (Voice& voice, bool start)
     }
 }
 
-void MelodicSynth::event (int channel, int type, int note, int value)
+void MelodicSynth::clearVoices()
 {
-    const auto ch = static_cast<size_t> (channel);
-    if (type == 0x90 && value > 0)
+    for (auto& voice : voices)
     {
-        // Prefer idle voices, then released tails, then the oldest held key.
-        auto* chosen = &voices.front();
+        voice.envelope.reset();
+        voice.held = false;
+        voice.holdUntil = voice.age = 0;
+    }
+    heldCount = keys = 0;
+    for (auto& chord : *chords) chord.valid = false;
+}
+
+void MelodicSynth::startNote (HeldKey key, MelodicArticulation articulation)
+{
+    const auto mode = patch.values[P::voiceMode];
+    const auto port = patch.values[P::portamento];
+    const bool sequence = key.channel < 16;
+    const bool marked = sequence && articulation.slide;
+    const bool selective = sequence && port == P::steps;
+    const int duration = juce::roundToInt (rate * P::glideMs (patch.precise (P::glide)) / 1000);
+    auto* chosen = &voices.front();
+    double from = key.note;
+    bool connected = false;
+    if (mode == P::poly)
+    {
+        // Snapshot the preceding chord before idle voices get reused. Each
+        // origin may seed only one destination, even with staggered key presses.
+        auto& chord = (*chords)[static_cast<size_t> (key.channel)];
+        const auto window = sequence ? uint64_t { 0 } : static_cast<uint64_t> (rate * 0.030);
+        if (!chord.valid || clockSamples - chord.start > window)
+        {
+            chord.count = 0;
+            if (chord.valid)
+                for (const auto& voice : voices)
+                    if (voice.age && voice.channel == key.channel && voice.onset >= chord.start)
+                        chord.origins[chord.count++] = { voice.pitch, voice.held || voice.holdUntil > clockSamples };
+            chord.start = clockSamples;
+            chord.valid = true;
+        }
+        size_t nearest = chord.count;
+        double distance = 129;
+        for (size_t i = 0; i < chord.count; ++i)
+        {
+            const auto& origin = chord.origins[i];
+            const double delta = std::abs (origin.pitch - key.note);
+            if (delta < distance && (port == P::always || (origin.held && (!selective || marked))))
+            {
+                nearest = i;
+                distance = delta;
+            }
+        }
+        if (nearest < chord.count)
+        {
+            from = chord.origins[nearest].pitch;
+            chord.origins[nearest] = chord.origins[--chord.count];
+        }
         for (auto& voice : voices)
         {
             if (!voice.envelope.isActive())
@@ -206,42 +261,93 @@ void MelodicSynth::event (int channel, int type, int note, int value)
             if (std::tie (voice.held, voice.age) < std::tie (chosen->held, chosen->age))
                 chosen = &voice;
         }
-        chosen->envelope.reset();
-        chosen->age = ++age;
-        chosen->held = true;
-        chosen->note = note;
-        chosen->channel = channel;
-        chosen->velocity = static_cast<float> (value) / 127;
-        chosen->pan = static_cast<float> ((note * 7 + 5) % 13 - 6) / 7;
-        configure (*chosen, true);
+    }
+    else
+    {
+        const bool overlap = chosen->held || chosen->holdUntil > clockSamples;
+        const bool transition = overlap && (!selective || marked);
+        connected = mode == P::legato && transition && chosen->envelope.isActive();
+        if (chosen->age && (transition || port == P::always)) from = chosen->pitch;
+    }
+
+    if (sequence)
+        for (auto& voice : voices)
+            if (voice.bridging && !voice.held && voice.onset < clockSamples && (&voice != chosen || !connected))
+                voice.release();
+
+    chosen->age = ++age;
+    chosen->onset = clockSamples;
+    chosen->held = true;
+    chosen->bridging = articulation.bridge;
+    chosen->holdUntil = articulation.holdSamples > 0 ? clockSamples + static_cast<uint64_t> (articulation.holdSamples) : 0;
+    chosen->note = key.note;
+    chosen->channel = key.channel;
+    chosen->remaining = juce::exactlyEqual (from, static_cast<double> (key.note)) ? 0 : duration;
+    chosen->pitch = chosen->remaining ? from : key.note;
+    chosen->pitchStep = chosen->remaining ? (key.note - from) / duration : 0;
+    if (!connected)
+    {
+        chosen->velocity = static_cast<float> (key.velocity) / 127;
+        chosen->pan = static_cast<float> ((key.note * 7 + 5) % 13 - 6) / 7;
+    }
+    configure (*chosen, !connected);
+    if (!connected)
+    {
         chosen->envelope.noteOn();
         chosen->filterEnvelope.noteOn();
-        noteHit.store (true, std::memory_order_relaxed);
+    }
+    noteHit.store (true, std::memory_order_relaxed);
+}
+
+void MelodicSynth::event (int channel, int type, int note, int value, MelodicArticulation articulation)
+{
+    const auto ch = static_cast<size_t> (channel);
+    const bool on = type == 0x90 && value > 0;
+    const bool off = type == 0x80 || (type == 0x90 && !value);
+    const bool panic = type == 0xb0 && (note == 120 || note == 123);
+    const bool mono = patch.values[P::voiceMode] != P::poly;
+    if (mono && (on || off || panic))
+    {
+        const auto end = heldKeys->begin() + static_cast<ptrdiff_t> (heldCount);
+        const auto next = std::remove_if (heldKeys->begin(), end, [=] (HeldKey k)
+        {
+            return k.channel == channel && (panic || k.note == note);
+        });
+        heldCount = static_cast<size_t> (next - heldKeys->begin());
+    }
+    if (on)
+    {
+        const HeldKey key { channel, note, value };
+        if (mono && heldCount < heldKeys->size()) (*heldKeys)[heldCount++] = key;
+        startNote (key, articulation);
         return;
     }
     if (type == 0xe0)
         bend[ch] = static_cast<float> (note + 128 * value - 8192) / 4096;
     if (type == 0xb0 && note == 64)
         pedal[ch] = value >= 64;
-    if (type == 0xb0 && (note == 120 || note == 123))
+    if (panic)
+    {
         pedal[ch] = false;
+        (*chords)[ch].valid = false;
+    }
     for (auto& voice : voices)
     {
-        if (voice.channel != channel || !voice.envelope.isActive())
-            continue;
+        if (voice.channel != channel || !voice.envelope.isActive()) continue;
         if (type == 0xe0)
             configure (voice, false);
-        else if (type == 0xb0 && note == 120)
-            voice.envelope.reset();
-        else if ((type == 0xb0 && (note == 123 || (note == 64 && !pedal[ch] && !voice.held)))
-                 || ((type == 0x80 || type == 0x90) && voice.held && voice.note == note))
+        else if (panic || (type == 0xb0 && note == 64 && !pedal[ch] && !voice.held)
+                 || (off && voice.held && voice.note == note))
         {
-            voice.held = false;
-            if (!pedal[ch])
+            if (mono && heldCount)
             {
-                voice.envelope.noteOff();
-                voice.filterEnvelope.noteOff();
+                startNote ((*heldKeys)[heldCount - 1], {});
+                return;
             }
+            voice.held = false;
+            if (panic && note == 120) voice.envelope.reset();
+            if (panic || (!pedal[ch] && voice.holdUntil <= clockSamples))
+                voice.release();
         }
     }
 }
@@ -298,7 +404,7 @@ MelodicSynth::Stereo MelodicSynth::effects (Stereo sample, size_t lag)
 
 void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettings& settings,
                            const juce::MidiBuffer& midi, const juce::MidiBuffer& live, bool forwarded, double bpm,
-                           std::span<const MelodicLockEvent> motion)
+                           std::span<const MelodicLockEvent> motion, std::span<const MelodicArticulation> articulations, bool transportPlaying)
 {
     if (!settings.enabled || output.getNumChannels() == 0)
     {
@@ -313,6 +419,8 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         auto next = settings.patch;
         MelodicRack::apply (next, locks);
         if (active && patch == next) return;
+        if (active && patch.values[P::voiceMode] != next.values[P::voiceMode])
+            clearVoices();
         patch = next;
         level.setTargetValue (static_cast<float> (patch.precise (P::level)) * 0.0015f);
         width.setTargetValue (static_cast<float> (patch.precise (P::width)) * 0.01f);
@@ -353,6 +461,13 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         motion = motion.subspan (1);
     }
     else updatePatch ({});
+    if (!transportPlaying)
+        for (auto& voice : voices)
+            if (voice.channel < 16 && voice.holdUntil)
+            {
+                voice.holdUntil = 0;
+                if (!voice.held) voice.release();
+            }
     const auto nextKeys = keyboard.load (std::memory_order_relaxed);
     for (uint32_t changed = keys ^ nextKeys; changed; changed &= changed - 1)
     {
@@ -374,7 +489,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         for (auto& voice : voices)
             if (voice.envelope.isActive())
                 playing[count++] = &voice;
-        for (; position < end; ++position)
+        for (; position < end; ++position, ++clockSamples)
         {
             const float impact = impactAmount.getNextValue();
             const float movement = motionAmount.getNextValue();
@@ -383,6 +498,14 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             for (size_t i = 0; i < count; ++i)
             {
                 auto& voice = *playing[i];
+                if (!voice.held && voice.holdUntil && clockSamples >= voice.holdUntil)
+                    voice.release();
+                if (voice.remaining > 0)
+                {
+                    voice.pitch += voice.pitchStep;
+                    if (--voice.remaining == 0) voice.pitch = voice.note;
+                    if (voice.remaining % 8 == 0) tune (voice, false);
+                }
                 float signal = 0;
                 // Shorten the exciter towards the hammer end of Tone.
                 const float burst = voice.burst * (1 - impact * impact * (1 - voice.burst));
@@ -459,7 +582,13 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             continue;
         mix (std::min (output.getNumSamples(), message.samplePosition));
         // Live note-offs and pedals must never cut or sustain sequencer notes.
-        event ((bytes[0] & 15) + (incoming ? 16 : 0), type, bytes[1], bytes[2]);
+        MelodicArticulation articulation;
+        if (!incoming && type == 0x90 && bytes[2] && !articulations.empty())
+        {
+            articulation = articulations.front();
+            articulations = articulations.subspan (1);
+        }
+        event ((bytes[0] & 15) + (incoming ? 16 : 0), type, bytes[1], bytes[2], articulation);
     }
     mix (output.getNumSamples());
     filterLevel.store (envelopePeak, std::memory_order_relaxed);
