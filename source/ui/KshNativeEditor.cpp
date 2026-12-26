@@ -383,12 +383,6 @@ namespace ksh::ui
         if (controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3 && controller.processor.hasSoundOutput())
             headerMaster = &moduleView.attachHeaderMaster (*this);
         addChildComponent (controlPreview);
-        controlPreview.inspectorFor = [this] (juce::Component* dial)
-        {
-            if (!layout.compact && !layout.touchTracks && scaleInspector.isVisible() && noteChooser.soundPanel.isParentOf (dial))
-                return scaleInspector.getBounds();
-            return juce::Rectangle<int>();
-        };
         melodicView.bindDials ([this] (SoundDial& dial, int control)
         {
             moduleView.bindPreview (dial, Constants::maxChannels, control);
@@ -847,18 +841,7 @@ namespace ksh::ui
                 [this, epoch = controller.state.documentEpoch] (int id)
                 {
                     if (id < 1 || id > TrackSound::kitCount || controller.editing() || epoch != controller.processor.getUiBridge().getDocumentEpoch()) return;
-                    auto edits = nlohmann::json::array();
-                    controller.begin ("Choose factory kit");
-                    int slot = 0;
-                    for (int ch = 0; ch < layout.channels && slot < TrackSound::kitSize; ++ch)
-                    {
-                        if (!controller.state.playback.channels[static_cast<size_t> (ch)].sound.enabled) continue;
-                        controller.command ("channel_sound", { ch + 1, TrackSound::module, std::min (slot, TrackSound::fxModule) });
-                        edits.push_back ({ ch + 1, TrackSound::sample, TrackSound::kitSample (id - 1, slot) });
-                        ++slot;
-                    }
-                    if (!edits.empty()) controller.command ("channel_sound_group", edits);
-                    controller.commit();
+                    chooseKit (id - 1);
                 });
         };
         for (auto* button : { &kits, &moduleView.rackKits })
@@ -867,6 +850,29 @@ namespace ksh::ui
             button->setTooltip ("Set the first eight Sound tracks to Kick, Snare, Hat and five FX samples");
             button->getProperties().set ("dropdown", true);
             button->onClick = [showKits, button] { showKits (*button); };
+        }
+        recordingStrip.addChildComponent (padKit);
+        padKit.configure (TrackSound::sample, "Kit");
+        padKit.shortCaption = "Kit";
+        padKit.setTooltip ("Drag vertically or use minus and plus to choose a factory kit");
+        padKit.setChangeNotificationOnlyOnRelease (true);
+        padKit.onValueChange = [this] { chooseKit (juce::roundToInt (padKit.getValue())); };
+        for (auto* button : { &previousKit, &nextKit })
+        {
+            const int delta = button == &previousKit ? -1 : 1;
+            button->setTitle (delta < 0 ? "Previous kit" : "Next kit");
+            button->onClick = [this, delta] { padKit.stepSample (delta); };
+            padKit.addAndMakeVisible (*button);
+        }
+        for (auto* button : { &padsUp, &padsDown })
+        {
+            const bool up = button == &padsUp;
+            button->setTitle (up ? "Scroll pads up" : "Scroll pads down");
+            button->getProperties().set ("icon", up ? "padsUp" : "padsDown");
+            button->getProperties().set ("gridToolbarAction", true);
+            button->setRepeatSpeed (400, 125);
+            button->onClick = [this, up] { scrollGridTracks (up ? -1 : 1); };
+            recordingStrip.addChildComponent (*button);
         }
         recordingStrip.addAndMakeVisible (padVelocityMode);
         padVelocityMode.setTitle ("Pad velocity mode");
@@ -1468,6 +1474,19 @@ namespace ksh::ui
         }
         noteChooser.setGridCells (cells, dimBounds);
     }
+    bool NativeEditor::showingSoundInspector() const
+    {
+        // Mode changes notify the editor before the chooser swaps its child panels.
+        return noteChooser.isVisible() && !layout.compactOnPhone && (!layout.compact || layout.phoneTrackControls)
+            && juce::isPositiveAndBelow (noteChooserChannel, controller.state.playback.channelCount)
+            && controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)].sound.enabled;
+    }
+
+    void NativeEditor::syncSoundInspector()
+    {
+        controlPreview.setInspector (noteChooser.soundPanel, showingSoundInspector() ? noteChooserChannel : -1, scaleInspector.getBounds());
+    }
+
     void NativeEditor::syncNoteChooserControls()
     {
         noteChooser.recordMod.setEnabled (controller.source() >= 0 && !grid.isMuteMode() && noteChooser.audioAvailable);
@@ -1682,7 +1701,6 @@ namespace ksh::ui
                                                             static_cast<uint8_t> (layout.visibleSteps()) });
             }
         }
-        stepPager.setHeaderStyle (pagerInHeader());
         if (!layout.compact)
             stepPager.setVisible (showPager);
         if (showPager)
@@ -1782,12 +1800,13 @@ namespace ksh::ui
             patternPicker.sync();
         const int pageIndex = layout.firstStep / Layout::compactStepsPerPage;
         const int pageCount = layout.stepPageCount();
+        page.setEnabled (pageCount > 1);
         page.setButtonText (juce::String (pageIndex + 1) + ":" + juce::String (pageCount));
         page.setDescription ("Showing steps " + juce::String (layout.firstStep + 1) + " to "
                              + juce::String (layout.firstStep + layout.visibleSteps())
                              + (followStepPages ? ". Following playback." : ". Playback follow is off."));
-        page.setToggleState (followStepPages, juce::dontSendNotification);
-        page.setTooltip (layout.phoneTrackControls ? "Open the step pager"
+        page.setToggleState (pageCount > 1 && followStepPages, juce::dontSendNotification);
+        page.setTooltip (pageCount == 1 ? "All steps fit on one page" : layout.phoneTrackControls ? "Open the step pager"
             : followStepPages ? "Show the next step page. Hold to turn off playback follow."
                                          : "Show the next step page. Hold to follow playback.");
         duplicate.setToggleState (grid.isCopyMode(), juce::dontSendNotification);
@@ -1889,10 +1908,11 @@ namespace ksh::ui
             || scaleInspector.trackRange.getEnd() > layout.channels || moduleView.isVisible() || melodicView.isVisible() || songView.isVisible()))
             setScaleRange ({});
         const bool choosingTrack = noteChooser.isVisible() || !scaleInspector.trackRange.isEmpty();
-        if (scaleInspector.isVisible() && !choosingTrack)
+        const bool showScale = choosingTrack && !showingSoundInspector();
+        if (scaleInspector.isVisible() && !showScale)
             scaleInspector.reset();
-        scaleInspector.setVisible (choosingTrack);
-        if (choosingTrack)
+        scaleInspector.setVisible (showScale);
+        if (showScale)
             scaleInspector.sync();
         const bool generating = layout.randomVisible && !choosingTrack;
         muteLasso.setToggleState (!grid.isMutePaint(), juce::dontSendNotification);
@@ -1921,6 +1941,7 @@ namespace ksh::ui
         // The compact layout also decides visibility from editor state, so it always re-runs.
         if (layout.compact || modulesChanged || laidOut != std::pair { layout, getLocalBounds() })
             resized();
+        if (!layout.compact) syncSoundInspector();
         if (jamInputRoll.isVisible())
             jamInputRoll.updateFlashes();
         if (projectBrowser.isVisible())
@@ -2020,7 +2041,9 @@ namespace ksh::ui
         projectHeader.setBounds (projectNameX, secondLineY, projectButtons[4].getX() - projectGap - projectNameX, target);
         const int patternGap = layout.wideMode ? 9 : Layout::headerLineGap;
         const int transportGap = layout.wideMode ? 17 : patternGap;
-        const int muteX = rightEdge - target - (layout.standalone ? target + transportGap : 0);
+        constexpr int masterWidth = 72;
+        const int patternInset = headerMaster != nullptr ? masterWidth + 6 : layout.standalone ? target + transportGap : 0;
+        const int muteX = rightEdge - target - patternInset;
         const int patternRight = muteX - transportGap;
         const int patternLeft = patternRight - (8 * target + 7 * patternGap);
         constexpr int macroBottomPadding = 8;
@@ -2038,9 +2061,7 @@ namespace ksh::ui
         timingHumanize.setBounds (velocityHumanize.getRight() + macroControlGap, macroY, macroWidth, macroHeight);
         if (headerMaster != nullptr)
         {
-            const int groupRight = timingHumanize.getRight() + 8;
-            const int width = std::clamp (patternLeft - groupRight - 12, 0, target);
-            headerMaster->setBounds ((groupRight + patternLeft - width) / 2, headerTop, width, secondLineY + target - headerTop);
+            headerMaster->setBounds (rightEdge - masterWidth, headerTop, masterWidth, secondLineY + target - headerTop);
             headerMaster->setVisible (true);
         }
         for (auto* value : { &swing, &subdivision, &velocityHumanize, &timingHumanize })
@@ -2080,19 +2101,16 @@ namespace ksh::ui
         constexpr int redoClearance = 8;
         const int actionCount = layout.standalone ? 5 : 4;
         const int actionSpace = left.getX() - redoButton.getRight() - actionCount * target - redoClearance;
-        const int pagerWidth = pagerInHeader() && stepPager.isVisible() ? juce::jmin (actionSpace - 12, 40 + 34 * layout.stepPageCount()) : 0;
         const int recordGroupGap = layout.wideMode ? 12 : 0;
-        const int actionGap = layout.wideMode ? 24 : juce::jmax (0, (actionSpace - pagerWidth) / (actionCount + 1));
-        // Centre the performance controls between Undo (or the header pager) and the grid settings.
+        const int actionGap = layout.wideMode ? 24 : juce::jmax (0, actionSpace / (actionCount + 1));
+        // Centre the performance controls between Undo and the grid settings.
         const int actionRightGap = layout.wideMode
-            ? juce::jmax (0, (actionSpace - pagerWidth - (actionCount - 1) * actionGap - recordGroupGap) / 2) : actionGap;
+            ? juce::jmax (0, (actionSpace - (actionCount - 1) * actionGap - recordGroupGap) / 2) : actionGap;
         record.setBounds (left.getX() - actionRightGap - target, inputY, target, target);
         muteModeButton.setBounds (record.getX() - actionGap - recordGroupGap - target, inputY, target, target);
         showPads.setBounds (muteModeButton.getX() - actionGap - target, inputY, target, target);
         jamButton.setBounds (showPads.getX() - actionGap - target, inputY, target, target);
         generate.setBounds ((layout.standalone ? jamButton : showPads).getX() - actionGap - target, inputY, target, target);
-        if (pagerWidth > 0)
-            stepPager.setBounds (redoButton.getRight() + 6, inputY, pagerWidth, target);
         gridViewport.setBounds (0, juce::roundToInt (layout.gridY()), getWidth(), juce::roundToInt (layout.gridHeight()));
         jamInputRoll.setBounds (gridViewport.getBounds());
         layoutTrackScroll();
@@ -2107,6 +2125,7 @@ namespace ksh::ui
             : stepInspector;
         randomPanel.setBounds (getLocalArea (&preview, alternateInspector));
         scaleInspector.setAreas (getLocalArea (&preview, alternateInspector), {}, layout.wideMode);
+        syncSoundInspector();
         muteLasso.setBounds (getWidth() / 2 - 110, preview.getBounds().getCentreY() - 24, 106, 48);
         mutePaint.setBounds (muteLasso.getBounds().translated (114, 0));
         recordingStrip.setBounds (preview.getBounds());
@@ -2143,7 +2162,7 @@ namespace ksh::ui
         }
         footerRight -= Layout::footerGap + (layout.wideMode ? 10 : 0);
 
-        if (stepPager.isVisible() && !pagerInHeader())
+        if (stepPager.isVisible())
         {
             if (!layout.wideMode)
                 footerRight -= 6;
@@ -2298,10 +2317,7 @@ namespace ksh::ui
         };
         toolbarCaption ("Mode", velocityLayer.getBounds().getUnion (selectMode.getBounds()));
         toolbarCaption ("Undo", undoButton.getBounds().getUnion (redoButton.getBounds()));
-        auto generateCaption = generate.getBounds().withRight ((layout.standalone ? jamButton : showPads).getX());
-        if (pagerInHeader() && stepPager.isVisible())
-            generateCaption.setLeft (std::min (generateCaption.getX(), generateCaption.getRight() - 80));
-        toolbarCaption ("Generate", generateCaption);
+        toolbarCaption ("Generate", generate.getBounds().withRight ((layout.standalone ? jamButton : showPads).getX()));
         if (layout.standalone)
             toolbarCaption ("Jam", jamButton.getBounds());
         toolbarCaption ("Pads", showPads.getBounds());
@@ -3588,11 +3604,44 @@ namespace ksh::ui
         footerHelp.setVisible (hasFooter && !showFooterPad && !layout.touchTracks);
     }
 
+    void NativeEditor::chooseKit (int index)
+    {
+        if (controller.editing() || !juce::isPositiveAndBelow (index, TrackSound::kitCount)) return;
+        auto edits = nlohmann::json::array();
+        controller.begin ("Choose factory kit");
+        int slot = 0;
+        for (int ch = 0; ch < layout.channels && slot < TrackSound::kitSize; ++ch)
+        {
+            if (!controller.state.playback.channels[static_cast<size_t> (ch)].sound.enabled) continue;
+            controller.command ("channel_sound", { ch + 1, TrackSound::module, std::min (slot, TrackSound::fxModule) });
+            edits.push_back ({ ch + 1, TrackSound::sample, TrackSound::kitSample (index, slot) });
+            ++slot;
+        }
+        if (!edits.empty()) controller.command ("channel_sound_group", edits);
+        controller.commit();
+    }
+
     void NativeEditor::syncRecordingPads()
     {
         const auto& playback = controller.state.playback;
-        kits.setVisible (controller.processor.hasSoundOutput() && std::any_of (playback.channels.begin(), playback.channels.begin() + layout.channels,
-            [] (const auto& channel) { return channel.sound.enabled; }));
+        const auto end = playback.channels.begin() + layout.channels;
+        const auto sound = std::find_if (playback.channels.begin(), end, [] (const auto& track) { return track.sound.enabled; });
+        const bool hasKits = controller.processor.hasSoundOutput() && sound != end;
+        kits.setVisible (hasKits && !layout.compactOnPhone);
+        padKit.setVisible (hasKits && layout.compactOnPhone);
+        if (padKit.isVisible())
+        {
+            const int kit = static_cast<int> (sound->sound.factorySampleIndex()) / TrackSound::kitSize;
+            if (!padKit.isMouseButtonDown()) padKit.setValue (kit, juce::dontSendNotification);
+            padKit.accent = previousKit.accent = nextKit.accent = Palette::accent;
+            previousKit.setEnabled (kit > 0);
+            nextKit.setEnabled (kit < TrackSound::kitCount - 1);
+        }
+        const bool scrollPads = layout.phoneTrackControls && visiblePadsOnly && layout.maxFirstTrack() > 0;
+        padsUp.setVisible (scrollPads);
+        padsDown.setVisible (scrollPads);
+        padsUp.setEnabled (layout.firstTrack > 0);
+        padsDown.setEnabled (layout.firstTrack < layout.maxFirstTrack());
         for (int channel = 0; channel < static_cast<int> (recordingPads.size()); ++channel)
         {
             const auto index = static_cast<size_t> (channel);
@@ -3613,7 +3662,7 @@ namespace ksh::ui
 
     void NativeEditor::layoutRecordingPads()
     {
-        const int kitSpace = kits.isVisible() ? 78 : 0;
+        const int kitSpace = padKit.isVisible() ? 140 : padsUp.isVisible() ? 104 : kits.isVisible() ? 78 : 0;
         const int count = visiblePadsOnly ? layout.visibleTracks() : Constants::maxChannels;
         if (count <= 0) return;
         const int first = visiblePadsOnly ? std::min (layout.channelForTrack (layout.firstTrack), layout.channelForTrack (layout.lastVisibleTrack())) : 0;
@@ -3633,7 +3682,24 @@ namespace ksh::ui
                 const int displayLine = layout.compactOnPhone ? 1 - line : line;
                 recordingPads[static_cast<size_t> (first + index)].setBounds (x + (index % columns) * (side + gap), y + displayLine * (side + gap), side, side);
             }
-            kits.setBounds (x - kitSpace, y, 70, side);
+            const int kitX = x - kitSpace;
+            kits.setBounds (kitX, y, 70, side);
+            if (padKit.isVisible())
+            {
+                const int height = std::min (96, side + (padsUp.isVisible() ? 0 : side + gap));
+                padKit.setBounds (kitX, y + ((padsUp.isVisible() ? side : 2 * side + gap) - height) / 2, kitSpace - gap, height);
+                auto row = padKit.getLocalBounds().withTrimmedTop (padKit.folderHeight());
+                const int width = padKit.sampleButtonWidth();
+                previousKit.setBounds (row.removeFromLeft (width));
+                nextKit.setBounds (row.removeFromRight (width));
+            }
+            if (padsUp.isVisible())
+            {
+                const int half = (kitSpace - gap) / 2;
+                const int top = y + side + gap + std::max (0, (side - 54) / 2);
+                padsUp.setBounds (kitX, top, half - 2, std::min (54, side));
+                padsDown.setBounds (kitX + half + 2, top, half - 2, std::min (54, side));
+            }
             const int controlX = x + columns * (side + gap);
             if (layout.compactOnPhone)
             {

@@ -293,7 +293,7 @@ namespace ksh::ui
         juce::TimedCallback velocityTapTimer { [this] { finishVelocityTap(); } };
         std::optional<juce::Point<float>> velocityDrawPoint;
         bool velocityDrawTouchTap = false;
-        bool modSteps = false;
+        bool modSteps = false, modVelocity = false;
         struct ModPress
         {
             int step;
@@ -444,7 +444,7 @@ namespace ksh::ui
         void beginVelocityLine (VelocityEdge);
         void updateVelocityAnchorPulse (bool finished = false);
         void finishVelocityTap();
-        void beginVelocityDrawing (int channel);
+        void beginVelocityDrawing (int channel, bool fromMod = false);
         void drawVelocity (juce::Point<float>);
         void dragVelocityValues (float x, int step, int velocity);
         void clearHoverMarker();

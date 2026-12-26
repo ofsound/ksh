@@ -3179,3 +3179,25 @@ TEST_CASE ("Live portamento distinguishes overlaps, separated chords and held ke
         }
     }
 }
+
+TEST_CASE ("Melodic Level adds gain above the default while preserving the lower range", "[melodic][sound]")
+{
+    const auto render = [] (int level)
+    {
+        ksh::MelodicSynth synth;
+        synth.prepare (48000);
+        ksh::MelodicSettings settings { true, {} };
+        settings.patch.values[ksh::MelodicPatch::level] = level;
+        juce::MidiBuffer notes;
+        notes.addEvent (juce::MidiMessage::noteOn (1, 60, 0.6f), 0);
+        juce::AudioBuffer<float> audio (2, 4800);
+        audio.clear();
+        synth.render (audio, settings, notes, {}, false);
+        return audio.getRMSLevel (0, 2400, 2400);
+    };
+    const auto reference = render (60);
+    REQUIRE (reference > 0.0001f);
+    CHECK (render (0) < 1.0e-7f);
+    CHECK (render (30) == Catch::Approx (reference * 0.5f));
+    CHECK (render (100) == Catch::Approx (reference * 200.0f / 60.0f));
+}

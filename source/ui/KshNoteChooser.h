@@ -52,7 +52,7 @@ namespace ksh::ui
             drawCcNumber (g, juce::String (value), face, isEnabled() ? Palette::muted : Palette::faint,
                           isEnabled() ? Palette::text : Palette::faint);
         }
-        juce::MouseCursor getMouseCursor() override { return juce::MouseCursor::NormalCursor; }
+        juce::MouseCursor getMouseCursor() override { return juce::MouseCursor::PointingHandCursor; }
         void mouseDown (const juce::MouseEvent& e) override
         {
             armed = isEnabled() && (e.mods.isLeftButtonDown() || e.source.isTouch() || e.source.isPen());

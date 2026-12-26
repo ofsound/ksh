@@ -148,12 +148,11 @@ namespace ksh::ui
         // A broad touch target with a slimmer visible grip below the rack.
         struct RackScrollLook final : juce::LookAndFeel_V4
         {
-            static constexpr int phoneWidth = 42;
             void drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int width, int height,
                                 bool vertical, int start, int length, bool hover, bool down) override
             {
                 const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat();
-                const auto track = vertical ? bounds.withSizeKeepingCentre (width == phoneWidth ? 20.0f : 12.0f, bounds.getHeight())
+                const auto track = vertical ? bounds.withSizeKeepingCentre (12.0f, bounds.getHeight())
                                             : bounds.withSizeKeepingCentre (bounds.getWidth(), 12);
                 g.setColour (Palette::app);
                 g.fillRoundedRectangle (track, 6);
@@ -162,6 +161,7 @@ namespace ksh::ui
                                                  : track.withX (static_cast<float> (start)).withWidth (static_cast<float> (length)), 6);
             }
         } rackScrollLook;
+        juce::LookAndFeel& gridScrollLook;
         juce::Viewport viewport;
         int count = 0;
 
@@ -768,7 +768,7 @@ namespace ksh::ui
         }
 
         std::function<void()> openMelodic;
-        ModuleView (EditorController& editor, PatternGrid& patternGrid) : controller (editor), grid (patternGrid)
+        ModuleView (EditorController& editor, PatternGrid& patternGrid, juce::LookAndFeel& scrollLook) : controller (editor), grid (patternGrid), gridScrollLook (scrollLook)
         {
             setWantsKeyboardFocus (true);
             setTitle ("Sound modules");
@@ -1153,7 +1153,11 @@ namespace ksh::ui
             layoutHeader();
             area.removeFromTop (select.getHeight());
             const bool phone = grid.layout.compactOnPhone;
-            viewport.setScrollBarThickness (phone ? RackScrollLook::phoneWidth : grid.layout.touchTracks && !compact ? Layout::touchTarget : 14);
+            auto& vertical = viewport.getVerticalScrollBar();
+            vertical.setLookAndFeel (phone ? &gridScrollLook : &rackScrollLook);
+            if (phone) vertical.setColour (juce::ScrollBar::thumbColourId, Palette::white.withAlpha (0.10f));
+            viewport.setScrollBarThickness (phone ? grid.layout.trackEndPadding() + Layout::compactTrackClearTrailingGap
+                                                  : grid.layout.touchTracks && !compact ? Layout::touchTarget : 14);
             viewport.setBounds (area.withTrimmedTop (compact ? 0 : 10));
             const int available = viewport.getWidth();
             const int scrollbar = viewport.getScrollBarThickness();

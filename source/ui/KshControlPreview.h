@@ -13,6 +13,7 @@ namespace ksh::ui
             setAccessible (false);
             modules.previewDial = [this] (SoundDial& target, size_t row, int control)
             {
+                if (inInspector) return;
                 const bool filterDial = control == TrackSound::filter || control == TrackSound::filterEnv || control == TrackSound::resonance;
                 if (filterDial && (row != track || !isVisible() || !filter))
                 {
@@ -28,6 +29,14 @@ namespace ksh::ui
             };
             modules.previewCapture = [this] (juce::Component& arm, size_t row, const SoundLocks& held)
             {
+                if (inInspector)
+                {
+                    if (track != row) return;
+                    values = held;
+                    expires = juce::Time::getMillisecondCounterHiRes() + 450;
+                    repaint();
+                    return;
+                }
                 if (!activeDial() || track != row)
                 {
                     anchor = &arm;
@@ -40,11 +49,52 @@ namespace ksh::ui
         }
 
         bool largeReadout = false;
-        std::function<juce::Rectangle<int> (juce::Component*)> inspectorFor;
+        void setInspector (juce::Component& panel, int channel, juce::Rectangle<int> area)
+        {
+            if (channel < 0)
+            {
+                if (!inInspector) return;
+                inInspector = false;
+                setVisible (false);
+                setInterceptsMouseClicks (false, false);
+                setAlwaysOnTop (true);
+                anchor = nullptr;
+                values = {};
+                return;
+            }
+            const auto row = static_cast<size_t> (channel);
+            if (!inInspector || track != row || epoch != controller.state.documentEpoch)
+            {
+                inInspector = true;
+                filter = true;
+                track = row;
+                anchor = &panel;
+                epoch = controller.state.documentEpoch;
+                values = {};
+                bands.fill (0);
+                setAlwaysOnTop (false);
+                setInterceptsMouseClicks (true, false);
+                toFront (false);
+            }
+            setBounds (area.withSizeKeepingCentre (std::min (600, area.getWidth()), area.getHeight()));
+            setVisible (true);
+        }
 
         void refresh()
         {
             if (!isVisible()) return;
+            if (inInspector)
+            {
+                if (values != SoundLocks {})
+                {
+                    const auto now = juce::Time::getMillisecondCounterHiRes();
+                    if (modules.capturing()) expires = now + 280;
+                    else if (now > expires) values = {};
+                }
+                updateSpectrum();
+                repaint();
+                return;
+            }
             const bool held = activeDial() || (values != SoundLocks {} && modules.capturing());
             if (!anchor || !anchor->isShowing() || controller.state.documentEpoch != epoch
                 || (!held && juce::Time::getMillisecondCounterHiRes() > expires))
@@ -72,8 +122,9 @@ namespace ksh::ui
                 }
             if (filter)
             {
-                const auto plot = inInspector && values != SoundLocks {} ? body.removeFromLeft (body.getWidth() * 0.55f)
-                                                                        : body.removeFromTop (inInspector ? body.getHeight() : 88.0f);
+                const auto plot = inInspector && values != SoundLocks {}
+                    ? body.removeFromLeft (body.getWidth() * 0.55f)
+                    : body.removeFromTop (inInspector ? body.getHeight() : 88.0f);
                 paintFilter (g, plot, accent);
                 if (inInspector) body.removeFromLeft (16);
             }
@@ -85,13 +136,15 @@ namespace ksh::ui
             const int playing = controller.processor.getCurrentStepForUi() <= 0 ? -1 : melodic() ? melodicLockStep (state, position.globalStep, position.source, position.loop)
                                           : soundLockStep (state, static_cast<int> (track), position.globalStep, position.source, position.loop);
             const auto lanes = MelodicRack::lanesFor (melodic());
-            for (size_t i = 0; i < lanes.size() && body.getHeight() >= 72; ++i)
+            const bool compact = inInspector && body.getHeight() < 72;
+            const float laneHeight = compact ? body.getHeight() : 72.0f;
+            for (size_t i = 0; i < lanes.size() && body.getHeight() >= laneHeight; ++i)
             {
                 if (!values[i]) continue;
-                auto plot = body.removeFromTop (72);
+                auto plot = body.removeFromTop (laneHeight);
                 const auto& lane = lanes[i];
                 const int value = lane.decode (values[i]) + (lane.control == TrackSound::sample ? 1 : 0);
-                const auto title = plot.removeFromTop (22);
+                const auto title = plot.removeFromTop (compact ? 17 : 22);
                 text (g, juce::String (lane.label) + "   " + juce::String (value), title, 15, Palette::text, true, juce::Justification::centredLeft);
                 text (g, "REC MOD", title, 11, Palette::recording, true, juce::Justification::centredRight);
                 plot.removeFromBottom (3);
@@ -131,7 +184,8 @@ namespace ksh::ui
         }
         bool rackValue() const
         {
-            return largeReadout && dynamic_cast<SoundDial*> (anchor.getComponent()) && modules.isParentOf (anchor.getComponent());
+            if (!largeReadout || !dynamic_cast<SoundDial*> (anchor.getComponent())) return false;
+            return modules.isParentOf (anchor.getComponent()) || (!melodic() && anchor->findParentComponentOfClass<SoundPanel>() != nullptr);
         }
 
         void show()
@@ -150,10 +204,7 @@ namespace ksh::ui
             const auto bounds = filter || showValue
                 ? juce::Rectangle<int> (0, 0, showValue ? std::min (width, parent->getWidth() / 4) : width, height)
                 : juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height);
-            const auto inspector = filter && inspectorFor ? inspectorFor (anchor.getComponent()) : juce::Rectangle<int>();
-            inInspector = !inspector.isEmpty();
-            setInterceptsMouseClicks (inInspector, false);
-            setBounds (inInspector ? inspector : bounds.constrainedWithin (parent->getLocalBounds()));
+            setBounds (bounds.constrainedWithin (parent->getLocalBounds()));
             setVisible (true);
             toFront (false);
             repaint();
@@ -206,11 +257,13 @@ namespace ksh::ui
             const bool bypass = !band && juce::approximatelyEqual (tone, 0.0);
             const double base = Ladder::frequency (mode, tone);
             const double hz = std::clamp (base * std::exp2 (0.05 * env * controller.processor.filterLevelForUi (track)), 20.0, 20000.0);
-            auto title = plot.removeFromTop (22);
+            const bool compact = plot.getHeight() < 60;
+            auto title = compact ? plot.removeFromLeft (190) : plot.removeFromTop (22);
             const auto frequency = title.removeFromRight (64);
             text (g, TrackSound::filterNames[static_cast<size_t> (mode)], title.withTrimmedRight (4), 14, Palette::text, true, juce::Justification::centredLeft);
             text (g, bypass ? juce::String ("Bypass") : juce::String (juce::roundToInt (hz)) + " Hz", frequency, 14, accent, true, juce::Justification::centredRight);
-            plot.removeFromBottom (4);
+            if (compact) plot.removeFromLeft (10);
+            else plot.removeFromBottom (4);
             g.setColour (Palette::app.withAlpha (0.6f));
             g.fillRoundedRectangle (plot, 4);
             const auto xFor = [&] (double f) { return plot.getX() + plot.getWidth() * static_cast<float> (std::log10 (f / 20) / 3); };

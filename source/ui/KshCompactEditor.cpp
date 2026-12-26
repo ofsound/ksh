@@ -1151,11 +1151,6 @@ namespace ksh::ui
             && !patternPicker.isVisible() && !showingPhoneNoteChooser();
     }
 
-    bool NativeEditor::pagerInHeader() const
-    {
-        return !layout.compact && controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
-    }
-
     bool NativeEditor::showingRecordingPads() const
     {
         return showPads.getToggleState() && (controller.selected.none() || controller.selection (true).empty());
@@ -1272,8 +1267,9 @@ namespace ksh::ui
                 const int inspectorY = juce::roundToInt (layout.previewY());
                 scaleInspector.setAreas ({ gridX, inspectorY, gridAreaWidth, Layout::compactInspectorHeight },
                                          { gridX + 12, layout.compactHeaderBottom() + 8, gridAreaWidth - 24, 98 });
-                visible.push_back (&scaleInspector);
+                if (!showingSoundInspector()) visible.push_back (&scaleInspector);
             }
+            syncSoundInspector();
             if (discardChanges.isVisible())
                 visible.push_back (&discardChanges);
             if (patternPicker.isVisible())
@@ -1364,13 +1360,13 @@ namespace ksh::ui
             visible.push_back (controller.processor.isStandaloneTransportPlaying() ? &stop : &play);
         };
         const bool patternBankOpen = phone && patternPicker.isVisible();
-        const bool multiplePages = layout.steps > Layout::compactStepsPerPage;
+        const bool auv3 = controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
+        const bool showPage = auv3 || layout.compactOnPhone || layout.stepPageCount() > 1;
         if (phone && !layout.compactGridZen && (gridHeader || menuOpen || patternOpen))
         {
             const bool standalone = layout.standalone;
-            const bool groupedHeader = controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
             constexpr int buttonWidth = 42;
-            const int groupGap = headerMaster != nullptr ? 6 : 10;
+            const int groupGap = headerMaster != nullptr ? 4 : 10;
             const int patternWidth = dropdownWidth (patternButton.getButtonText()) - 2 * phoneDropdownInsetReduction;
             const int menuWidth = buttonWidth;
             auto& transport = controller.processor.isStandaloneTransportPlaying() ? stop : play;
@@ -1383,14 +1379,14 @@ namespace ksh::ui
             // AUv3 supplies its own transport. Use the spare space only if all groups fit.
             const int navigationX = gridAreaWidth - patternWidth - groupGap - menuWidth;
             const int performanceWidth = 2 * buttonWidth + groupGap + (dedicatedMutes ? buttonWidth + groupGap : 0);
-            const int pageWidth = headerMaster != nullptr && !multiplePages ? 0 : 34;
-            const int editWidth = 46 + 54 + 54 + buttonWidth + groupGap + 76 + (pageWidth > 0 ? groupGap + pageWidth : 0)
+            constexpr int pageWidth = 34;
+            const int editWidth = 46 + 54 + 54 + buttonWidth + groupGap + 76 + groupGap + pageWidth
                 + (layout.hasPatternRail() ? 0 : 50 + groupGap);
             const int available = navigationX - performanceWidth - editWidth - 4 * groupGap;
-            const bool fitsGenerate = groupedHeader && !standalone && available >= buttonWidth + (headerMaster != nullptr ? 96 + groupGap : 0);
+            const bool fitsGenerate = auv3 && !standalone && available >= buttonWidth + (headerMaster != nullptr ? 108 + groupGap : 0);
             if (headerMaster != nullptr)
             {
-                const int width = std::min (138, available - (fitsGenerate ? buttonWidth + groupGap : 0));
+                const int width = std::min (160, available - (fitsGenerate ? buttonWidth + groupGap : 0));
                 place (*headerMaster, gridX + editWidth + groupGap, toolbarY, width, toolbarHeight);
             }
             const HeaderControl header[] {
@@ -1399,10 +1395,10 @@ namespace ksh::ui
                 { chanceLayer, 54, false },
                 { selectionSlot, 54, false },
                 { zoomSlot, buttonWidth, false },
-                { page, groupedHeader ? 0 : 34 },
+                { page, auv3 ? 0 : pageWidth },
                 { undoButton, 38 },
                 { redoButton, 38, false },
-                { page, groupedHeader ? pageWidth : 0 },
+                { page, auv3 ? pageWidth : 0 },
                 { generate, fitsGenerate ? buttonWidth : 0 },
                 { jamButton, standalone ? buttonWidth : 0 },
                 { showPads, buttonWidth },
@@ -1430,7 +1426,7 @@ namespace ksh::ui
                     continue;
                 if (x != 0 && item.startsGroup)
                 {
-                    if (groupedHeader)
+                    if (auv3)
                     {
                         if (&item.component == &generate)
                             x = navigationX - 3 * groupGap - performanceWidth - buttonWidth;
@@ -1449,7 +1445,7 @@ namespace ksh::ui
                         distributed = next;
                     }
                 }
-                if (&item.component != &page || multiplePages)
+                if (&item.component != &page || showPage)
                     place (item.component, gridX + x, toolbarY, item.width, toolbarHeight);
                 x += item.width;
             }
@@ -1476,7 +1472,7 @@ namespace ksh::ui
                         place (duplicate, 287, toolbarY, 34, toolbarHeight);
                 }
                 place (zoomSlot, 321, toolbarY, 34, toolbarHeight);
-                if (multiplePages)
+                if (showPage)
                     place (page, 355, toolbarY, 34, toolbarHeight);
                 place (undoButton, 389, toolbarY, 28, toolbarHeight);
                 place (redoButton, 417, toolbarY, 28, toolbarHeight);
@@ -1506,7 +1502,7 @@ namespace ksh::ui
                         place (muteModeButton, showPads.getX() - 36, toolbarY, 32, toolbarHeight);
                     place (generate, (dedicatedMutes ? muteModeButton : showPads).getX() - 78, toolbarY, 74, toolbarHeight);
                     if (headerMaster != nullptr)
-                        place (*headerMaster, 451, toolbarY, std::min (138, generate.getX() - 457), toolbarHeight);
+                        place (*headerMaster, 451, toolbarY, std::min (160, generate.getX() - 457), toolbarHeight);
                 }
             }
             if (!layout.compactGridZen && !projectDialog && showingCompactPadPreview())

@@ -8913,16 +8913,24 @@ TEST_CASE ("Sound chooser remembers patches and Sound modules follow assignments
     for (auto* child : editor.getChildren())
         if (auto* candidate = dynamic_cast<ControlPreview*> (child)) singlePreview = candidate;
     REQUIRE (singlePreview);
+    CHECK (singlePreview->isVisible());
+    singlePreview->refresh();
+    CHECK (singlePreview->isVisible());
+    click ("Note mode");
+    CHECK_FALSE (singlePreview->isVisible());
+    click ("Sound mode");
+    CHECK (singlePreview->isVisible());
     for (auto* dial : { &panel.dials[3], &panel.filterRes, &panel.filterEG })
     {
         REQUIRE (dial->preview);
         dial->preview();
         CHECK (singlePreview->isVisible());
         CHECK (singlePreview->getY() >= juce::roundToInt (editor.layout.previewY()));
-        CHECK (singlePreview->getWidth() > editor.getWidth() / 2);
+        CHECK (singlePreview->getWidth() == 600);
         CHECK (singlePreview->createComponentSnapshot (singlePreview->getLocalBounds()).isValid());
         CHECK (editor.getIndexOfChildComponent (singlePreview) > editor.getIndexOfChildComponent (chooser));
-        singlePreview->setVisible (false);
+        singlePreview->refresh();
+        CHECK (singlePreview->isVisible());
     }
     panel.dials[0].setValue (3, juce::sendNotificationSync);
     panel.dials[1].setValue (-7, juce::sendNotificationSync);
@@ -9887,7 +9895,7 @@ TEST_CASE ("Song footer supports append, reorder, undo and switching back to Gri
     const int left = juce::ModifierKeys::leftButtonModifier;
     for (const auto x : { 35.0f, static_cast<float> (view->getWidth() - 35) })
     {
-        const juce::Point<float> pos { x, 74 };
+        const juce::Point<float> pos { x, 98 };
         view->mouseDown (gridEvent (*view, pos, pos, left));
         view->mouseUp (gridEvent (*view, pos, pos, 0));
     }
@@ -10547,11 +10555,12 @@ TEST_CASE ("Tune scale menu opens drawing and snaps the written pitch", "[native
     REQUIRE (picker);
     picker->onClick();
     CHECK_FALSE (chooserButton (grid->choicePanel, "Tune scale"));
-    CHECK_FALSE (chooserButton (grid->choicePanel, "Draw velocity"));
+    CHECK (chooserButton (grid->choicePanel, "Velocity"));
+    CHECK (chooserButton (grid->choicePanel, "Volume"));
     auto* tune = chooserButton (grid->choicePanel, "Tune");
     REQUIRE (tune);
     tune->onClick();
-    const auto scalePoint = grid->modButtonBounds (static_cast<int> (TrackSound::lanes.size())).getCentre();
+    const auto scalePoint = grid->modButtonBounds (static_cast<int> (TrackSound::lanes.size()) + 1).getCentre();
     grid->mouseDown (gridEvent (*grid, scalePoint, scalePoint, juce::ModifierKeys::leftButtonModifier));
     grid->mouseUp (gridEvent (*grid, scalePoint, scalePoint, 0));
     auto* minor = chooserButton (grid->choicePanel, "Minor pentatonic");
@@ -10772,4 +10781,44 @@ TEST_CASE ("Expanded Mod Steps shares points with Draw and edits one point at a 
     controller.undo();
     CHECK (locks (1)[lane] == 0);
     CHECK (locks (7)[lane] == 0);
+}
+
+TEST_CASE ("Mod picker draws hit velocity independently of sound volume", "[native-ui][mod]")
+{
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    editor.setVisible (true);
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    editor.controller.command ("cell", { 1, 1, 1, 1, 120 });
+    auto* picker = chooserButton (*grid, "Mod track 1");
+    REQUIRE (picker);
+    picker->onClick();
+    auto* velocity = chooserButton (grid->choicePanel, "Velocity");
+    REQUIRE (velocity);
+    velocity->onClick();
+    const auto press = [&] (juce::Point<float> point)
+    {
+        grid->mouseDown (gridEvent (*grid, point, point, juce::ModifierKeys::leftButtonModifier));
+        grid->mouseUp (gridEvent (*grid, point, point, 0));
+    };
+    const auto point = grid->layout.cell ({ 0, 0 }).getCentre().withY (grid->velocityDrawingBounds().getCentreY());
+    const auto end = point.translated (2, 6);
+    grid->mouseDown (gridEvent (*grid, point, point, juce::ModifierKeys::leftButtonModifier));
+    grid->mouseDrag (gridEvent (*grid, end, point, juce::ModifierKeys::leftButtonModifier, true));
+    grid->mouseUp (gridEvent (*grid, end, point, 0, true));
+    const auto hit = editor.controller.cell ({ 0, 0 });
+    CHECK (hit.velocity < 100);
+    CHECK (hit.soundLocks[8] == 0);
+    press (grid->modButtonBounds (8).getCentre());
+    press (point);
+    CHECK (editor.controller.cell ({ 0, 0 }).soundLocks[8] != 0);
+    CHECK (editor.controller.cell ({ 0, 0 }).velocity == hit.velocity);
+    press (grid->modButtonBounds (static_cast<int> (TrackSound::lanes.size())).getCentre());
+    CHECK_FALSE (grid->velocityDrawingBounds().isEmpty());
+    grid->finishVelocityDrawing();
 }

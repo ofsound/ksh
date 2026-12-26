@@ -166,14 +166,6 @@ namespace ksh::ui
             repaint();
     }
 
-    void StepPager::setHeaderStyle (bool value)
-    {
-        if (std::exchange (headerStyle, value) == value)
-            return;
-        resized();
-        repaint();
-    }
-
     void StepPager::setPopupStyle (bool value)
     {
         if (std::exchange (follow.popupStyle, value) == value)
@@ -186,7 +178,7 @@ namespace ksh::ui
     int StepPager::tileWidth() const
     {
         const int totalPages = juce::jmax (1, (stepCount + Layout::compactStepsPerPage - 1) / Layout::compactStepsPerPage);
-        return headerStyle || follow.popupStyle ? juce::jmax (1, (getWidth() - followWidth() - 2 * outlinePadding) / totalPages) : pageWidth;
+        return follow.popupStyle ? juce::jmax (1, (getWidth() - Layout::touchTarget - 2 * outlinePadding) / totalPages) : pageWidth;
     }
 
     void StepPager::resized()
@@ -194,14 +186,14 @@ namespace ksh::ui
         const int width = tileWidth();
         for (int i = 0; i < Layout::maxStepPages; ++i)
             pages[static_cast<size_t> (i)].setBounds (outlinePadding + i * width, 0, width, getHeight());
-        follow.setBounds (getLocalBounds().removeFromRight (followWidth()));
+        follow.setBounds (getLocalBounds().removeFromRight (Layout::touchTarget));
     }
 
     void StepPager::paintPage (juce::Graphics& g, int pageIndex, bool inView)
     {
         constexpr int stepsPerPage = Layout::compactStepsPerPage;
         const auto tile = pages[static_cast<size_t> (pageIndex)].getBounds().toFloat().reduced (3.0f, 0.0f);
-        const auto face = tile.withSizeKeepingCentre (tile.getWidth(), follow.popupStyle ? 56.0f : headerStyle ? 23.0f : pageArtworkHeight);
+        const auto face = tile.withSizeKeepingCentre (tile.getWidth(), follow.popupStyle ? 56.0f : pageArtworkHeight);
         const bool highlight = hovered == pageIndex;
         const auto surface = highlight ? Palette::controls.raised : Palette::controls.surface;
         g.setColour (surface.interpolatedWith (Palette::accent, inView ? 0.10f : 0.0f));
@@ -212,9 +204,9 @@ namespace ksh::ui
         const int start = pageIndex * stepsPerPage;
         const int length = juce::jmin (stepsPerPage, stepCount - start);
         const bool playing = playingStep >= start && playingStep < start + length;
-        auto body = face.reduced (headerStyle ? 2.5f : 4.0f);
-        text (g, juce::String (pageIndex + 1), body.removeFromLeft (follow.popupStyle ? 18.0f : headerStyle ? 9.0f : 14.0f),
-              follow.popupStyle ? 16.0f : headerStyle ? 10.0f : 13.0f,
+        auto body = face.reduced (4.0f);
+        text (g, juce::String (pageIndex + 1), body.removeFromLeft (follow.popupStyle ? 18.0f : 14.0f),
+              follow.popupStyle ? 16.0f : 13.0f,
               playing ? Palette::accent.brighter (0.22f) : inView ? Palette::text : Palette::muted, true);
         const auto map = body.withTrimmedLeft (2.0f);
         if (map.getWidth() < 6.0f)
@@ -262,7 +254,7 @@ namespace ksh::ui
         }
         const auto groupBounds = pages[static_cast<size_t> (first)].getBounds()
             .getUnion (pages[static_cast<size_t> (last)].getBounds()).toFloat().reduced (1.0f, 0.0f);
-        const auto pageGroup = groupBounds.withSizeKeepingCentre (groupBounds.getWidth(), follow.popupStyle ? 60.0f : headerStyle ? 27.0f : pageArtworkHeight + 4.0f);
+        const auto pageGroup = groupBounds.withSizeKeepingCentre (groupBounds.getWidth(), follow.popupStyle ? 60.0f : pageArtworkHeight + 4.0f);
         g.setColour (Palette::accent.withAlpha (0.16f));
         g.fillRoundedRectangle (pageGroup, 6.0f);
         for (int i = 0; i < Layout::maxStepPages && pages[static_cast<size_t> (i)].isVisible(); ++i)

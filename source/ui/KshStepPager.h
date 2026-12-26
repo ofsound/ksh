@@ -17,7 +17,6 @@ namespace ksh::ui
         static int widthForPages (int pages) { return pages * pageWidth + 2 * outlinePadding + Layout::touchTarget; }
         static int popupWidthForPages (int pages) { return pages * 108 + 2 * outlinePadding + Layout::touchTarget; }
         void sync (const Layout&, bool follow, bool loopPlayback);
-        void setHeaderStyle (bool);
         void setPopupStyle (bool);
         void updatePlayback (int stepOneBased);
         bool isInteracting() const { return press.has_value() || pendingClick.has_value(); }
@@ -59,7 +58,6 @@ namespace ksh::ui
         static constexpr int pageWidth = Layout::touchTarget + 8;
         static constexpr int outlinePadding = 2;
         int tileWidth() const;
-        int followWidth() const { return headerStyle ? 36 : Layout::touchTarget; }
         int targetAt (int x) const;
         void selectPage (int page);
         bool inView (int page) const { return page >= firstPage && page < firstPage + visiblePages; }
@@ -82,6 +80,6 @@ namespace ksh::ui
         uint64_t epoch = 0;
         int playingStep = -1, hovered = -1;
         float loopPulse = 0.0f;
-        bool following = false, looping = false, headerStyle = false, singlePageOnly = false;
+        bool following = false, looping = false, singlePageOnly = false;
     };
 }

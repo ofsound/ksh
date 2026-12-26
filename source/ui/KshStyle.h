@@ -247,9 +247,9 @@ namespace ksh::ui
     inline void drawButtonLabel (juce::Graphics& g, const juce::String& label, juce::Rectangle<float> bounds, float size, juce::Colour ink)
     {
         auto type = font (size, true);
-        if (label == "Tap" || (label.length() > 1 && label.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZ ")))
+        if (label.length() > 1 && label.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZ "))
         {
-            const auto tracked = type.withExtraKerningFactor (label == "Tap" ? 0.09f : 0.05f);
+            const auto tracked = type.withExtraKerningFactor (0.05f);
             if (juce::GlyphArrangement::getStringWidth (tracked, label) <= bounds.getWidth())
                 type = tracked;
         }
@@ -631,6 +631,7 @@ namespace ksh::ui
                 reels.addEllipse (hole.x - 1.23f, hole.y - 1.23f, 2.46f, 2.46f);
             }
         }
+        g.drawLine (6.25f, 8, 17.75f, 8, 1.5f);
         g.fillPath (reels);
         juce::Path tape;
         tape.startNewSubPath (2.2f, 11);
@@ -1277,6 +1278,17 @@ namespace ksh::ui
                     const auto centre = r.getCentre();
                     for (float offset : { -5.0f, 0.0f, 5.0f })
                         g.fillRoundedRectangle (centre.x - 8.0f, centre.y + offset - 1.0f, 16.0f, 2.0f, 1.0f);
+                    return;
+                }
+                if (icon == "padsUp" || icon == "padsDown")
+                {
+                    const auto c = r.getCentre();
+                    const float dy = icon == "padsUp" ? 4.0f : -4.0f;
+                    juce::Path caret;
+                    caret.startNewSubPath (c.x - 8, c.y + dy);
+                    caret.lineTo (c.x, c.y - dy);
+                    caret.lineTo (c.x + 8, c.y + dy);
+                    g.strokePath (caret, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                     return;
                 }
                 if (icon == "jam")

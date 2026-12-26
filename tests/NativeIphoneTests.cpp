@@ -124,22 +124,12 @@ TEST_CASE ("The step pager selects contiguous views without editing the pattern"
     REQUIRE (follow != nullptr);
     CHECK (follow->getHeight() == pager->getHeight());
     const auto& settings = phoneButton (editor, "Settings");
-    if (tablet)
-    {
-        CHECK (settings.getBounds() == settingsBeforePaging);
-        const auto& redo = phoneButton (editor, "redo");
-        const auto& generate = phoneButton (editor, "Generate");
-        CHECK (pager->getX() > redo.getRight());
-        CHECK (pager->getRight() < generate.getX());
-        CHECK (pager->getY() == redo.getY());
-        CHECK (editor.layout.hasFooter());
-    }
-    else
-    {
-        CHECK (settings.getX() > pager->getRight());
-        CHECK (settings.getX() > phoneButton (editor, "Grid").getRight());
-        CHECK (pager->getY() == settings.getY());
-    }
+    CHECK (settings.getBounds() == settingsBeforePaging);
+    CHECK (editor.layout.hasFooter());
+    CHECK (phoneButton (editor, "Grid").getX() > pager->getRight());
+    CHECK (settings.getX() > phoneButton (editor, "Grid").getRight());
+    CHECK (pager->getY() == settings.getY());
+    CHECK (follow->getWidth() == Layout::touchTarget);
     CHECK (grid.layout.visibleSteps() == 60);
     const float initialWidth = grid.layout.cellWidth();
     auto gesture = [&] (int start, int end, int clicks = 1)
@@ -2280,9 +2270,9 @@ TEST_CASE ("iPhone step pages edit the correct cells and cancel a resized gestur
     CHECK_FALSE (editor.controller.canUndo());
     editor.controller.command ("source_steps", { 1, 16 }, "Shorten");
     CHECK (grid.layout.firstStep == 0);
-    for (auto* child : editor.getChildren())
-        if (child->getTitle() == "Switch step page")
-            CHECK_FALSE (child->isVisible());
+    CHECK (page.isVisible());
+    CHECK_FALSE (page.isEnabled());
+    CHECK (page.getButtonText() == "1:1");
 }
 
 TEST_CASE ("Grid arrow keys reveal pages and tracks and Return toggles the focused step", "[native-ui][iphone]")
@@ -2966,9 +2956,9 @@ TEST_CASE ("A factory scale can be picked from the iPhone track settings", "[nat
         editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
     editor.setVisible (true);
 
-    phoneGrid (editor).trackSettingsButton (0).onClick();
+    phoneGrid (editor).trackSettingsButton (6).onClick();
     auto& scale = phoneButton (editor, "Scale preset");
-    // The starter kit mixes drum pitches with C minor pentatonic on tracks 9–16.
+    // The starter kit mixes drum pitches with C minor pentatonic on tracks 7–16.
     REQUIRE (scale.getButtonText() == "Custom");
     if (!hasDisplay)
         SKIP ("JUCE popup menus require a display.");
@@ -4671,17 +4661,21 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     for (auto* child : editor.getChildren())
         if (auto* candidate = dynamic_cast<ControlPreview*> (child)) readout = candidate;
     REQUIRE (readout);
-    panel->dials[1].preview();
     CHECK_FALSE (readout->isVisible());
+    panel->dials[1].preview();
+    CHECK (readout->isVisible());
+    CHECK (readout->getBounds().getCentreX() == editor.getWidth() / 8);
     panel->dials[3].preview();
     REQUIRE (readout->isVisible());
     const auto plot = readout->getBounds();
     panel->filterEG.preview();
     CHECK (readout->getBounds() == plot);
-    CHECK (plot.getHeight() == 124);
-    readout->setVisible (false);
+    CHECK (plot.getY() == 0);
+    CHECK (plot.getCentreX() == editor.getWidth() / 8);
     capturePhone (editor, "phone-sound");
     opener.onClick();
+    readout->refresh();
+    CHECK_FALSE (readout->isVisible());
     phoneButton (editor, "Open menu").onClick();
     phoneButton (editor, "Settings").onClick();
     capturePhone (editor, "phone-sound-settings");
@@ -4756,7 +4750,7 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     auto* viewport = module->findParentComponentOfClass<juce::Viewport>();
     REQUIRE (viewport != nullptr);
     REQUIRE (viewport->getVerticalScrollBar().isVisible());
-    CHECK (viewport->getVerticalScrollBar().getWidth() >= 42);
+    CHECK (viewport->getVerticalScrollBar().getWidth() == editor.layout.trackEndPadding() + Layout::compactTrackClearTrailingGap);
     CHECK (viewport->getViewPositionY() > 0);
     for (int i = 0; i < 4; ++i)
     {
@@ -4916,13 +4910,16 @@ TEST_CASE ("iPhone Project New loads six drums and six pentatonic notes", "[nati
     CHECK (editor.layout.visibleTracks() == 6);
     CHECK_FALSE (processor.isDocumentModified());
     CHECK (state.melodic.enabled);
-    constexpr std::array notes { 48, 51, 53, 55, 58, 60 };
-    for (size_t i = 0; i < notes.size(); ++i)
+    constexpr std::array notes { 48, 51, 53, 55, 58, 60, 63, 65, 67, 70 };
+    for (size_t i = 0; i < 6; ++i)
     {
         CHECK (editor.layout.channelVisible (static_cast<int> (i)));
         const auto& drum = state.channels[i];
         CHECK (drum.sound.enabled);
         CHECK (drum.sound.selected == std::min (3, static_cast<int> (i)));
+    }
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
         const auto& pitch = state.channels[i + 6];
         CHECK_FALSE (pitch.sound.enabled);
         CHECK_FALSE (pitch.controller);
@@ -4959,10 +4956,19 @@ TEST_CASE ("Audio AUv3 keeps a single master in the header and restores full nav
     CHECK (juce::roundToInt (master->getValue()) == 72);
     editor.setCompactViewport (true, 814, 390, false);
     editor.setSize (814, 390);
+    auto& page = phoneButton (editor, "Switch step page");
+    CHECK_FALSE (page.isEnabled());
+    CHECK (page.getButtonText() == "1:1");
+    const auto pageBounds = page.getBounds();
+    const auto volumeBounds = master->getBounds();
+    capturePhone (editor, "audio-auv3-single");
     editor.controller.command ("source_steps", { 1, 64 });
     REQUIRE (master->isVisible());
     CHECK (master->isHorizontal());
-    CHECK (master->getWidth() >= 80);
+    CHECK (master->getWidth() >= 100);
+    CHECK (page.isEnabled());
+    CHECK (page.getBounds() == pageBounds);
+    CHECK (master->getBounds() == volumeBounds);
     for (auto* child : editor.getChildren())
         if (child->isVisible() && dynamic_cast<juce::Button*> (child))
             CHECK_FALSE (child->getBounds().intersects (master->getBounds()));
@@ -4976,10 +4982,15 @@ TEST_CASE ("Audio AUv3 keeps a single master in the header and restores full nav
     CHECK (juce::roundToInt (master->getValue()) == 55);
     CHECK (master->getY() == phoneButton (editor, "Select pattern 1").getY());
     CHECK (master->getBottom() == phoneButton (editor, "Select pattern 9").getBottom());
-    CHECK (master->getRight() < phoneButton (editor, "Select pattern 1").getX());
+    CHECK (master->getRight() == editor.getWidth() - Layout::outerGutter);
+    CHECK (master->getX() > phoneButton (editor, "M").getRight());
+    auto* pager = editor.findChildWithID ("stepPager");
+    REQUIRE (pager != nullptr);
+    CHECK (pager->isVisible());
+    CHECK (pager->getY() == phoneButton (editor, "Settings").getY());
     for (auto* child : editor.getChildren())
         if (child->getTitle() == "Timing humanization")
-            CHECK (master->getX() > child->getRight() + 8);
+            CHECK (phoneButton (editor, "Select pattern 1").getX() > child->getRight() + 8);
     capturePhone (editor, "audio-auv3-full");
     for (auto title : { "Sound modules", "Melodic", "Song", "Grid" })
     {
@@ -4996,4 +5007,50 @@ TEST_CASE ("Audio AUv3 keeps a single master in the header and restores full nav
     CHECK (master->isVisible());
     CHECK (juce::roundToInt (master->getValue()) == 55);
     capturePhone (editor, "audio-auv3-phone");
+}
+
+TEST_CASE ("Phone pads step through kits and reach every track without closing pads", "[native-ui][iphone][kits]")
+{
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    juce::TemporaryFile file (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (file.getFile(), juce::PropertiesFile::Options {}));
+    editor.layout.touchTracks = true;
+    editor.setCompactViewport (true, 814, 390);
+    editor.setSize (814, 390);
+    editor.setVisible (true);
+    phoneButton (editor, "Show pads").setToggleState (true, juce::sendNotificationSync);
+    auto& next = phoneButton (editor, "Next kit");
+    auto& previous = phoneButton (editor, "Previous kit");
+    auto* dial = dynamic_cast<SoundDial*> (next.getParentComponent());
+    REQUIRE (dial);
+    CHECK_FALSE (previous.isEnabled());
+    next.onClick();
+    const auto& channels = editor.controller.state.playback.channels;
+    CHECK (channels[0].sound.current().sampleIndex == 1);
+    CHECK (channels[5].sound.current().sampleIndex == TrackSound::kitSample (1, 5));
+    CHECK_FALSE (channels[6].sound.enabled);
+    previous.onClick();
+    CHECK (channels[0].sound.current().sampleIndex == 0);
+    capturePhone (editor, "phone-pad-kit");
+    const auto start = dial->getLocalBounds().toFloat().getCentre();
+    const auto end = start.translated (0, -140);
+    dial->mouseDown (phoneEvent (*dial, start, start));
+    dial->mouseDrag (phoneEvent (*dial, end, start));
+    dial->mouseUp (phoneEvent (*dial, end, start, 0));
+    CAPTURE (dial->getValue());
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+    CHECK (channels[0].sound.current().sampleIndex == 3);
+    CHECK_FALSE (next.isEnabled());
+    const auto initial = editor.layout.firstTrack;
+    auto& up = phoneButton (editor, "Scroll pads up");
+    auto& down = phoneButton (editor, "Scroll pads down");
+    for (int step = 0; step < editor.layout.maxFirstTrack(); ++step)
+        (editor.layout.reverseTracks ? up : down).onClick();
+    CHECK (editor.layout.firstTrack != initial);
+    CHECK (phoneButton (editor, "Trigger channel 16").isVisible());
+    CHECK_FALSE ((editor.layout.reverseTracks ? up : down).isEnabled());
+    capturePhone (editor, "phone-pad-scrolled");
 }

@@ -114,7 +114,6 @@ namespace ksh::ui
         juce::TextButton zoomSelection;
         juce::TextButton colorPresets { "Colors" };
         StepPager stepPager { controller };
-        bool pagerInHeader() const;
         bool fullTabletPlugin = false, followStepPages = false;
         std::optional<std::pair<int, uint64_t>> loopedStepPages;
         int manualPlaybackPage = -1;
@@ -130,7 +129,13 @@ namespace ksh::ui
         PatternGrid grid;
         GridViewport gridViewport { grid };
         SongView songView { controller, layout, grid.choicePanel };
-        ModuleView moduleView { controller, grid };
+        struct TrackScrollLookAndFeel final : juce::LookAndFeel_V4
+        {
+            int artworkInset = 0, artworkWidth = Layout::trackScrollWidth, modGap = 0;
+            void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
+            int getMinimumScrollbarThumbSize (juce::ScrollBar&) override;
+        } trackScrollLook;
+        ModuleView moduleView { controller, grid, trackScrollLook };
         juce::Slider* headerMaster = nullptr;
         ControlPreview controlPreview { controller, moduleView };
         MelodicView melodicView { controller, *uiPreferences };
@@ -139,12 +144,6 @@ namespace ksh::ui
         void syncGridZoomButton();
 
         ValueSlider trackZoom { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
-        struct TrackScrollLookAndFeel final : juce::LookAndFeel_V4
-        {
-            int artworkInset = 0, artworkWidth = Layout::trackScrollWidth, modGap = 0;
-            void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
-            int getMinimumScrollbarThumbSize (juce::ScrollBar&) override;
-        } trackScrollLook;
         struct TrackScrollBar final : juce::ScrollBar, juce::SettableTooltipClient
         {
             explicit TrackScrollBar (NativeEditor& owner) : juce::ScrollBar (true), editor (owner) {}
@@ -176,6 +175,10 @@ namespace ksh::ui
         juce::Component recordingStrip;
         std::array<TrackTriggerButton, Constants::maxChannels> recordingPads;
         juce::TextButton kits { "Kits" };
+        SoundDial padKit;
+        SoundPanel::SampleButton previousKit { "-" }, nextKit { "+" };
+        juce::TextButton padsUp, padsDown;
+        void chooseKit (int index);
         PadVelocitySwitch padVelocityMode;
         void syncRecordingPads();
         void layoutRecordingPads();
@@ -193,6 +196,8 @@ namespace ksh::ui
         void showNoteChooser (int, juce::Component&);
         bool showingPhoneNoteChooser() const { return layout.phoneTrackControls && noteChooser.isVisible(); }
         void syncNoteChooserGrid();
+        bool showingSoundInspector() const;
+        void syncSoundInspector();
         void syncNoteChooserControls();
         ScaleInspector scaleInspector { controller };
         DiscardChanges discardChanges;

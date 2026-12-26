@@ -400,7 +400,7 @@ namespace ksh::ui
             if (! reveal && shortCaption.isNotEmpty() && caption.getWidth() < 76.0f)
                 captionText = shortCaption;
             if (reveal) drawValue (g, captionText, caption);
-            else if (!sample) g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
+            else if (!sample || shortCaption.isNotEmpty()) g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
             if (control == TrackSound::glideTime && getHeight() <= 56)
             {
                 g.setColour (accent);
@@ -967,6 +967,7 @@ namespace ksh::ui
             }
         }
 
+    public:
         struct SampleButton final : juce::TextButton
         {
             using juce::TextButton::TextButton;
@@ -989,6 +990,7 @@ namespace ksh::ui
             }
         };
 
+    private:
         struct BrowseButton final : juce::Button
         {
             BrowseButton() : Button ("Browse samples") {}

@@ -11,7 +11,7 @@ class SongView final : public juce::Component
     EditorController& controller;
     const Layout& gridLayout;
     ChoicePanel& choices;
-    juce::TextButton mode { "Song Mode" }, close { "Done" }, undo { "Undo" }, redo { "Redo" };
+    juce::TextButton mode, undo { "Undo" }, redo { "Redo" };
     std::array<juce::Rectangle<int>, Constants::sourceCount> pool;
     std::array<juce::Rectangle<int>, Song::capacity> tiles;
     juce::Rectangle<int> area;
@@ -159,13 +159,14 @@ public:
     SongView (EditorController& owner, const Layout& grid, ChoicePanel& panel) : controller (owner), gridLayout (grid), choices (panel)
     {
         setTitle ("Song arrangement");
-        for (auto* b : { &mode, &close, &undo, &redo })
+        for (auto* b : { &mode, &undo, &redo })
         {
             b->setTitle (b->getButtonText());
             addAndMakeVisible (*b);
         }
         mode.getProperties().set ("gridToolbarAction", true);
-        close.getProperties().set ("gridToolbarAction", true);
+        mode.setTitle ("Loop arrangement");
+        mode.getProperties().set ("icon", "song");
         undo.getProperties().set ("icon", "undo");
         redo.getProperties().set ("icon", "redo");
         undo.getProperties().set ("historySegment", 0);
@@ -180,7 +181,6 @@ public:
         };
         undo.onClick = [this] { controller.undo(); };
         redo.onClick = [this] { controller.redo(); };
-        close.onClick = [this] { setVisible (false); };
     }
 
     std::function<void()> onVisibility;
@@ -225,12 +225,11 @@ public:
     void resized() override
     {
         auto body = getLocalBounds().reduced (12, 6);
-        auto top = body.removeFromTop (42);
-        mode.setBounds (top.removeFromLeft (116));
-        close.setBounds (top.removeFromRight (74));
-        top.removeFromRight (10);
-        redo.setBounds (top.removeFromRight (42));
-        undo.setBounds (top.removeFromRight (41).withTrimmedRight (-1));
+        const int side = gridLayout.compact ? 48 : Layout::touchTarget;
+        auto top = body.removeFromTop (side);
+        undo.setBounds (top.removeFromLeft (side));
+        redo.setBounds (top.removeFromLeft (side - 1).withTrimmedLeft (-1));
+        mode.setBounds (top.removeFromRight (side));
         body.removeFromTop (7);
         const int columns = body.getWidth() >= 16 * 44 ? 16 : 8;
         const int height = getHeight() >= 450 ? 78 : 44;
@@ -259,7 +258,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.fillAll (Palette::shell);
-        const auto title = mode.getBounds().withLeft (mode.getRight() + 10).withRight (undo.getX() - 10);
+        const auto title = undo.getBounds().withLeft (redo.getRight() + 10).withRight (mode.getX() - 10);
         if (title.getWidth() > 180)
             text (g, juce::String::fromUTF8 ("Song   ·   ") + juce::String (song().count) + (song().count == 1 ? " block" : " blocks"), title.toFloat(), 18, Palette::text, true);
         const auto colour = Palette::accent;

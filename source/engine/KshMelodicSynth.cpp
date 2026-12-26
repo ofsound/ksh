@@ -422,7 +422,10 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         if (active && patch.values[P::voiceMode] != next.values[P::voiceMode])
             clearVoices();
         patch = next;
-        level.setTargetValue (static_cast<float> (patch.precise (P::level)) * 0.0015f);
+        // Preserve the factory level and softer patches. Ease in up to +6 dB above 60.
+        const auto volume = static_cast<float> (patch.precise (P::level));
+        const float boost = std::max (0.0f, (volume - 60.0f) / 40.0f);
+        level.setTargetValue (volume * 0.0015f * (1.0f + boost * boost));
         width.setTargetValue (static_cast<float> (patch.precise (P::width)) * 0.01f);
         drive.setTargetValue (static_cast<float> (patch.precise (P::drive)) * 0.1f);
         const auto coefficient = [this] (double hz)

@@ -152,11 +152,15 @@ double clampStandaloneTempoBpm (double bpm)
 
 void assignStarterKit (ksh::KickSnareHatEngine& engine, int bankSize)
 {
-    constexpr std::array minorPentatonic { 48, 51, 53, 55, 58, 60, 63, 65 };
+    constexpr std::array minorPentatonic { 48, 51, 53, 55, 58 };
     engine.setMelodic ({ true, {} });
+    for (int track = bankSize; track < ksh::Constants::maxChannels; ++track)
+    {
+        const int degree = track - bankSize;
+        engine.setChannelNote (track, minorPentatonic[static_cast<size_t> (degree % 5)] + 12 * (degree / 5));
+    }
     for (int track = 0; track < bankSize; ++track)
     {
-        engine.setChannelNote (track + bankSize, minorPentatonic[static_cast<size_t> (track)]);
         engine.setChannelSound (track, ksh::TrackSound::module, std::min (track, ksh::TrackSound::fxModule));
         engine.setChannelSound (track, ksh::TrackSound::sample, ksh::TrackSound::kitSample (0, track));
     }
