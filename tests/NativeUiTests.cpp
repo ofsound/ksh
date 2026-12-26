@@ -8003,8 +8003,23 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
                 INFO (child->getTitle());
                 const auto bounds = editor.getLocalArea (child, child->getLocalBounds());
                 CHECK (view->getBounds().contains (bounds));
-                CHECK (editor.getComponentAt (bounds.getCentre()) == child);
-                touchSized (bounds);
+                const auto checkTarget = [&] (juce::Rectangle<int> target)
+                {
+                    touchSized (target);
+                    CHECK (editor.getComponentAt (target.getCentre()) == child);
+                };
+                if (&parent == &view->wordmark && child->getTitle() == "Background tone")
+                {
+                    // The S owns the centre. Check both exposed sides of the backdrop.
+                    auto* k = chooserButton (parent, "Orange accent");
+                    auto* h = chooserButton (parent, "Blue accent");
+                    REQUIRE (k != nullptr);
+                    REQUIRE (h != nullptr);
+                    checkTarget (bounds.withRight (editor.getLocalArea (&parent, k->getBounds()).getX()));
+                    checkTarget (bounds.withLeft (editor.getLocalArea (&parent, h->getBounds()).getRight()));
+                }
+                else
+                    checkTarget (bounds);
             }
             else
                 self (self, *child);
