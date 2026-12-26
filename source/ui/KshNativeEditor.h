@@ -24,9 +24,8 @@ namespace ksh::ui
         Layout layout;
         juce::Rectangle<int> mainContentBounds() const
         {
-            return getLocalBounds().withTrimmedBottom (layout.hasFooter() ? Layout::footerHeight : 0)
-                .withTrimmedLeft (layout.compactPatternRailWidth())
-                .withTrimmedTop (layout.compact ? layout.compactHeaderBottom() : Layout::headerHeight);
+            return layout.compactContent (getLocalBounds()).withTrimmedBottom (layout.hasFooter() ? Layout::footerHeight : 0)
+                .withTrimmedTop (layout.compact ? Layout::compactHeaderHeight + layout.compactHeaderTopInset : Layout::headerHeight);
         }
         void setTabletPortraitHeight (int);
         static constexpr int restorePreviousProjectAction = 7;
@@ -132,16 +131,17 @@ namespace ksh::ui
         GridViewport gridViewport { grid };
         SongView songView { controller, layout, grid.choicePanel };
         ModuleView moduleView { controller, grid };
+        juce::Slider* headerMaster = nullptr;
         ControlPreview controlPreview { controller, moduleView };
         MelodicView melodicView { controller, *uiPreferences };
         juce::TextButton melodicButton { "Melodic" };
         bool toggleGridZoom();
         void syncGridZoomButton();
-        ValueSlider compactTracks { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+
         ValueSlider trackZoom { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
         struct TrackScrollLookAndFeel final : juce::LookAndFeel_V4
         {
-            int artworkInset = 0, artworkWidth = Layout::trackScrollWidth;
+            int artworkInset = 0, artworkWidth = Layout::trackScrollWidth, modGap = 0;
             void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
             int getMinimumScrollbarThumbSize (juce::ScrollBar&) override;
         } trackScrollLook;
@@ -152,7 +152,7 @@ namespace ksh::ui
             NativeEditor& editor;
             bool justExitedZen = false;
         } trackScroll { *this };
-        int preferredCompactTracks = Constants::maxChannels, preferredCompactZoom = Layout::defaultVisibleTracks;
+        int preferredCompactZoom = Layout::defaultVisibleTracks;
         int firstTrackBeforeTallMode = 0;
        #if JUCE_MAC
         std::pair<int, int> stepRangeBeforeWideMode {};
@@ -242,6 +242,9 @@ namespace ksh::ui
         void cancelJam();
         void syncJamButton();
         SettingsButton metronome;
+        std::array<juce::TextButton, 5> railSides;
+        std::array<juce::TextButton, 2> railCounts;
+        juce::TextButton muteLasso { "Lasso" }, mutePaint { "Paint" };
         juce::TextButton mutePattern { "M" }, velocityLayer { "Velocity" }, clear { juce::String::fromUTF8 ("×") }, record { juce::String::fromUTF8 ("●") }, left { juce::String::fromUTF8 ("◀") }, right { juce::String::fromUTF8 ("▶") }, undoButton { juce::String::fromUTF8 ("↶") }, redoButton { juce::String::fromUTF8 ("↷") }, rate, play { "Play" }, dc { "Channel colors" };
         ChoiceList rateList { rate };
         ValueControl swing, subdivision, velocityHumanize, timingHumanize, steps, scale;
@@ -351,6 +354,7 @@ namespace ksh::ui
         void paintCompactPadPreview (juce::Graphics&) const;
         void paintPhoneMenu (juce::Graphics&) const;
         bool phonePatternPanel() const;
+        bool phoneMenuContains (juce::Point<int>) const;
         void layoutPhoneMenu (std::vector<juce::Component*>&);
         void resizedCompact();
         void setupCompactControls();

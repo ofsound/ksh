@@ -187,7 +187,7 @@ PluginEditor::PluginEditor (PluginProcessor& p, bool fitStandaloneToViewport, st
         using ksh::ui::Layout;
         constexpr float scale = ksh::ui::UiScale::baseline;
         setSize (juce::roundToInt (Layout::fullWidth * scale),
-                 juce::roundToInt ((Layout::fullHeight - Layout::footerHeight) * scale));
+                 juce::roundToInt (Layout::fullHeight * scale));
     }
     else
         updateNativeSize();

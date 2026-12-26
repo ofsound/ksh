@@ -982,14 +982,13 @@ namespace ksh::ui
             hover = hover && b.isEnabled();
             down = down && b.isEnabled();
             auto r = buttonArtworkBounds (b).reduced (0.5f);
-            const bool patternCell = static_cast<bool> (b.getProperties()["patternCellBackground"]);
             if (static_cast<bool> (b.getProperties()["squareTrackClear"]))
                 r = r.withSizeKeepingCentre (r.getWidth(), r.getWidth());
             if (openAnchoredPopup (b) != nullptr || static_cast<bool> (b.getProperties()["tempoPopupOpen"])
                 || static_cast<bool> (b.getProperties()["stepPopupOpen"]))
             {
                 const bool inset = static_cast<bool> (b.getProperties()["insetFooterArtwork"]) || static_cast<bool> (b.getProperties()["insetProjectArtwork"]);
-                const auto face = inset ? footerArtworkBounds (r) : patternCell ? r : r.reduced (3.5f);
+                const auto face = inset ? footerArtworkBounds (r) : r.reduced (3.5f);
                 const float activity = juce::jmax (static_cast<float> (b.getProperties()["midiActivity"]),
                                                    static_cast<float> (b.getProperties()["tempoPulse"]));
                 juce::Path outline;
@@ -1129,7 +1128,7 @@ namespace ksh::ui
                 paintToolbarSegment (g, r, first || stepPage, last || stepPage, hover || down, b.getToggleState());
                 return;
             }
-            if (icon.isNotEmpty() && icon != "keyboardPrevious" && icon != "keyboardNext" && !patternCell)
+            if (icon.isNotEmpty() && icon != "keyboardPrevious" && icon != "keyboardNext")
             {
                 if (static_cast<bool> (b.getProperties()["outlinedIcon"]))
                 {
@@ -1626,7 +1625,15 @@ namespace ksh::ui
                 auto ink = footerInk (down || b.getToggleState(), b.isEnabled());
                 if (b.isEnabled() && b.isColourSpecified (juce::TextButton::buttonOnColourId))
                     ink = Palette::text.interpolatedWith (b.findColour (juce::TextButton::buttonOnColourId), b.getToggleState() ? 0.8f : 0.4f);
-                drawButtonLabel (g, b.getButtonText(), bounds, b.getHeight() < 50 ? 14.0f : 16.0f, ink);
+                auto labelBounds = bounds;
+                if (static_cast<bool> (b.getProperties()["clearWithLabel"]))
+                {
+                    const auto centre = labelBounds.removeFromLeft (36).getCentre();
+                    g.setColour (ink);
+                    g.fillPath (clearGlyph(), juce::AffineTransform::scale (0.75f).translated (centre.x - 9, centre.y - 9));
+                    labelBounds.removeFromRight (8);
+                }
+                drawButtonLabel (g, b.getButtonText(), labelBounds, b.getHeight() < 50 ? 14.0f : 16.0f, ink);
                 return;
             }
             const bool active = b.getToggleState() || down;

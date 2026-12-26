@@ -516,7 +516,8 @@ void MelodicView::resized()
     const bool phone = static_cast<int> (load.getProperties()["toolbarArtworkHeight"]) > 0;
     const int fileWidth = phone ? 58 : narrow ? 46 : compact ? 54 : 76;
     const int pitchWidth = 4 * side + 4 + 2 * groupGap;
-    const bool wrap = header.getWidth() < pitchWidth + 90 + fileWidth * (back.isVisible() ? 3 : 2);
+    const int glideWidth = compact ? 76 : 96;
+    const bool wrap = header.getWidth() < pitchWidth + glideWidth + 90 + fileWidth * (back.isVisible() ? 3 : 2);
     auto presetRow = wrap ? area.removeFromTop (side + 4).withTrimmedTop (4) : juce::Rectangle<int>();
     header.removeFromLeft (groupGap);
     for (size_t i = 0; i < pitchButtons.size(); ++i)
@@ -527,7 +528,8 @@ void MelodicView::resized()
     header.removeFromLeft (groupGap);
     if (wrap) header = presetRow;
     voiceMenu.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 16.0f);
-    place (voiceMenu, compact ? std::min (120, header.getWidth() - fileWidth * (back.isVisible() ? 3 : 2)) : 162);
+    place (voiceMenu, compact ? std::min (120, header.getWidth() - glideWidth - fileWidth * (back.isVisible() ? 3 : 2)) : 162);
+    dials.back().setBounds (header.removeFromLeft (glideWidth));
     for (auto* button : { &back, &save, &load })
         if (button->isVisible()) button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
     presetName = header.withTrimmedLeft (std::max (0, header.getWidth() - 252)).reduced (8, 0);
@@ -569,7 +571,6 @@ void MelodicView::resized()
     const int opticalOffset = fields.getHeight() == 148 ? 3 : 0;
     const auto centredTop = (envelope.getBottom() + spectrum.getBottom() - fields.getHeight()) * 0.5f;
     fields.setY (std::max (fields.getY(), juce::roundToInt (centredTop) + opticalOffset));
-    dials.back().setBounds (fields.removeFromRight (fields.getWidth() / 5));
     envelopeValues = fields.toFloat();
     for (size_t i = bottomDials; i < dials.size() - 1; ++i)
         dials[i].setBounds (fields.removeFromLeft (fields.getWidth() / static_cast<int> (dials.size() - 1 - i)));

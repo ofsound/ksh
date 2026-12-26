@@ -1535,7 +1535,7 @@ namespace ksh::ui
         const bool swingChanged = displayedSwing != swing;
         const bool controllerTimingChanged = !juce::approximatelyEqual (controllerCurveRate, p.beatsPerStep);
         controllerCurveRate = p.beatsPerStep;
-        layout.channels = juce::jmin (p.channelCount, layout.trackLimit);
+        layout.channels = p.channelCount;
         layout.steps = p.stepCount;
         const bool patternChanged = displayedSource != controller.source() || displayedEpoch != controller.state.documentEpoch;
         if (patternChanged)
@@ -1681,6 +1681,7 @@ namespace ksh::ui
             const auto action = lane ? "Draw " + label : channel.controller ? juce::String ("Draw CC values") : juce::String ("Draw velocity");
             r.draw.setTitle (action + " track " + juce::String (ch + 1));
             r.draw.setTooltip (action);
+            r.more.getProperties().set ("gridToolbarAction", layout.phoneTrackControls && !channel.controller);
             if (r.more.getProperties().set ("trackCcNumber", layout.phoneTrackControls && channel.controller))
                 r.more.repaint();
             if (layout.phoneTrackControls)
@@ -3348,14 +3349,16 @@ namespace ksh::ui
             && controller.cell (location).enabled && !coveringSpan (location).valid();
     }
 
-    void PatternGrid::applyStepMutes (const Selection& targets, Location startCell)
+    void PatternGrid::applyStepMutes (const Selection& targets, Location startCell, std::optional<bool> paintValue)
     {
         if (targets.none() || controller.source() < 0
             || performanceMutes.documentEpoch != controller.processor.getUiBridge().getDocumentEpoch())
             return;
         auto& muted = performanceMutes.patterns[static_cast<size_t> (controller.source())];
-        const bool shouldMute = isMutableStep (startCell) ? !muted.test (static_cast<size_t> (startCell.key()))
+        const bool shouldMute = paintValue ? *paintValue : isMutableStep (startCell) ? !muted.test (static_cast<size_t> (startCell.key()))
                                                            : (targets & ~muted).any();
+        if (paintValue && (shouldMute ? (targets & ~muted).none() : (targets & muted).none()))
+            return;
         if (shouldMute)
             muted |= targets;
         else
@@ -3378,13 +3381,48 @@ namespace ksh::ui
         if (cell.valid())
             keyboardCell = cell;
         muteGesture = MuteGesture { event.source, event.position, event.position, cell, controller.source() };
+        if (mutePaint)
+            dragMuteGesture (event);
     }
 
     void PatternGrid::dragMuteGesture (const juce::MouseEvent& event)
     {
         if (!muteGesture || muteGesture->pointer != event.source)
             return;
+        const juce::Line<float> stroke (muteGesture->end, event.position);
         muteGesture->end = event.position;
+        if (mutePaint)
+        {
+            if (muteGesture->source != controller.source() || controller.source() < 0) return;
+            const auto clip = viewport != nullptr ? getLocalArea (viewport, viewport->getLocalBounds().toFloat()) : getLocalBounds().toFloat();
+            Selection targets;
+            Location first;
+            float nearest = std::numeric_limits<float>::max();
+            for (int track = layout.firstTrack; track <= layout.lastVisibleTrack(); ++track)
+            {
+                const int channel = layout.channelForTrack (track);
+                const auto loop = controller.loop (channel);
+                for (int step = loop.loopStart; step < loop.loopStart + loop.loopLength; ++step)
+                {
+                    const Location location { channel, step };
+                    if (!isMutableStep (location)) continue;
+                    const auto face = cellBounds (location).getIntersection (clip);
+                    if (face.isEmpty() || !face.intersects (stroke)) continue;
+                    targets.set (static_cast<size_t> (location.key()));
+                    const float distance = face.getConstrainedPoint (stroke.getStart()).getDistanceFrom (stroke.getStart());
+                    if (distance < nearest)
+                    {
+                        nearest = distance;
+                        first = location;
+                    }
+                }
+            }
+            if (targets.none()) return;
+            if (!muteGesture->paintValue)
+                muteGesture->paintValue = !performanceMutes.patterns[static_cast<size_t> (controller.source())].test (static_cast<size_t> (first.key()));
+            applyStepMutes (targets, first, muteGesture->paintValue);
+            return;
+        }
         muteGesture->marquee |= muteGesture->start.getDistanceFrom (event.position) * getTransform().mat00 >= 5.0f;
         updateCursor();
         repaint();
@@ -3395,6 +3433,11 @@ namespace ksh::ui
         if (!muteGesture || muteGesture->pointer != event.source)
             return;
         dragMuteGesture (event);
+        if (!muteGesture || mutePaint)
+        {
+            muteGesture.reset();
+            return;
+        }
         const auto gesture = *std::exchange (muteGesture, std::nullopt);
         updateCursor();
         repaint();

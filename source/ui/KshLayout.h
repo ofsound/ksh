@@ -60,7 +60,6 @@ namespace ksh::ui
         static constexpr int defaultVisibleTracks = 8;
         static constexpr int trackScrollWidth = 24;
         int channels = Constants::defaultChannelCount, steps = 16;
-        int trackLimit = Constants::maxChannels;
         bool standalone = false, randomVisible = false;
         bool compact = false;
         bool touchTracks = false;
@@ -75,7 +74,6 @@ namespace ksh::ui
         bool usesTouchInspector() const { return touchTracks || phoneTrackControls; }
         bool hasVelocityLines() const { return !compact || wideCompactVelocity; }
         int compactHeaderTopInset = 0;
-        bool settingsInHeader = false;
         bool tallMode = false, wideMode = false;
         int tabletPortraitHeight = 0;
         int compactVisibleTracks = defaultVisibleTracks, firstTrack = 0;
@@ -125,10 +123,10 @@ namespace ksh::ui
             return !compact && tabletPortraitHeight > 0 ? std::max (0.0f, portraitGridBudget() - gridHeight()) * 0.25f : 0.0f;
         }
         float toolbarY() const { return compact ? 0.0f : headerHeight + portraitGap(); }
-        int compactHeaderBottom() const { return compactHeaderHeight + compactHeaderTopInset; }
+        int compactHeaderBottom() const { return railTopInset() + compactHeaderHeight + compactHeaderTopInset; }
         bool usesTransparentInspector() const { return !compact; }
         int inspectorHeight() const { return previewHeight - (usesTransparentInspector() ? transparentInspectorPadding : 0); }
-        float gridY() const { return compact ? static_cast<float> (compactGridZen ? 0 : compactHeaderBottom())
+        float gridY() const { return compact ? static_cast<float> (compactGridZen ? railTopInset() : compactHeaderBottom())
                                             : fullGridTop() + 2.0f * portraitGap(); }
         float cellWidth() const
         {
@@ -193,7 +191,33 @@ namespace ksh::ui
             return trackEndPadding() - (compact ? 0 : outerGutter);
         }
         int trackGridOffset() const { return trackClearOffset() / 2; }
-        int compactPatternRailWidth() const { return compact && phoneTrackControls && !compactOnPhone ? 120 : 0; }
+        enum class RailSide { left, top, right, bottom, menu };
+        RailSide railSide = RailSide::left;
+        int railPatterns = 16;
+        bool canChoosePatternLayout() const { return compact && phoneTrackControls && !compactOnPhone; }
+        bool hasPatternRail() const { return canChoosePatternLayout() && railSide != RailSide::menu; }
+        bool horizontalRail() const { return railSide == RailSide::top || railSide == RailSide::bottom; }
+        int compactPatternRailWidth() const { return hasPatternRail() && !horizontalRail() ? 60 * (railPatterns / 8) : 0; }
+        int railHeight() const { return hasPatternRail() && horizontalRail() ? 46 * (railPatterns / 8) : 0; }
+        int railTopInset() const { return railSide == RailSide::top ? railHeight() : 0; }
+        juce::Rectangle<int> compactContent (juce::Rectangle<int> area) const
+        {
+            return area.withTrimmedLeft (railSide == RailSide::left ? compactPatternRailWidth() : 0)
+                       .withTrimmedRight (railSide == RailSide::right ? compactPatternRailWidth() : 0)
+                       .withTrimmedTop (railTopInset()).withTrimmedBottom (railHeight() - railTopInset());
+        }
+        juce::Rectangle<int> patternRailBounds (juce::Rectangle<int> area) const
+        {
+            switch (railSide)
+            {
+                case RailSide::menu: return {};
+                case RailSide::top: return area.removeFromTop (railHeight());
+                case RailSide::bottom: return area.removeFromBottom (railHeight());
+                case RailSide::right: return area.removeFromRight (compactPatternRailWidth());
+                case RailSide::left: return area.removeFromLeft (compactPatternRailWidth());
+            }
+            return {};
+        }
         float gridLeft() const
         {
             if (gridExtent)
@@ -216,13 +240,13 @@ namespace ksh::ui
         float gridHeight() const
         {
             if (compact)
-                return compactHeight - gridY() - (compactGridZen ? 0 : compactInspectorHeight);
+                return compactHeight - (railHeight() - railTopInset()) - gridY() - (compactGridZen ? 0 : compactInspectorHeight);
             if (tabletPortraitHeight > 0)
                 return cellsY() + trackHeight() * static_cast<float> (visibleTracks());
             return fullHeight - gridY() - inspectorHeight() - footerHeight - static_cast<float> (defaultVisibleTracks - visibleTracks()) * trackHeight();
         }
         float previewY() const { return gridY() + gridHeight() + portraitGap(); }
-        bool hasFooter() const { return !compact && !settingsInHeader; }
+        bool hasFooter() const { return !compact; }
         float height() const
         {
             if (compact) return compactHeight;

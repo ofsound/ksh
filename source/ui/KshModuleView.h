@@ -79,6 +79,7 @@ namespace ksh::ui
 
         struct MasterFader final : ValueSlider
         {
+            bool inHeader = false;
             std::array<float, 2> peaks {};
             WheelSteps wheelSteps;
             void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
@@ -96,19 +97,44 @@ namespace ksh::ui
             }
             void paint (juce::Graphics& g) override
             {
-                auto rail = getLocalBounds().toFloat().reduced (10, 0);
+                const auto bounds = getLocalBounds().toFloat();
+                const float level = static_cast<float> (getValue() / 100.0);
+                if (inHeader)
+                {
+                    g.setColour (Palette::border.withAlpha (0.65f));
+                    g.drawRoundedRectangle (bounds.reduced (0.5f), 5, 1);
+                }
+                if (isVertical())
+                {
+                    auto rail = bounds.withSizeKeepingCentre (26, bounds.getHeight() - 28);
+                    const float y = rail.getBottom() - level * rail.getHeight();
+                    for (float peak : peaks)
+                    {
+                        auto bar = rail.removeFromLeft (12);
+                        rail.removeFromLeft (2);
+                        g.setColour (inHeader ? Palette::raised : Palette::app);
+                        g.fillRoundedRectangle (bar, 3);
+                        g.setColour (peak >= 1 ? juce::Colours::orangered : Palette::accent);
+                        g.fillRoundedRectangle (bar.withTop (bar.getBottom() - bar.getHeight() * std::min (1.0f, peak)), 3);
+                    }
+                    const auto cap = bounds.reduced (5, 0).withHeight (28).withCentre ({ bounds.getCentreX(), y });
+                    controlSurface (g, cap, isMouseButtonDown(), isMouseOver());
+                    text (g, juce::String (juce::roundToInt (getValue())) + "%", cap, 15, Palette::accent, true);
+                    return;
+                }
+                auto rail = bounds.reduced (inHeader ? 6 : 10, 0);
                 rail = rail.withSizeKeepingCentre (rail.getWidth(), 22);
-                const auto x = rail.getX() + rail.getWidth() * static_cast<float> (getValue() / 100.0);
+                const auto x = 10.0f + (bounds.getWidth() - 20.0f) * level;
                 for (float peak : peaks)
                 {
                     auto bar = rail.removeFromTop (10);
                     rail.removeFromTop (2);
-                    g.setColour (Palette::app);
+                    g.setColour (inHeader ? Palette::raised : Palette::app);
                     g.fillRoundedRectangle (bar, 3);
                     g.setColour (peak >= 1 ? juce::Colours::orangered : Palette::accent);
                     g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * std::min (1.0f, peak)), 3);
                 }
-                auto cap = getLocalBounds().toFloat().withSizeKeepingCentre (20, 38).withCentre ({ x, getHeight() * 0.5f });
+                auto cap = bounds.withSizeKeepingCentre (20, std::min (38.0f, bounds.getHeight())).withCentre ({ x, getHeight() * 0.5f });
                 controlSurface (g, cap, isMouseButtonDown(), isMouseOver());
                 g.setColour (Palette::accent);
                 g.fillRect (cap.reduced (9, 4));
@@ -371,7 +397,7 @@ namespace ksh::ui
             auto header = getLocalBounds().reduced (phone ? 8 : compact ? 4 : 16, compact ? 0 : 10)
                                           .removeFromTop (phone ? 50 : grid.layout.touchTracks && !compact ? Layout::touchTarget : 44);
             for (auto* button : std::initializer_list<juce::Button*> { &select, &deselect, &undo, &redo, &recordLocks, &rackKits })
-                button->getProperties().set ("toolbarArtworkHeight", phone ? Layout::compactHeaderHeight : 0);
+                button->getProperties().set ("toolbarArtworkHeight", grid.layout.phoneTrackControls ? Layout::compactHeaderHeight : 0);
             select.setBounds (header.removeFromLeft (94));
             if (deselect.isVisible())
             {
@@ -386,6 +412,8 @@ namespace ksh::ui
             recordLocks.setBounds (header.removeFromLeft (compact ? 92 : 114));
             header.removeFromLeft (6);
             rackKits.setBounds (header.removeFromLeft (compact ? 72 : 88));
+            if (master.inHeader)
+                return;
             const auto space = header.withTrimmedLeft (80).withTrimmedRight (64);
             const int width = std::clamp (space.getWidth(), 0, Layout::fullGridStart - Layout::loopEdgeSpace);
             master.setBounds (space.getRight() - width, space.getY(), width, space.getHeight());
@@ -801,7 +829,8 @@ namespace ksh::ui
             master.onValueChange = [this]
             {
                 controller.processor.setMasterLevel (juce::roundToInt (master.getValue()));
-                repaint (0, 0, getWidth(), master.getBottom());
+                if (!master.inHeader)
+                    repaint (0, 0, getWidth(), master.getBottom());
             };
             viewport.getHorizontalScrollBar().setLookAndFeel (&rackScrollLook);
             viewport.getVerticalScrollBar().setLookAndFeel (&rackScrollLook);
@@ -954,12 +983,23 @@ namespace ksh::ui
                 onVisibility (isVisible());
         }
 
+        juce::Slider& attachHeaderMaster (juce::Component& parent)
+        {
+            master.inHeader = true;
+            parent.addAndMakeVisible (master);
+            master.setValue (controller.processor.getMasterLevel(), juce::dontSendNotification);
+            return master;
+        }
+
         void open()
         {
-            master.peaks = {};
+            if (!master.inHeader)
+            {
+                master.peaks = {};
+                controller.processor.takeMasterPeaks();
+            }
             controller.processor.takeMelodicHit();
             strips[synthRow].pulse = {};
-            controller.processor.takeMasterPeaks();
             master.setValue (controller.processor.getMasterLevel(), juce::dontSendNotification);
             sync();
             setVisible (true);
@@ -974,6 +1014,8 @@ namespace ksh::ui
                 heldLocks = {};
                 heldSource = -1;
             }
+            if (isVisible() || master.inHeader)
+                master.update (controller.processor.takeMasterPeaks());
             if (!isVisible() && heldSource < 0) return;
             const int step = controller.processor.getCurrentStepForUi() > 0 ? controller.processor.getGlobalStepForUi() : -1;
             const bool changed = std::exchange (shownStep, step) != step;
@@ -983,7 +1025,6 @@ namespace ksh::ui
             for (size_t i = 0; i < strips.size(); ++i)
                 if (strips[i].isVisible() && (changed || (source >= 0 && controller.state.playback.glideLanes[static_cast<size_t> (source)][i])))
                     syncDials (i);
-            master.update (controller.processor.takeMasterPeaks());
             if (strips[synthRow].isVisible())
                 strips[synthRow].update ({ {}, controller.processor.takeMelodicHit() });
             for (size_t i = 0; i < synthRow; ++i)
@@ -1110,7 +1151,7 @@ namespace ksh::ui
             const bool compact = getHeight() < 500;
             auto area = getLocalBounds().reduced (compact ? 4 : 16, compact ? 0 : 10);
             layoutHeader();
-            area.removeFromTop (master.getHeight());
+            area.removeFromTop (select.getHeight());
             const bool phone = grid.layout.compactOnPhone;
             viewport.setScrollBarThickness (phone ? RackScrollLook::phoneWidth : grid.layout.touchTracks && !compact ? Layout::touchTarget : 14);
             viewport.setBounds (area.withTrimmedTop (compact ? 0 : 10));
@@ -1151,11 +1192,14 @@ namespace ksh::ui
         void paint (juce::Graphics& g) override
         {
             g.fillAll (Palette::shell);
-            const auto bounds = master.getBounds().toFloat();
-            text (g, "Master", bounds.withX (bounds.getX() - 80).withWidth (80), 17, Palette::text, true);
-            g.setFont (font (16, true));
-            g.setColour (Palette::text);
-            SoundDial::drawValue (g, juce::String (juce::roundToInt (master.getValue())) + "%", bounds.withX (bounds.getRight()).withWidth (64));
+            if (!master.inHeader)
+            {
+                const auto bounds = master.getBounds().toFloat();
+                text (g, "Master", bounds.withX (bounds.getX() - 80).withWidth (80), 17, Palette::text, true);
+                g.setFont (font (16, true));
+                g.setColour (Palette::text);
+                SoundDial::drawValue (g, juce::String (juce::roundToInt (master.getValue())) + "%", bounds.withX (bounds.getRight()).withWidth (64));
+            }
             if (count == 0)
                 text (g, "Choose Sound on a track to add a module.", getLocalBounds().toFloat(), 18, Palette::muted, true);
         }

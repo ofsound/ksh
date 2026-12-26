@@ -59,16 +59,10 @@ TEST_CASE ("All sixteen tracks are reachable in either track order", "[native-ui
     REQUIRE (grid != nullptr);
     REQUIRE (scroll != nullptr);
     REQUIRE (reverse != nullptr);
-    REQUIRE (tracks != nullptr);
-    const auto setTrackCount = [&] (int count)
-    {
-        if (editor.layout.compact)
-            tracks->setValue (count, juce::sendNotificationSync);
-    };
-    CHECK (editor.layout.channels == (editor.layout.compact ? 8 : 16));
-    CHECK (scroll->isVisible() == (!editor.layout.compact || editor.layout.phoneTrackControls));
+    CHECK (tracks == nullptr);
+    CHECK (editor.layout.channels == 16);
+    CHECK (scroll->isVisible());
     CHECK (editor.controller.state.playback.channelCount == 16);
-    setTrackCount (16);
     REQUIRE (showPads != nullptr);
     REQUIRE (padStrip != nullptr);
     showPads->setToggleState (true, juce::sendNotificationSync);
@@ -147,9 +141,9 @@ TEST_CASE ("All sixteen tracks are reachable in either track order", "[native-ui
     CHECK (editor.controller.cell ({ 15, 0 }).enabled);
 
     processor.markDocumentClean();
-    setTrackCount (8);
+    editor.sync();
     CHECK (editor.layout.visibleTracks() == 8);
-    CHECK (scroll->isVisible() == (!editor.layout.compact || editor.layout.phoneTrackControls));
+    CHECK (scroll->isVisible());
     if (editor.layout.compact)
     {
         if (editor.layout.clearInTrackSettings())
@@ -162,16 +156,11 @@ TEST_CASE ("All sixteen tracks are reachable in either track order", "[native-ui
         CHECK (clear->getRight() == scroll->getX());
         CHECK_FALSE (static_cast<bool> (clear->getProperties()["squareTrackClear"]));
     }
-    if (!editor.layout.compact || editor.layout.phoneTrackControls)
-        CHECK (editor.layout.gridLeft() == Catch::Approx (cellInFirstSlot.getX()));
-    else
-    {
-        CHECK (editor.layout.gridLeft() > cellInFirstSlot.getX());
-        CHECK (editor.layout.cellWidth() == Catch::Approx (cellInFirstSlot.getWidth()));
-    }
+    CHECK (editor.layout.gridLeft() == Catch::Approx (cellInFirstSlot.getX()));
+    CHECK (editor.layout.cellWidth() == Catch::Approx (cellInFirstSlot.getWidth()));
     CHECK (editor.controller.cell ({ 15, 0 }).enabled);
     CHECK_FALSE (processor.isDocumentModified());
-    setTrackCount (16);
+    if (editor.layout.compact) editor.setCompactVisibleTracks (6);
     CHECK (scroll->isVisible());
     CHECK (editor.controller.cell ({ 15, 0 }).enabled);
     if (editor.layout.phoneTrackControls)
@@ -2329,6 +2318,16 @@ TEST_CASE ("Mute Mode gestures change playback without editing the pattern", "[n
     CHECK_FALSE (live ("Mute track 3").getToggleState());
     REQUIRE (grid->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK (play() == std::vector { 77, 93 });
+    grid->setMutePaint (true);
+    grid->mouseDown (gridEvent (*grid, first, first, down));
+    CHECK (play() == std::vector { 93 });
+    grid->mouseDrag (gridEvent (*grid, second, first, down, true));
+    CHECK (play().empty());
+    grid->mouseUp (gridEvent (*grid, first, first, 0, true));
+    CHECK (play().empty());
+    gesture (second, first);
+    CHECK (play() == std::vector { 77, 93 });
+    grid->setMutePaint (false);
     gesture (empty, empty);
     CHECK (play() == std::vector { 77, 93 });
     gesture (first, first);
@@ -7852,7 +7851,7 @@ TEST_CASE ("Settings preserves the active view and edits recording in place", "[
         CHECK (editor.layout.firstTrack == scroll);
     }
     view->visiblePads.onClick();
-    CHECK (view->getBottom() == editor.getHeight() - (tablet ? 0 : Layout::footerHeight));
+    CHECK (view->getBottom() == editor.getHeight() - Layout::footerHeight);
     CHECK (chooserButton (*view, "Show 16 Tracks") == nullptr);
     CHECK (view->isVisible());
     CHECK_FALSE (processor.isDocumentModified());
@@ -9799,6 +9798,8 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
         if (child->getTitle() == "Glide") glideDial = dynamic_cast<SoundDial*> (child);
     REQUIRE (glideDial);
     CHECK (glideDial->getWidth() >= 42);
+    CHECK (glideDial->getY() == voice->getY());
+    CHECK (glideDial->getX() >= voice->getRight());
     glideDial->setValue (20, juce::sendNotificationSync);
     CHECK (glideDial->formatValue (20) == "80 ms");
     CHECK (patch.values[P::glide] == 20);

@@ -43,6 +43,8 @@ namespace ksh::ui
             for (auto* button : { &close, &duplicate, &mute })
                 addAndMakeVisible (*button);
             addChildComponent (stayOpen);
+            for (auto* action : { &stayOpen, &duplicate, &mute })
+                action->getProperties().set ("gridToolbarAction", true);
             stayOpen.setClickingTogglesState (true);
             stayOpen.setTooltip ("Keep the pattern bank open after choosing a pattern");
             close.setTitle ("Close pattern picker");
@@ -155,7 +157,7 @@ namespace ksh::ui
             constexpr int columns = 8, rows = 2, gap = 8;
             auto content = getLocalBounds().reduced (12, 8);
             auto heading = content.removeFromTop (44);
-            stayOpen.setBounds (heading.removeFromRight (126).reduced (0, 2));
+            stayOpen.setBounds (heading.removeFromRight (146));
             auto actions = content.removeFromBottom (44);
             mute.setBounds (actions.removeFromLeft (actions.getWidth() / 3));
             duplicate.setBounds (actions.withTrimmedLeft (gap).removeFromRight (mute.getWidth()));

@@ -401,6 +401,13 @@ namespace ksh::ui
                 captionText = shortCaption;
             if (reveal) drawValue (g, captionText, caption);
             else if (!sample) g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
+            if (control == TrackSound::glideTime && getHeight() <= 56)
+            {
+                g.setColour (accent);
+                g.setFont (font (15, true));
+                drawValue (g, label, area);
+                return;
+            }
             if (control == TrackSound::division)
             {
                 auto face = syncFace();
@@ -451,7 +458,7 @@ namespace ksh::ui
                     return;
                 }
                 const auto number = area.reduced (static_cast<float> (sampleButtonWidth()), 0);
-                const auto type = font (std::min ({ 32.0f, number.getWidth() * 0.82f, number.getHeight() }), true);
+                const auto type = font (0.7f * std::min ({ 32.0f, number.getWidth() * 0.82f, number.getHeight() }), true);
                 g.setFont (label.length() > 1 ? type.withExtraKerningFactor (0.05f) : type);
                 g.setColour (pressed ? Palette::text : accent);
                 drawValue (g, label, number);

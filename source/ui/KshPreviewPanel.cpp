@@ -22,8 +22,8 @@ namespace ksh::ui
 
     }
 
-    AccentWordmark::AccentWordmark (float scale)
-        : artworkScale (scale)
+    AccentWordmark::AccentWordmark (float scale, bool showVersion)
+        : artworkScale (scale), displayVersion (showVersion)
     {
         setInterceptsMouseClicks (false, true);
         addAndMakeVisible (backdrop);
@@ -206,7 +206,7 @@ namespace ksh::ui
     void AccentWordmark::paint (juce::Graphics& g)
     {
         const auto bounds = artworkBounds.value_or (getLocalBounds().toFloat());
-        paintBranding (g, bounds, artworkScale);
+        paintBranding (g, bounds, artworkScale, displayVersion);
         const auto guide = bounds.reduced (10.0f);
         if (!dragPosition || guide.isEmpty())
             return;
@@ -226,7 +226,7 @@ namespace ksh::ui
         g.strokePath (crosshair, juce::PathStrokeType (1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    void AccentWordmark::paintBranding (juce::Graphics& g, juce::Rectangle<float> bounds, float scale)
+    void AccentWordmark::paintBranding (juce::Graphics& g, juce::Rectangle<float> bounds, float scale, bool showVersion)
     {
         const juce::Graphics::ScopedSaveState savedState (g);
         g.addTransform (wordmarkTransform (bounds, scale));
@@ -234,10 +234,13 @@ namespace ksh::ui
         static const auto artwork = juce::Drawable::createFromImageData (BinaryData::KshWordmark_svg, BinaryData::KshWordmark_svgSize);
         constexpr float makerFontHeight = 15.0f, versionFontHeight = 12.0f;
         text (g, "OFSOUND", makerBounds, makerFontHeight, Palette::text, true, juce::Justification::centredLeft);
-        static const auto version = "v" + juce::String (VERSION);
-        const auto makerWidth = juce::GlyphArrangement::getStringWidth (font (makerFontHeight, true), "OFSOUND");
-        text (g, version, makerBounds.withTrimmedLeft (makerWidth + 4.0f).translated (0, 1.0f),
-              versionFontHeight, Palette::text.withMultipliedAlpha (0.90f), false, juce::Justification::centredLeft);
+        if (showVersion)
+        {
+            static const auto version = "v" + juce::String (VERSION);
+            const auto makerWidth = juce::GlyphArrangement::getStringWidth (font (makerFontHeight, true), "OFSOUND");
+            text (g, version, makerBounds.withTrimmedLeft (makerWidth + 4.0f).translated (0, 1.0f),
+                  versionFontHeight, Palette::text.withMultipliedAlpha (0.90f), false, juce::Justification::centredLeft);
+        }
         if (artwork == nullptr)
             return;
 

@@ -298,7 +298,6 @@ namespace ksh::ui
     class PatternGenerator
     {
     public:
-        int trackLimit = Constants::maxChannels;
         explicit PatternGenerator (EditorController& c) : controller (c) {}
         ~PatternGenerator() { cancelGesture(); }
         float getDensity() const { return density; }
@@ -366,7 +365,7 @@ namespace ksh::ui
         {
             const auto& pattern = controller.state.playback;
             const DrumGenerator generator { groove, density, variation, pattern.beatsPerStep };
-            const int tracks = juce::jmin (pattern.channelCount, trackLimit);
+            const int tracks = pattern.channelCount;
             DrumGenerator::Steps openHatSteps;
             const auto generateTrack = [&] (int channel)
             {

@@ -6,7 +6,7 @@ namespace ksh::ui
     class AccentWordmark : public juce::Component
     {
     public:
-        explicit AccentWordmark (float artworkScale = 1.0f);
+        explicit AccentWordmark (float artworkScale = 1.0f, bool showVersion = true);
         std::function<void (bool)> onAccentSelected;
         std::function<void (bool)> onThemeGesture;
         std::function<void (bool, std::optional<juce::Colour>)> onAccentColourEdited;
@@ -15,7 +15,7 @@ namespace ksh::ui
         void paint (juce::Graphics&) override;
         void resized() override;
         void setArtworkBounds (juce::Rectangle<float>);
-        static void paintBranding (juce::Graphics&, juce::Rectangle<float>, float artworkScale = 1.0f);
+        static void paintBranding (juce::Graphics&, juce::Rectangle<float>, float artworkScale = 1.0f, bool showVersion = true);
 
     private:
         class LogoButton : public GestureButton
@@ -47,6 +47,7 @@ namespace ksh::ui
             bool draggingAccent = false;
         };
         const float artworkScale;
+        const bool displayVersion;
         std::optional<juce::Rectangle<float>> artworkBounds;
         void setDragPosition (std::optional<juce::Point<float>>);
         std::optional<juce::Point<float>> dragPosition;
@@ -65,7 +66,6 @@ namespace ksh::ui
         void sync();
         void cancelGesture() { generator.cancelGesture(); }
         void generatePattern() { generator.apply(); }
-        void setGeneratorTrackLimit (int limit) { generator.trackLimit = limit; }
         void setWideMode (bool wide);
         void visibilityChanged() override;
         void paint (juce::Graphics&) override;
@@ -123,7 +123,7 @@ namespace ksh::ui
             void mouseExit (const juce::MouseEvent& event) override { owner.mouseExit (event); }
             PreviewPanel& owner;
         };
-        AccentWordmark wordmark { 0.92f };
+        AccentWordmark wordmark { 0.92f, false };
         ChildHoverListener childHoverListener { *this };
         EditorController& controller;
         bool compact = false;

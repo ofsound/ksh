@@ -73,6 +73,14 @@ namespace ksh::ui
         bool hasNewSelection() const { return (controller.selected & ~displayedSelection).any(); }
         bool selectAllCells();
         void setMuteMode (bool);
+        void setMutePaint (bool enabled)
+        {
+            muteGesture.reset();
+            mutePaint = enabled;
+            controller.notify();
+            repaint();
+        }
+        bool isMutePaint() const { return mutePaint; }
         bool isMuteMode() const { return muteMode; }
         PerformanceTrackMix moduleMix() const;
         void setModuleMix (const PerformanceTrackMix&);
@@ -105,10 +113,12 @@ namespace ksh::ui
             Location anchor;
             int source;
             bool marquee = false;
+            std::optional<bool> paintValue {};
         };
+        bool mutePaint = false;
         std::optional<MuteGesture> muteGesture;
         bool isMutableStep (Location) const;
-        void applyStepMutes (const Selection&, Location startCell);
+        void applyStepMutes (const Selection&, Location startCell, std::optional<bool> paintValue = {});
         void beginMuteGesture (const juce::MouseEvent&);
         void dragMuteGesture (const juce::MouseEvent&);
         void endMuteGesture (const juce::MouseEvent&);
