@@ -52,6 +52,7 @@ namespace ksh::ui
         void mouseExit (const juce::MouseEvent&) override;
         void modifierKeysChanged (const juce::ModifierKeys&) override;
         void updateModifiers (const juce::ModifierKeys&);
+        bool hasModifiers() const { return modifiers != juce::ModifierKeys(); }
         void cancelGesture();
         void finishVelocityDrawing();
         bool drawCanFollow() const { return drag == Drag::velocityDraw && !gesturePointer && !velocityDrawPoint; }

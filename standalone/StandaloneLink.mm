@@ -153,6 +153,11 @@ namespace
             if (startNs == 0 || (blockNs == 0 && (startNs > nowNs + 100000000 || nowNs > startNs + 100000000)))
                 startNs = nowNs;
             nextBlockNs = startNs + static_cast<juce::uint64> (std::llround (numSamples * 1.0e9 / sampleRate));
+            if (!enabled && !wasEnabled && juce::exactlyEqual (localTempo, lastLocalTempo))
+            {
+                transportActive.store (localPlaying, std::memory_order_relaxed);
+                return result;
+            }
             const auto outputLatency = outputLatencyNs.load (std::memory_order_relaxed);
             const auto presentationNs = startNs + outputLatency;
            #if JUCE_IOS
@@ -165,11 +170,8 @@ namespace
             if (!enabled)
             {
                 // Seed the solo Link timeline before discovery can find a session.
-                if (wasEnabled || localTempo != lastLocalTempo)
-                {
-                    Session::setTempo (state, localTempo, time);
-                    session.commit (state);
-                }
+                Session::setTempo (state, localTempo, time);
+                session.commit (state);
                 lastLocalTempo = localTempo;
                 if (wasEnabled)
                 {
@@ -259,45 +261,30 @@ namespace
             return result;
         }
 
-        void openSettings (juce::Component& target) override
+       #if !JUCE_IOS
+        Status status() const override
         {
-           #if JUCE_IOS
-            showSettings (target);
-           #else
-            juce::PopupMenu menu;
-            menu.setLookAndFeel (&target.getLookAndFeel());
-            const bool enabled = session.enabled();
-            const auto peers = session.peers();
-            const auto state = enabled ? juce::String (peers) + (peers == 1 ? " peer" : " peers") : "Disabled";
-            menu.addSectionHeader (juce::String::fromUTF8 ("Ableton Link · ") + state);
-            const juce::WeakReference<LinkClock> weak (this);
-            menu.addItem ("Enable Ableton Link", true, enabled, [weak]
-            {
-                if (auto* clock = weak.get())
-                {
-                    const bool enable = !clock->session.enabled();
-                    clock->session.link.enable (enable);
-                    if (clock->settings != nullptr)
-                        clock->settings->setValue ("linkEnabled", enable);
-                }
-            });
-            menu.addItem ("Start/Stop Sync", enabled, session.syncsTransport(), [weak]
-            {
-                if (auto* clock = weak.get())
-                {
-                    const bool sync = !clock->session.syncsTransport();
-                    clock->session.link.enableStartStopSync (sync);
-                    if (clock->settings != nullptr)
-                        clock->settings->setValue ("linkStartStopSync", sync);
-                }
-            });
-            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target).withDeletionCheck (target));
-           #endif
+            return { session.enabled(), session.syncsTransport(), session.peers() };
+        }
+
+        void enableLink (bool enabled) override
+        {
+            session.link.enable (enabled);
+            if (settings != nullptr)
+                settings->setValue ("linkEnabled", enabled);
+        }
+
+        void enableStartStop (bool enabled) override
+        {
+            session.link.enableStartStopSync (enabled);
+            if (settings != nullptr)
+                settings->setValue ("linkStartStopSync", enabled);
         }
 
     private:
-       #if JUCE_IOS
-        void showSettings (juce::Component& target)
+        juce::PropertySet* settings;
+       #else
+        void openSettings (juce::Component& target) override
         {
             auto* peer = target.getPeer();
             auto* view = peer != nullptr ? (__bridge UIView*) peer->getNativeHandle() : nil;
@@ -318,11 +305,9 @@ namespace
             settingsView = navigation;
             [presenter presentViewController:navigation animated:YES completion:nil];
         }
+    private:
         __weak UINavigationController* settingsView = nil;
-       #else
-        juce::PropertySet* settings;
        #endif
-        JUCE_DECLARE_WEAK_REFERENCEABLE (LinkClock)
         Session session;
         mach_timebase_info_data_t timebase { 1, 1 };
         std::atomic<juce::uint64> outputLatencyNs { 0 };

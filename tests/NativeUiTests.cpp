@@ -7637,6 +7637,99 @@ TEST_CASE ("Non-phone compact accent belongs to View and leaves both step pages 
     CHECK (Palette::blueAccentSelected() == initialBlue);
 }
 
+TEST_CASE ("Desktop settings expose MIDI destinations and independent Link switches", "[native-ui][settings][standalone-midi]")
+{
+    struct Link final : LinkControls
+    {
+        Status current {};
+        Status status() const override { return current; }
+        void enableLink (bool enabled) override { current.enabled = enabled; }
+        void enableStartStop (bool enabled) override { current.startStop = enabled; }
+    } link;
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    processor.linkControls = &link;
+    processor.midiDestinations = { { "KSH Output", {}, true, true }, { "Network Session 1", "network", true, false } };
+    processor.chooseMidiDestination = [&] (const juce::String& id)
+    {
+        for (auto& port : processor.midiDestinations)
+            port.selected = port.identifier == id;
+    };
+    processor.changeMidiThru = [&] (bool enabled) { processor.setStandaloneMidiThru (enabled); };
+    processor.showStandaloneAudioSettings = [] {};
+    juce::TemporaryFile prefs (".settings");
+    NativeEditor editor (processor, std::make_shared<juce::PropertiesFile> (prefs.getFile(), juce::PropertiesFile::Options {}));
+    editor.zenModeChanged = [] (bool) {};
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    editor.setVisible (true);
+    auto* gear = chooserButton (editor, "Settings");
+    REQUIRE (gear);
+    gear->onClick();
+    auto* view = dynamic_cast<SettingsView*> (editor.findChildWithID ("settingsView"));
+    REQUIRE (view);
+    auto* local = chooserButton (*view, "MIDI Out KSH Output");
+    auto* network = chooserButton (*view, "MIDI Out Network Session 1");
+    REQUIRE (local);
+    REQUIRE (network);
+    CHECK_FALSE (view->midi.isVisible());
+    CHECK_FALSE (view->link.isVisible());
+    CHECK (view->tall.getParentComponent()->getBottom() <= view->offset.getParentComponent()->getY());
+    for (juce::Component* control : std::array<juce::Component*, 6> { local, network, &view->midiThru, &view->linkEnabled, &view->startStop, &view->audio })
+    {
+        INFO (control->getTitle());
+        const auto bounds = view->getLocalArea (control, control->getLocalBounds());
+        CHECK (view->getLocalBounds().contains (bounds));
+        CHECK (view->getComponentAt (bounds.getCentre()) == control);
+    }
+    CHECK (view->audio.getY() >= view->midiThru.getBottom());
+    CHECK (view->audio.getWidth() < view->midiThru.getWidth());
+    const auto capture = [&] (juce::String name)
+    {
+        if (const auto dir = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", ""); dir.isNotEmpty())
+        {
+            auto file = juce::File (dir).getChildFile (name).createOutputStream();
+            REQUIRE (file != nullptr);
+            REQUIRE (juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds()), *file));
+        }
+    };
+    capture ("routing.png");
+    CHECK (local->getToggleState());
+    network->onClick();
+    CHECK (network->getToggleState());
+    CHECK_FALSE (local->getToggleState());
+    view->midiThru.onClick();
+    CHECK (processor.isStandaloneMidiThruEnabled());
+    CHECK_FALSE (view->startStop.isEnabled());
+    view->linkEnabled.onClick();
+    CHECK (link.current.enabled);
+    CHECK (view->startStop.isEnabled());
+    CHECK_FALSE (link.current.startStop);
+    view->startStop.onClick();
+    CHECK (link.current.startStop);
+    link.current.peers = 2;
+    view->syncRouting (processor);
+    capture ("routing-connected.png");
+    view->linkEnabled.onClick();
+    CHECK_FALSE (view->startStop.isEnabled());
+    view->linkEnabled.onClick();
+    CHECK (view->startStop.getToggleState());
+    processor.midiDestinations.push_back ({ "USB MIDI", "usb", true, false });
+    processor.chooseMidiDestination ("usb");
+    view->syncRouting (processor);
+    auto* usb = chooserButton (*view, "MIDI Out USB MIDI");
+    REQUIRE (usb);
+    CHECK (usb->getToggleState());
+    CHECK (view->getComponentAt (view->getLocalPoint (usb, usb->getLocalBounds().getCentre())) == usb);
+    capture ("routing-usb.png");
+    processor.midiDestinations.resize (1);
+    processor.midiDestinations.front().selected = true;
+    view->syncRouting (processor);
+    CHECK (local->getToggleState());
+    CHECK (chooserButton (*view, "MIDI Out Network Session 1") == nullptr);
+}
+
 TEST_CASE ("Standalone MIDI destination is reachable in full and compact layouts without changing the project", "[native-ui][standalone-midi]")
 {
     const bool compact = GENERATE (false, true);

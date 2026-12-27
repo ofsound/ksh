@@ -230,6 +230,7 @@ void SoundEngine::Strip::reset()
     hits = {};
     filterEnvelope = filterFade = 0;
     next = 0;
+    tail = {};
     delay.reset();
     module = -1;
     ladder.clear();
@@ -330,7 +331,9 @@ void SoundEngine::Block::finishTracks (bool soloMelodic)
 {
     mixUntil (output.getNumSamples());
     synth.rackGain.setTargetValue (soloMelodic ? 0.0f : 1.0f);
-    if (soloMelodic || synth.rackGain.isSmoothing())
+    if (output.hasBeenCleared())
+        synth.rackGain.skip (output.getNumSamples());
+    else if (soloMelodic || synth.rackGain.isSmoothing())
         synth.rackGain.applyGain (output, output.getNumSamples());
 }
 
@@ -338,9 +341,14 @@ void SoundEngine::Block::finish()
 {
     mixUntil (output.getNumSamples());
     synth.masterGain.setTargetValue (static_cast<float> (synth.getMasterLevel()) / 80.0f);
-    synth.masterGain.applyGain (output, output.getNumSamples());
-    for (int ch = 0; ch < std::min (2, output.getNumChannels()); ++ch)
-        activity.back().peaks[static_cast<size_t> (ch)] = output.getMagnitude (ch, 0, output.getNumSamples());
+    if (output.hasBeenCleared())
+        synth.masterGain.skip (output.getNumSamples());
+    else
+    {
+        synth.masterGain.applyGain (output, output.getNumSamples());
+        for (int ch = 0; ch < std::min (2, output.getNumChannels()); ++ch)
+            activity.back().peaks[static_cast<size_t> (ch)] = output.getMagnitude (ch, 0, output.getNumSamples());
+    }
     for (size_t track = 0; track < activity.size(); ++track)
     {
         auto& meter = synth.meters[track];
@@ -385,6 +393,9 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
     // Link both channels after pan so overload protection preserves the stereo image.
     const bool stereo = output.getNumChannels() > 1;
     const float maxLevel = gain * (stereo ? std::sqrt (1.0f + std::abs (pan)) : 1.0f);
+    const int segmentFrames = frames;
+    bool hadHit = false;
+    float tailPeak = 0;
     std::array<float, 256> dry, room;
     while (frames > 0)
     {
@@ -406,6 +417,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         {
             if (hit.sample == nullptr)
                 continue;
+            hadHit = true;
             // Shape each hit before velocity gain so drive cannot flatten accents
             // and a new split never changes the level of a previous hit's tail.
             for (size_t i = 0; i < static_cast<size_t> (count); ++i)
@@ -447,6 +459,8 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         {
             constexpr float ceiling = 0.9885531f; // -0.1 dBFS sample peak, before the master sum.
             const float mixed = dry[i] + room[i];
+            if (!hadHit)
+                tailPeak = std::max (tailPeak, std::max (std::abs (dry[i]), std::abs (room[i])));
             const float peak = std::abs (mixed) * maxLevel;
             const float limit = peak > ceiling ? ceiling / peak : 1.0f;
             limiterGain = std::min (limit, limiterGain + (1.0f - limiterGain) * limiterRelease);
@@ -467,5 +481,7 @@ void SoundEngine::Strip::render (juce::AudioBuffer<float>& output, int start, in
         start += count;
         frames -= count;
     }
+    if (!tail.update (hadHit, tailPeak, segmentFrames, rate, delay.historyLength()))
+        reset();
 }
 } // namespace ksh

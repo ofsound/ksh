@@ -623,10 +623,6 @@ namespace ksh::ui
         panel = Panel::none;
         midiOutput.setToggleState (false, juce::dontSendNotification);
         layout.randomVisible = false;
-        if (usePhoneLayout && !auv3)
-            generate.getProperties().remove ("icon");
-        else
-            generate.getProperties().set ("icon", "computer");
         generate.setToggleState (false, juce::dontSendNotification);
         setTempoOpen (false);
         setGridLengthOpen (false);
@@ -1366,7 +1362,7 @@ namespace ksh::ui
         {
             const bool standalone = layout.standalone;
             constexpr int buttonWidth = 42;
-            const int groupGap = headerMaster != nullptr ? 4 : 10;
+            constexpr int groupGap = 10;
             const int patternWidth = dropdownWidth (patternButton.getButtonText()) - 2 * phoneDropdownInsetReduction;
             const int menuWidth = buttonWidth;
             auto& transport = controller.processor.isStandaloneTransportPlaying() ? stop : play;
@@ -1376,35 +1372,23 @@ namespace ksh::ui
                 int width;
                 bool startsGroup = true;
             };
-            // AUv3 supplies its own transport. Use the spare space only if all groups fit.
-            const int navigationX = gridAreaWidth - patternWidth - groupGap - menuWidth;
-            const int performanceWidth = 2 * buttonWidth + groupGap + (dedicatedMutes ? buttonWidth + groupGap : 0);
             constexpr int pageWidth = 34;
-            const int editWidth = 46 + 54 + 54 + buttonWidth + groupGap + 76 + groupGap + pageWidth
-                + (layout.hasPatternRail() ? 0 : 50 + groupGap);
-            const int available = navigationX - performanceWidth - editWidth - 4 * groupGap;
-            const bool fitsGenerate = auv3 && !standalone && available >= buttonWidth + (headerMaster != nullptr ? 108 + groupGap : 0);
-            if (headerMaster != nullptr)
-            {
-                const int width = std::min (160, available - (fitsGenerate ? buttonWidth + groupGap : 0));
-                place (*headerMaster, gridX + editWidth + groupGap, toolbarY, width, toolbarHeight);
-            }
             const HeaderControl header[] {
                 { compactPattern, layout.hasPatternRail() ? 0 : 50 },
-                { velocityLayer, 46 },
-                { chanceLayer, 54, false },
-                { selectionSlot, 54, false },
+                { velocityLayer, 42 },
+                { chanceLayer, 46, false },
+                { selectionSlot, 52, false },
                 { zoomSlot, buttonWidth, false },
                 { page, auv3 ? 0 : pageWidth },
                 { undoButton, 38 },
                 { redoButton, 38, false },
                 { page, auv3 ? pageWidth : 0 },
-                { generate, fitsGenerate ? buttonWidth : 0 },
+                { generate, buttonWidth },
                 { jamButton, standalone ? buttonWidth : 0 },
                 { showPads, buttonWidth },
                 { muteModeButton, dedicatedMutes ? buttonWidth : 0 },
                 { record, buttonWidth },
-                { tempoButton, standalone ? 54 : 0 },
+                { tempoButton, standalone ? 46 : 0 },
                 { transport, standalone ? buttonWidth : 0 },
                 { patternButton, patternWidth },
                 { controls, menuWidth },
@@ -1418,7 +1402,21 @@ namespace ksh::ui
                     ++gaps;
             }
 
+            // Audio AUv3 shares the space between Page and Generate with Master.
+            int masterWidth = 0;
+            if (headerMaster != nullptr)
+            {
+                ++gaps;
+                masterWidth = std::min (160, freeWidth - 2 * gaps);
+                freeWidth -= masterWidth;
+            }
             int x = 0, gapIndex = 0, distributed = 0;
+            const auto spreadGap = [&]
+            {
+                const int next = ++gapIndex * freeWidth / gaps;
+                x += next - distributed;
+                distributed = next;
+            };
             for (const auto& item : header)
             {
                 setPhoneHeaderFaded (item.component, opener != nullptr && opener != &item.component);
@@ -1426,23 +1424,23 @@ namespace ksh::ui
                     continue;
                 if (x != 0 && item.startsGroup)
                 {
-                    if (auv3)
+                    if (auv3 && headerMaster == nullptr)
                     {
+                        // MIDI AUv3 has no transport or master. Right-align the performance group.
                         if (&item.component == &generate)
-                            x = navigationX - 3 * groupGap - performanceWidth - buttonWidth;
-                        else if (&item.component == &showPads)
-                            x = navigationX - 2 * groupGap - performanceWidth;
-                        else if (&item.component == &patternButton)
-                            x = navigationX;
+                            x = gridAreaWidth - patternWidth - menuWidth - 4 * buttonWidth - 6 * groupGap;
                         else
-                            x += groupGap;
+                            x += &item.component == &patternButton ? 2 * groupGap : groupGap;
                     }
                     else
                     {
-                        // Spread rounding across the gaps so neither edge gets leftover padding.
-                        const int next = ++gapIndex * freeWidth / gaps;
-                        x += next - distributed;
-                        distributed = next;
+                        spreadGap();
+                        if (&item.component == &generate && headerMaster != nullptr)
+                        {
+                            place (*headerMaster, gridX + x, toolbarY, masterWidth, toolbarHeight);
+                            x += masterWidth;
+                            spreadGap();
+                        }
                     }
                 }
                 if (&item.component != &page || showPage)
@@ -1777,9 +1775,6 @@ namespace ksh::ui
                 place (rate, gridControls.withTrimmedLeft (122));
                 place (left, editControls.withWidth (52));
                 place (right, left.getBounds().translated (60, 0));
-                // Generate moves from the faded header into the active pattern menu.
-                setPhoneHeaderFaded (generate, false);
-                place (generate, gridControls.withX (editControls.getRight() - 190).withWidth (190));
                 place (compactClear, editControls.withLeft (editControls.getRight() - 190));
                 break;
             }

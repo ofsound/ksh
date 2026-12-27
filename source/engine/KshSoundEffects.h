@@ -100,6 +100,7 @@ public:
         reset();
     }
     void reset() { written = 0; }
+    size_t historyLength() const { return written == 0 ? 0 : line.size(); }
     void setSend (float send)
     {
         if (written == 0)
@@ -132,6 +133,22 @@ private:
     juce::SmoothedValue<float> amount;
     std::vector<std::array<float, channels>> line;
     size_t written = 0;
+};
+
+// Only sleep after the last source has stopped and the effects have stayed
+// below -160 dBFS. Keep the whole delay history alive across tempo changes.
+struct EffectTail
+{
+    size_t remaining = 0;
+
+    bool update (bool sourceActive, float peak, int frames, double rate, size_t delayHistory)
+    {
+        if (sourceActive || peak > 1.0e-8f)
+            remaining = std::max (static_cast<size_t> (rate * 0.5), delayHistory);
+        else
+            remaining -= std::min (remaining, static_cast<size_t> (frames));
+        return remaining != 0;
+    }
 };
 
 template <size_t channels>

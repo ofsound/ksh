@@ -110,6 +110,7 @@ private:
         uint64_t sampleIdentity = 0;
         soundEffects::Delay<1> delay;
         soundEffects::Reverb<1> verb;
+        soundEffects::EffectTail tail;
         Ladder ladder;
         soundEffects::FilterPeak peakFilter;
         float limiterGain = 1, limiterRelease = 0;

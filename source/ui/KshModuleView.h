@@ -396,6 +396,9 @@ namespace ksh::ui
             const bool phone = grid.layout.compactOnPhone;
             auto header = getLocalBounds().reduced (phone ? 8 : compact ? 4 : 16, compact ? 0 : 10)
                                           .removeFromTop (phone ? 50 : grid.layout.touchTracks && !compact ? Layout::touchTarget : 44);
+            // Balance the gap above the controls against the inset of the first rack row.
+            if (phone)
+                header.removeFromTop (5);
             for (auto* button : std::initializer_list<juce::Button*> { &select, &deselect, &undo, &redo, &recordLocks, &rackKits })
                 button->getProperties().set ("toolbarArtworkHeight", grid.layout.phoneTrackControls ? Layout::compactHeaderHeight : 0);
             select.setBounds (header.removeFromLeft (94));
@@ -1151,10 +1154,13 @@ namespace ksh::ui
             const bool compact = getHeight() < 500;
             auto area = getLocalBounds().reduced (compact ? 4 : 16, compact ? 0 : 10);
             layoutHeader();
-            area.removeFromTop (select.getHeight());
+            area.setTop (select.getBottom());
             const bool phone = grid.layout.compactOnPhone;
             for (const auto& target : selection.targets)
+            {
                 target.dial->keepCaption = phone;
+                target.dial->largeSampleNumber = grid.layout.phoneTrackControls;
+            }
             auto& vertical = viewport.getVerticalScrollBar();
             vertical.setLookAndFeel (phone ? &gridScrollLook : &rackScrollLook);
             if (phone) vertical.setColour (juce::ScrollBar::thumbColourId, Palette::white.withAlpha (0.10f));

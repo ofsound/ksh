@@ -2790,7 +2790,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         CHECK (editor.controller.source() == 3);
         CHECK (performancePad.isVisible());
     }
-    CHECK (visible ("Generate") == !standalone);
+    CHECK (visible ("Generate"));
     if (!standalone)
     {
         auto& generate = phoneButton (editor, "Generate");
@@ -2799,11 +2799,10 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
             if (button->isVisible() && button->getProperties()["icon"].toString() == "redo")
                 CHECK (generate.getX() > button->getRight());
     }
-    phoneButton (editor, "Open pattern settings").onClick();
     auto& generateToggle = phoneButton (editor, "Generate");
     CHECK (editor.getComponentAt (generateToggle.getBounds().getCentre()) == &generateToggle);
     CHECK (generateToggle.getAlpha() == Catch::Approx (1.0f));
-    CHECK_FALSE (generateToggle.getBounds().intersects (phoneButton (editor, "Clear pattern").getBounds()));
+    CHECK (generateToggle.getY() == padsToggle.getY());
     generateToggle.onClick();
     CHECK (generateToggle.getToggleState());
     CHECK_FALSE (padsToggle.getToggleState());
@@ -2811,7 +2810,6 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
     padsToggle.setToggleState (true, juce::sendNotificationSync);
     CHECK_FALSE (generateToggle.getToggleState());
     CHECK (performancePad.getParentComponent()->isVisible());
-    phoneButton (editor, "Open pattern settings").onClick();
     generateToggle.onClick();
     phoneButton (editor, "Open pattern settings").onClick();
     phoneButton (editor, "Close pattern settings").onClick();
@@ -3504,7 +3502,6 @@ TEST_CASE ("Inspector transparency follows the viewport across step, Generate an
     for (auto* child : editor.getChildren())
         CHECK (child->getTitle() != "Transparent inspector");
     checkSurface (*preview, false);
-    phoneButton (editor, "Open pattern settings").onClick();
     phoneButton (editor, "Generate").onClick();
     checkSurface (*generator, false);
     phoneButton (editor, "Open pattern settings").onClick();
@@ -3832,7 +3829,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (*largestGap - *smallestGap <= 1);
     CHECK (undo.getRight() == redo.getX());
     CHECK (redo.getRight() < pads.getX());
-    CHECK (tempo.getWidth() == 54);
+    CHECK (tempo.getWidth() == 46);
     CHECK (phoneButton (editor, "Pattern bank").getWidth() == 50);
     const auto& headerMutes = phoneButton (editor, "Mutes");
     CHECK (headerMutes.getX() > pads.getRight());
@@ -3879,8 +3876,10 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     midiThru.onClick();
     CHECK (openedMidi);
     phoneButton (editor, "Close menu").onClick();
-    pattern.onClick();
     auto& generate = phoneButton (editor, "Generate");
+    CHECK (generate.getWidth() >= 42);
+    CHECK (generate.getX() > redo.getRight());
+    CHECK (generate.getRight() < pads.getX());
     generate.onClick();
     GeneratorInspector* generator = nullptr;
     for (auto* child : editor.getChildren())
@@ -3896,8 +3895,10 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     }
     REQUIRE (density != nullptr);
     REQUIRE (chaos != nullptr);
-    CHECK_FALSE (generate.isVisible());
+    CHECK (generate.getToggleState());
     pattern.onClick();
+    CHECK (generate.getY() == pattern.getY());
+    CHECK (generate.getAlpha() < 1.0f);
     auto& gridLength = phoneButton (editor, "Grid Length");
     CHECK (gridLength.getButtonText() == "32 steps");
     CHECK (gridLength.getHeight() >= 44);
@@ -3921,6 +3922,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     capturePhone (editor, "iphone-grid-length");
     CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK_FALSE (increase.getParentComponent()->isVisible());
+    pattern.onClick();
     REQUIRE (generate.isVisible());
     generate.onClick();
     REQUIRE (density->isVisible());
@@ -3992,7 +3994,7 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK_FALSE (generate.getToggleState());
     CHECK_FALSE (generator->isVisible());
     phoneButton (editor, "Open menu").onClick();
-    CHECK_FALSE (generate.isVisible());
+    CHECK (generate.getAlpha() < 1.0f);
 
     phoneButton (editor, "Settings").onClick();
     auto& metronome = phoneButton (editor, "Metronome");
@@ -5032,6 +5034,7 @@ TEST_CASE ("Audio AUv3 keeps a single master in the header and restores full nav
     REQUIRE (master->isVisible());
     CHECK (master->isHorizontal());
     CHECK (master->getWidth() >= 100);
+    CHECK (phoneButton (editor, "Generate").getX() > master->getRight());
     CHECK (page.isEnabled());
     CHECK (page.getBounds() == pageBounds);
     CHECK (master->getBounds() == volumeBounds);

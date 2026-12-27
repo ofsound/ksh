@@ -153,6 +153,16 @@ public:
     std::function<juce::PopupMenu (juce::Component&)> standaloneMidiMenuItems;
     std::function<void()> showStandaloneAudioSettings;
     std::function<void (juce::Component&)> showLinkSettings;
+    ksh::LinkControls* linkControls = nullptr;
+    struct MidiDestination
+    {
+        juce::String name, identifier;
+        bool available, selected;
+        bool operator== (const MidiDestination&) const = default;
+    };
+    std::vector<MidiDestination> midiDestinations;
+    std::function<void (const juce::String&)> chooseMidiDestination;
+    std::function<void (bool)> changeMidiThru;
     bool hasStandaloneSync() const { return standaloneSync != nullptr; }
     void setStandaloneSync (ksh::StandaloneSync*);
     bool isStandaloneLaunchPending() const { return standaloneLaunchPending.load (std::memory_order_relaxed); }

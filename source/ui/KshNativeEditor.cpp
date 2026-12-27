@@ -805,6 +805,7 @@ namespace ksh::ui
         recordingStrip.setTitle ("Performance pads");
         controller.onPlaybackHit = [this] (int channel, int velocity)
         {
+            flashUntilMs = juce::Time::getMillisecondCounterHiRes() + EditorController::sourceFlashDurationMs;
             if (recordingStrip.isVisible() && juce::isPositiveAndBelow (channel, layout.channels))
                 recordingPads[static_cast<size_t> (channel)].flash (velocity);
         };
@@ -1969,7 +1970,7 @@ namespace ksh::ui
     void NativeEditor::resized()
     {
         fineTouch.setBounds (getLocalBounds());
-        melodicView.setBackVisible (!layout.hasFooter());
+        melodicView.setBackVisible (!layout.hasFooter() && !layout.phoneTrackControls);
         const auto moduleArea = mainContentBounds();
         melodicView.setBounds (moduleArea);
         moduleView.setBounds (moduleArea);
@@ -2629,8 +2630,8 @@ namespace ksh::ui
                 closePanel.onClick();
             controller.selected.reset();
             grid.copySelection = false;
-            controller.cancelSelect();
             controller.copySource = -1;
+            controller.cancelSelect();
             if (layout.randomVisible)
                 showDesktopRandomizer (false);
             grid.cancelGesture();
@@ -2686,9 +2687,9 @@ namespace ksh::ui
                 heldJamStopKey.reset();
                 globalFocusChanged (getCurrentlyFocusedComponent());
             }
-            if (layout.standalone)
+            if (layout.standalone && heldPads.any())
                 for (int i = 0; i < padShortcutKeys.length(); ++i)
-                    if (!juce::KeyPress::isKeyCurrentlyDown (padShortcutKeys[i]))
+                    if (heldPads.test (static_cast<size_t> (i)) && !juce::KeyPress::isKeyCurrentlyDown (padShortcutKeys[i]))
                         heldPads.reset (static_cast<size_t> (i));
         }
         return false;
@@ -2880,6 +2881,24 @@ namespace ksh::ui
         settings.setToggleable (true);
         settings.onClick = [this] { showSettingsView (!settingsView.isVisible()); };
         settingsView.visiblePads.onClick = compactPads.onClick;
+        settingsView.midiThru.onClick = [this]
+        {
+            auto& processor = controller.processor;
+            if (processor.changeMidiThru) processor.changeMidiThru (!processor.isStandaloneMidiThruEnabled());
+            settingsView.syncRouting (processor);
+        };
+        settingsView.linkEnabled.onClick = [this]
+        {
+            if (auto* link = controller.processor.linkControls)
+                link->enableLink (!link->status().enabled);
+            settingsView.syncRouting (controller.processor);
+        };
+        settingsView.startStop.onClick = [this]
+        {
+            if (auto* link = controller.processor.linkControls)
+                link->enableStartStop (!link->status().startStop);
+            settingsView.syncRouting (controller.processor);
+        };
         settingsView.link.onClick = [this]
         {
             if (auto& open = controller.processor.showLinkSettings) open (settingsView.link);
@@ -3003,7 +3022,10 @@ namespace ksh::ui
         check (view.zen, zenMode, layout.standalone && zenModeChanged);
        #endif
         view.melodic.setVisible (processor.hasSoundOutput() && !melodicToggle.isVisible());
-        view.midi.setVisible (layout.standalone && (processor.standaloneMidiMenuItems || processor.showStandaloneMidiOutputMenu));
+        const bool inlineRouting = layout.standalone && processor.chooseMidiDestination && processor.changeMidiThru;
+        view.showRouting (inlineRouting, inlineRouting && processor.linkControls != nullptr);
+        if (inlineRouting) view.syncRouting (processor);
+        view.midi.setVisible (!inlineRouting && layout.standalone && (processor.standaloneMidiMenuItems || processor.showStandaloneMidiOutputMenu));
         view.audio.setVisible (layout.standalone && processor.showStandaloneAudioSettings);
         for (size_t i = 0; i < view.quantize.size(); ++i)
             check (view.quantize[i], processor.getPatternRecordingQuantizeStrength() == static_cast<int> (i) * 25);
@@ -3749,7 +3771,14 @@ namespace ksh::ui
         if (jamTarget)
             syncJamButton();
         footerHelp.refresh();
-        syncMidiOutput();
+        const auto nowMs = juce::Time::getMillisecondCounter();
+        if (nowMs - lastRoutingUpdate >= 250)
+        {
+            lastRoutingUpdate = nowMs;
+            syncMidiOutput();
+            if (settingsView.isVisible() && settingsView.midiThru.isVisible())
+                settingsView.syncRouting (controller.processor);
+        }
         if (controller.processor.hasStandaloneSync())
         {
             if (lastStandalonePlaying != controller.processor.isStandaloneTransportPlaying()
@@ -3802,31 +3831,41 @@ namespace ksh::ui
             if (noteChooserOriginal.sound.enabled && !noteChooserEditing && !controller.editing())
                 noteChooser.showPlaybackSound (moduleView.displayedSound (static_cast<size_t> (noteChooserChannel)));
         }
-        controller.poll();
+        const bool wasPlaying = controller.playingStep > 0;
+        const bool revised = controller.poll();
         if (songView.isVisible()) songView.updatePlayback();
         updateStepFollow();
         if (stepPager.isVisible())
             stepPager.updatePlayback (controller.playingStep);
-        updatePatternButtons();
+        if (controller.copySource >= 0 || touchCopyDestination)
+            updatePatternButtons();
         if (record.getToggleState())
         {
             record.getProperties().set ("recordPulse", controller.processor.getRecordingPulseForUi());
             record.repaint();
         }
-        modifierKeysChanged (juce::ModifierKeys::getCurrentModifiersRealtime());
+        const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
+        if (mods != juce::ModifierKeys() || lastOptionDown || lastShiftDown || grid.hasModifiers())
+            modifierKeysChanged (mods);
         if (jamInputRoll.isVisible())
             jamInputRoll.updateFlashes();
-        else if (showingCompactPadPreview())
-            repaint (compactPadPreviewBounds());
-        else if (grid.isVisible())
-            grid.updatePlayback();
+        else if (wasPlaying || controller.playingStep > 0 || revised || flashUntilMs > 0)
+        {
+            if (flashUntilMs <= juce::Time::getMillisecondCounterHiRes())
+                flashUntilMs = 0;
+            if (showingCompactPadPreview())
+                repaint (compactPadPreviewBounds());
+            else if (grid.isVisible())
+                grid.updatePlayback();
+        }
         if (recordingStrip.isVisible())
         {
             const auto now = juce::Time::getMillisecondCounterHiRes();
             for (auto& pad : recordingPads)
                 pad.updateFlash (now);
         }
-        preview.updatePlayback();
+        if (wasPlaying || controller.playingStep > 0)
+            preview.updatePlayback();
         keyStateChanged (false);
     }
 }

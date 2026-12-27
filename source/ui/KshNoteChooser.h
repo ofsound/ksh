@@ -292,6 +292,7 @@ namespace ksh::ui
         {
             if (std::exchange (menuPage, enabled) == enabled)
                 return;
+            soundPanel.dials.front().largeSampleNumber = enabled;
             setAlwaysOnTop (!enabled);
             resized();
             resetKeyboard();

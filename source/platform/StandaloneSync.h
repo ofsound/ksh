@@ -4,6 +4,21 @@
 
 namespace ksh
 {
+    // Message-thread controls for hosts that provide an inline Link panel.
+    struct LinkControls
+    {
+        struct Status
+        {
+            bool enabled, startStop;
+            size_t peers;
+            bool operator== (const Status&) const = default;
+        };
+        virtual ~LinkControls() = default;
+        virtual Status status() const = 0;
+        virtual void enableLink (bool) = 0;
+        virtual void enableStartStop (bool) = 0;
+    };
+
     struct StandaloneSyncBlock
     {
         juce::Optional<juce::uint64> presentationTimeNs;

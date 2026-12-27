@@ -169,6 +169,7 @@ namespace ksh::ui
         std::function<void (int)> chooseType;
         int effectType = 0;
         bool moduleDial = true, rackDial = false, keepCaption = false;
+        bool largeSampleNumber = false;
         int rackArtworkWidth = 0;
 
         int sampleButtonWidth() const { return std::clamp ((getWidth() - 48) / 2, 42, 58); }
@@ -458,7 +459,9 @@ namespace ksh::ui
                     return;
                 }
                 const auto number = area.reduced (static_cast<float> (sampleButtonWidth()), 0);
-                const auto type = font (0.7f * std::min ({ 32.0f, number.getWidth() * 0.82f, number.getHeight() }), true);
+                const float size = largeSampleNumber ? std::min (rackDial ? 22.0f : 28.0f, number.getHeight())
+                                                     : 0.7f * std::min ({ 32.0f, number.getWidth() * 0.82f, number.getHeight() });
+                const auto type = font (size, true);
                 g.setFont (label.length() > 1 ? type.withExtraKerningFactor (0.05f) : type);
                 g.setColour (pressed ? Palette::text : accent);
                 drawValue (g, label, number);

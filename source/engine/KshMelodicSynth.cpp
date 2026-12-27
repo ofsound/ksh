@@ -84,9 +84,12 @@ void MelodicSynth::prepare (double sampleRate)
 
 void MelodicSynth::reset()
 {
+    // MIDI-only and bypassed instances may request a reset on every block.
+    if (!active) return;
     filterLevel.store (0, std::memory_order_relaxed);
     clearVoices();
     clockSamples = 0;
+    effectTail = {};
     verb.reset();
     delay.reset();
     peakFilter.reset();
@@ -478,20 +481,32 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         event (32, (nextKeys & (1u << key)) ? 0x90 : 0x80, firstKey + key, 104);
     }
     keys = nextKeys;
-    auto* left = output.getWritePointer (0);
-    auto* right = output.getNumChannels() > 1 ? output.getWritePointer (1) : nullptr;
     float envelopePeak = 0;
     int position = 0;
     const auto mixSegment = [&] (int end)
     {
         if (end <= position)
             return;
-        const auto lag = soundEffects::delaySamples (rate, bpm, patch.values[P::division]);
         std::array<Voice*, polyphony> playing;
         size_t count = 0;
         for (auto& voice : voices)
             if (voice.envelope.isActive())
                 playing[count++] = &voice;
+        const auto frames = end - position;
+        if (count == 0 && effectTail.remaining == 0)
+        {
+            // This segment ends at the next MIDI or Mod event. Keep glide
+            // timing and control ramps moving even while the output is silent.
+            for (auto* smoother : { &level, &drive, &width, &lowPass, &highPass, &room, &impactAmount, &motionAmount, &depth, &muteGain })
+                smoother->skip (frames);
+            clockSamples += static_cast<uint64_t> (frames);
+            position = end;
+            return;
+        }
+        auto* left = output.getWritePointer (0);
+        auto* right = output.getNumChannels() > 1 ? output.getWritePointer (1) : nullptr;
+        const auto lag = soundEffects::delaySamples (rate, bpm, patch.values[P::division]);
+        float tailPeak = 0;
         for (; position < end; ++position, ++clockSamples)
         {
             const float impact = impactAmount.getNextValue();
@@ -549,9 +564,18 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             const int mode = patch.values[P::driveType];
             const auto frame = effects ({ shapers[0].process (mid - side, saturation, mode, rate),
                                           shapers[1].process (mid + side, saturation, mode, rate) }, lag);
+            if (count == 0)
+                tailPeak = std::max (tailPeak, std::max (std::abs (frame[0]), std::abs (frame[1])));
             left[position] += gain * (right ? frame[0] : (frame[0] + frame[1]) * 0.5f);
             if (right)
                 right[position] += gain * frame[1];
+        }
+        if (!effectTail.update (count != 0, tailPeak, frames, rate, delay.historyLength()))
+        {
+            verb.reset();
+            delay.reset();
+            low = bass = {};
+            shapers = {};
         }
     };
     // Apply step changes before any MIDI event at that sample, including note-offs.

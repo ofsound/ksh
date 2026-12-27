@@ -178,13 +178,24 @@ private:
         {
            #if JUCE_MAC
             plugin->showStandaloneAudioSettings = [this] { showAudioSettingsDialog(); };
+            plugin->chooseMidiDestination = [this] (const String& identifier) { selectMidiOutput (identifier, false); };
+            plugin->changeMidiThru = [this, plugin] (bool enabled)
+            {
+                plugin->setStandaloneMidiThru (enabled);
+                if (settings != nullptr)
+                    settings->setValue (midiThruSetting, enabled);
+            };
            #endif
             plugin->setTimestampedStandaloneMidiInput (true);
            #if defined (KSH_STANDALONE_LINK)
             if (link != nullptr)
             {
                 plugin->setStandaloneSync (link.get());
+               #if JUCE_IOS
                 plugin->showLinkSettings = [this] (Component& anchor) { link->openSettings (anchor); };
+               #else
+                plugin->linkControls = link.get();
+               #endif
             }
            #endif
            #if JUCE_IOS || defined (KSH_STANDALONE_LINK)
@@ -213,6 +224,9 @@ private:
             plugin->standaloneMidiMenuItems = {};
             plugin->showStandaloneAudioSettings = {};
             plugin->showLinkSettings = {};
+            plugin->linkControls = nullptr;
+            plugin->chooseMidiDestination = {};
+            plugin->changeMidiThru = {};
             plugin->standaloneMidiOutputName = {};
         }
     }
@@ -429,6 +443,22 @@ private:
         const auto availableId = networkOutputSelected ? String() : ksh::availableStandaloneMidiOutput (destinations, preferredMidiOutput);
        #else
         const auto availableId = ksh::availableStandaloneMidiOutput (destinations, preferredMidiOutput);
+       #if JUCE_MAC
+        // Publish the actual route after opening the port, including fallback
+        // to the virtual output. Device notifications also run this path.
+        const ScopeGuard publishDestinations { [this, &destinations]
+        {
+            if (auto* plugin = dynamic_cast<PluginProcessor*> (processor.get()))
+            {
+                auto& outputs = plugin->midiDestinations;
+                outputs.clear();
+                outputs.push_back ({ virtualMidiOutputName, {}, virtualMidiOutput != nullptr,
+                                     virtualMidiOutput != nullptr && activeMidiOutput == virtualOutputInfo });
+                for (const auto& port : destinations)
+                    outputs.push_back ({ port.name, port.identifier, true, port.identifier == activeMidiOutput.identifier });
+            }
+        } };
+       #endif
        #endif
         if (availableId != managerSelection)
         {

@@ -2385,6 +2385,59 @@ TEST_CASE ("Drum tracks limit overlapping hits after effects and pan before summ
     }
 }
 
+TEST_CASE ("Silent instruments sleep between hits without dropping delayed repeats", "[sound][idle]")
+{
+    using S = ksh::TrackSound;
+    using P = ksh::MelodicPatch;
+    const bool melodic = GENERATE (false, true);
+    constexpr int frames = 480;
+    ksh::SoundEngine drums;
+    ksh::MelodicSynth synth;
+    drums.prepare (48000);
+    synth.prepare (48000);
+    auto state = std::make_unique<ksh::PlaybackSnapshot>();
+    auto& sound = state->channels[0].sound;
+    sound.set (S::module, 0);
+    sound.set (S::decay, 0);
+    sound.set (S::delay, 100);
+    sound.sync = 5;
+    sound.feedbackMode = 0;
+    ksh::MelodicSettings settings { true, {} };
+    auto& patch = settings.patch.values;
+    patch[P::release] = patch[P::delayFeedback] = 0;
+    patch[P::delay] = 100;
+    patch[P::division] = 5;
+    juce::AudioBuffer<float> audio (2, frames);
+    const auto render = [&] (bool hit = false)
+    {
+        audio.clear();
+        ksh::SoundEngine::Block block (drums, audio, *state, 20);
+        juce::MidiBuffer live, notes;
+        if (hit && melodic)
+        {
+            live.addEvent (juce::MidiMessage::noteOn (1, 64, 1.0f), 120);
+            live.addEvent (juce::MidiMessage::noteOff (1, 64), 375);
+        }
+        if (hit && !melodic) block.triggerSound (0, 120, 120);
+        block.finishTracks (false);
+        synth.render (audio, settings, notes, live, false, 20);
+        block.finish();
+    };
+    render();
+    CHECK (audio.hasBeenCleared());
+    render (true);
+    REQUIRE (audio.getMagnitude (120, frames - 120) > 0.001f);
+    for (int i = 1; i < 300; ++i) render();
+    CHECK (audio.getMagnitude (0, frames) < 1.0e-7f);
+    render();
+    CHECK (audio.getMagnitude (120, frames - 120) > 0.001f);
+    for (int i = 0; i < 310; ++i) render();
+    CHECK (audio.hasBeenCleared());
+    render (true);
+    CHECK (audio.getMagnitude (0, 120) == 0.0f);
+    CHECK (audio.getMagnitude (120, frames - 120) > 0.001f);
+}
+
 TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "[plugin][sound]")
 {
     using S = ksh::TrackSound;

@@ -232,7 +232,7 @@ namespace ksh::ui
         auto f = juce::Font (juce::FontOptions (bold ? heavy : regular).withHeight (height * 1.18f));
         return f;
     }
-    inline constexpr int phoneDropdownInsetReduction = 3;
+    inline constexpr int phoneDropdownInsetReduction = 7;
     inline int dropdownWidth (const juce::String& label, float fontSize = 13.0f)
     {
         return juce::jmax (juce::GlyphArrangement::getStringWidthInt (font (fontSize), label),

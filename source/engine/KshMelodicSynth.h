@@ -105,6 +105,7 @@ private:
     Ladder ladder;
     soundEffects::Reverb<2> verb;
     soundEffects::Delay<2> delay;
+    soundEffects::EffectTail effectTail;
     soundEffects::FilterPeak peakFilter;
     Stereo effects (Stereo, size_t lag);
     double rate = 48000;

@@ -126,6 +126,8 @@ namespace ksh::ui
         bool zenMode = false, lastStandalonePlaying = false, lastStandaloneLaunchPending = false;
         uint32_t lastMidiActivity = 0;
         double lastMidiActivityMs = 0.0;
+        uint32_t lastRoutingUpdate = 0;
+        double flashUntilMs = 0;
         PatternGrid grid;
         GridViewport gridViewport { grid };
         SongView songView { controller, layout, grid.choicePanel };

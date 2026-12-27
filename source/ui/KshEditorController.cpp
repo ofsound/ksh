@@ -153,14 +153,14 @@ namespace ksh::ui
             const auto track = hit.uiChannel - 1;
             if (track < 0 || track >= Constants::maxChannels)
                 return;
-            if (onPlaybackHit)
-                onPlaybackHit (track, hit.velocity);
             if (hit.uiGeneratedStep > 0 && hit.uiGeneratedStep <= Constants::maxSteps)
                 generatedFlashes[static_cast<size_t> (track)][static_cast<size_t> (hit.uiGeneratedStep - 1)] = until;
             if (hit.uiSource == source() + 1 && hit.uiSourceStep > 0 && hit.uiSourceStep <= Constants::maxSteps)
             {
                 sourceFlashes[static_cast<size_t> (track)][static_cast<size_t> (hit.uiSourceStep - 1)] = juce::Time::getMillisecondCounterHiRes() + sourceFlashDurationMs;
             }
+            if (onPlaybackHit)
+                onPlaybackHit (track, hit.velocity);
         };
         processor.getUiBridge().onCycleVisit = [this] (const NativeCycleVisit& visit) {
             if (visit.source != source() + 1 || visit.channel < 1 || visit.channel > Constants::maxChannels
