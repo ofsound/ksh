@@ -10148,6 +10148,11 @@ TEST_CASE ("Compact parameter menu survives a refresh and cancels without edits"
     NativeEditor editor (processor);
     editor.setCompactViewport (true, 814, 390);
     editor.setSize (814, 390);
+    if (editor.layout.compact)
+    {
+        editor.layout.firstTrack = editor.layout.firstTrackToReveal (0);
+        editor.sync();
+    }
     editor.setVisible (true);
     auto* grid = findPatternGrid (editor);
     REQUIRE (grid);
@@ -10834,6 +10839,11 @@ TEST_CASE ("Expanded Mod Steps shares points with Draw and restores points when 
     NativeEditor editor (processor);
     if (!synth) editor.setCompactViewport (true, 814, 390, true);
     editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    if (editor.layout.compact)
+    {
+        editor.layout.firstTrack = editor.layout.firstTrackToReveal (0);
+        editor.sync();
+    }
     editor.setVisible (true);
     auto* grid = findPatternGrid (editor);
     REQUIRE (grid);

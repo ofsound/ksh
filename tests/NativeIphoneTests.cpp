@@ -725,7 +725,7 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     CHECK (grid.isVisible());
 
     patternBank.onClick();
-    auto& stayOpen = phoneButton (editor, "Stay Open");
+    auto& stayOpen = phoneButton (editor, "Keep window open");
     CHECK_FALSE (stayOpen.getToggleState());
     stayOpen.setToggleState (true, juce::sendNotificationSync);
     phoneButton (editor, "Choose pattern 5").onClick();
@@ -2484,7 +2484,7 @@ TEST_CASE ("Compact AUv3 can replace the pattern strip with the iPhone menu", "[
     CHECK (gridBoundsInEditor (phoneGrid (editor)).getWidth() == editor.getWidth());
     auto& bank = phoneButton (editor, "Pattern bank");
     bank.onClick();
-    CHECK (phoneButton (editor, "Stay Open").isVisible());
+    CHECK (phoneButton (editor, "Keep window open").isVisible());
     CHECK (phoneButton (editor, "Muted Pattern").isVisible());
     phoneButton (editor, "Choose pattern 16").onClick();
     CHECK (bank.getButtonText() == "16");
@@ -3012,6 +3012,8 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC track through the note chooser
     editor.layout.touchTracks = true;
     editor.setCompactViewport (true, 814, 390, phone);
     editor.setSize (814, 390);
+    editor.layout.firstTrack = editor.layout.firstTrackToReveal (0);
+    editor.sync();
     auto& grid = phoneGrid (editor);
     const int pitch = editor.controller.state.playback.channels[0].note;
     editor.controller.begin ("Seed notes");
@@ -3102,8 +3104,12 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC track through the note chooser
     CHECK (noteMode.getRight() == ccMode.getX() + 1);
     CHECK (noteMode.getHeight() >= 42);
     CHECK (noteMode.getToggleState());
+    const int noteTop = chooser->getY();
+    if (phone)
+        CHECK (noteTop == editor.mainContentBounds().getY() + 10 + 12);
     capturePhone (editor, phone ? "iphone-note-mode-chooser" : "compact-auv3-note-mode-chooser");
     ccMode.onClick();
+    CHECK (chooser->getY() == noteTop);
     REQUIRE (editor.controller.isControllerTrack (0));
     CHECK (ccMode.getToggleState());
     CHECK_FALSE (noteMode.getToggleState());
@@ -3727,6 +3733,8 @@ TEST_CASE ("Compact touch layouts clear selection without moving mode controls",
     editor.layout.touchTracks = true;
     editor.setCompactViewport (true, 814, 390, phone);
     editor.setSize (814, 390);
+    editor.layout.firstTrack = editor.layout.firstTrackToReveal (0);
+    editor.sync();
 
     auto& grid = phoneGrid (editor);
     auto& velocity = phoneButton (editor, "Velocity editing layer");
@@ -3791,6 +3799,8 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     NativeEditor editor (processor);
     editor.setCompactViewport (true, 814, 390);
     editor.setSize (814, 390);
+    editor.layout.firstTrack = editor.layout.firstTrackToReveal (0);
+    editor.sync();
     editor.controller.selected.set (0);
     editor.sync();
     std::vector<juce::Rectangle<int>> buttons;
@@ -4540,6 +4550,9 @@ TEST_CASE ("iPhone visible tracks enlarge the grid and scroll without changing t
     CHECK (grid.layout.trackHeight() > fullHeight);
     scroll->mouseDown (phoneEvent (*scroll, scrollPoint, scrollPoint));
     scroll->mouseUp (phoneEvent (*scroll, scrollPoint, scrollPoint, 0));
+    CHECK (editor.layout.compactGridZen);
+    scroll->mouseDown (phoneEvent (*scroll, scrollPoint, scrollPoint, juce::ModifierKeys::leftButtonModifier, 2));
+    scroll->mouseUp (phoneEvent (*scroll, scrollPoint, scrollPoint, 0, 2));
     CHECK_FALSE (editor.layout.compactGridZen);
     CHECK (grid.layout.trackHeight() == Catch::Approx (fullHeight));
     for (const int count : { 4, 5, 6, 7, 8 })
@@ -4677,6 +4690,18 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     auto& opener = phoneButton (editor, "Settings channel 1");
     opener.onClick();
     phoneButton (editor, "Sound mode").onClick();
+    ScaleInspector* footer = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* scale = dynamic_cast<ScaleInspector*> (child)) footer = scale;
+    REQUIRE (footer != nullptr);
+    CHECK_FALSE (footer->isVisible());
+    auto* chooser = phoneButton (editor, "Sound mode").findParentComponentOfClass<NoteChooser>();
+    REQUIRE (chooser != nullptr);
+    const auto content = editor.mainContentBounds();
+    const int topGap = chooser->getY() - content.getY() - 12;
+    CHECK (topGap == 10);
+    CHECK (content.getBottom() - chooser->getBottom() - 12 == topGap);
+    capturePhone (editor, "phone-sound-expanded");
     auto& selector = phoneButton (editor, "Sound module");
     CHECK (selector.getHeight() >= 42);
     CHECK (editor.getComponentAt (editor.getLocalArea (&selector, selector.getLocalBounds()).getCentre()) == &selector);

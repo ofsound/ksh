@@ -15,10 +15,13 @@ namespace ksh::ui
         });
     }
 
-    inline void paintPatternDot (juce::Graphics& g, juce::Rectangle<float> face, bool selected)
+    inline void paintPatternDot (juce::Graphics& g, juce::Rectangle<float> face, bool selected, bool largeTile = false)
     {
-        const juce::Point<float> centre { face.getCentreX(), face.getBottom() - (face.getHeight() < 45 ? 6.5f : 8.5f) };
-        const auto led = juce::Rectangle<float> (4.0f, 4.0f).withCentre (centre);
+        const float baseline = face.getBottom() - (face.getHeight() < 45 ? 6.5f : 8.5f);
+        const float numberY = face.withTrimmedBottom (5).getCentreY();
+        const juce::Point<float> centre { face.getCentreX(), largeTile ? std::lerp (numberY, baseline, 0.75f) : baseline };
+        const float diameter = largeTile ? 6.0f : 4.0f;
+        const auto led = juce::Rectangle<float> (diameter, diameter).withCentre (centre);
         const auto ink = selected ? Palette::text : Palette::accent;
         g.setGradientFill ({ ink.interpolatedWith (juce::Colours::white, 0.28f), centre,
                              ink.withAlpha (0.82f), centre.withX (led.getRight()), true });

@@ -715,12 +715,8 @@ namespace ksh::ui
         auto& gridLayout = editor.layout;
         if (gridLayout.phoneTrackControls && event.mods.isLeftButtonDown() && !event.mods.isPopupMenu())
         {
-            const bool twice = event.getNumberOfClicks() > 1;
-            if (!twice)
-                justExitedZen = false;
-            if (gridLayout.compactGridZen || (twice && !justExitedZen))
+            if (event.getNumberOfClicks() == 2)
             {
-                justExitedZen = gridLayout.compactGridZen;
                 editor.setCompactGridZen (!gridLayout.compactGridZen);
                 editor.cancelCompactGestures();
                 editor.sync();
@@ -734,7 +730,7 @@ namespace ksh::ui
     {
         layout.compactGridZen = enabled;
         trackScroll.setTooltip (!layout.phoneTrackControls ? juce::String()
-                              : enabled ? "Tap to show the header and inspector" : "Double-tap to expand the grid");
+                              : enabled ? "Double-tap to show the header and inspector" : "Double-tap to expand the grid");
     }
 
     void NativeEditor::TrackScrollLookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int width, int height,
@@ -902,6 +898,12 @@ namespace ksh::ui
             const juce::Graphics::ScopedSaveState clip (g);
             for (const auto& opener : trackOpeners)
                 g.excludeClipRegion (opener);
+            // Keep partially covered step numbers out of the phone popup's top margin.
+            if (card.getRight() == getWidth())
+            {
+                g.setColour (Palette::app);
+                g.fillRect (card.withTop (0).withBottom (card.getY() + 8));
+            }
             g.fillAll (juce::Colours::black.withAlpha (0.65f));
         }
         phoneMenu::card (g, card.toFloat());
@@ -1269,7 +1271,7 @@ namespace ksh::ui
                 const int inspectorY = juce::roundToInt (layout.previewY());
                 scaleInspector.setAreas ({ gridX, inspectorY, gridAreaWidth, Layout::compactInspectorHeight },
                                          { gridX + 12, layout.compactHeaderBottom() + 8, gridAreaWidth - 24, 98 });
-                if (!showingSoundInspector()) visible.push_back (&scaleInspector);
+                if (!showingSoundControls()) visible.push_back (&scaleInspector);
             }
             syncSoundInspector();
             if (discardChanges.isVisible())
@@ -1378,14 +1380,14 @@ namespace ksh::ui
                 int width;
                 bool startsGroup = true;
             };
-            constexpr int pageWidth = 34;
+            const int pageWidth = auv3 ? 38 : 42;
             const HeaderControl header[] {
                 { compactPattern, layout.hasPatternRail() ? 0 : 50 },
                 { velocityLayer, 42 },
                 { chanceLayer, 46, false },
                 { selectionSlot, 52, false },
                 { zoomSlot, buttonWidth, false },
-                { page, auv3 ? 0 : pageWidth },
+                { page, auv3 ? 0 : pageWidth, false },
                 { undoButton, 38 },
                 { redoButton, 38, false },
                 { page, auv3 ? pageWidth : 0 },
@@ -1556,7 +1558,11 @@ namespace ksh::ui
             }
             if (trackSettings)
             {
-                const auto area = gridViewport.getBounds();
+                const bool soundStrip = phoneChooser && showingSoundControls();
+                const bool expandSound = layout.compactOnPhone && soundStrip;
+                auto area = gridViewport.getBounds();
+                if (expandSound)
+                    area.setBottom (contentBounds.getBottom());
                 const auto& opener = grid.trackSettingsButton (selectedChannel);
                 channelOverlay.trackOpeners.clear();
                 for (int track = layout.firstTrack; track <= layout.lastVisibleTrack(); ++track)
@@ -1565,6 +1571,14 @@ namespace ksh::ui
                     channelOverlay.trackOpeners.add (gridViewport.getLocalArea (&button, button.getLocalBounds()));
                 }
                 channelOverlay.card = area.withZeroOrigin().reduced (8, 4).withLeft (opener.getRight() + 12);
+                if (phoneChooser && layout.compactOnPhone)
+                {
+                    constexpr int popupGap = 10;
+                    channelOverlay.card.setTop (popupGap);
+                    channelOverlay.card.setRight (area.getWidth());
+                    if (expandSound)
+                        channelOverlay.card.setBottom (area.getHeight() - popupGap);
+                }
                 if (!phoneChooser)
                     channelOverlay.card = channelOverlay.card.withSizeKeepingCentre (std::min (460, channelOverlay.card.getWidth()), std::min (110, channelOverlay.card.getHeight()));
                 channelOverlay.playModeLabel = {};
@@ -1574,7 +1588,6 @@ namespace ksh::ui
                 visible.push_back (&channelOverlay);
 
                 auto content = getLocalArea (&channelOverlay, channelOverlay.card).reduced (14, 12);
-                const bool soundStrip = phoneChooser && controller.state.playback.channels[static_cast<size_t> (selectedChannel)].sound.enabled;
                 auto settingsArea = content;
                 if (phoneChooser && !soundStrip)
                 {

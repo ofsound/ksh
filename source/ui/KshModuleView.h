@@ -67,11 +67,13 @@ namespace ksh::ui
                                                         Palette::border.withSaturation (0).withAlpha (0.3f), end, false));
                 g.drawRoundedRectangle (bounds.reduced (0.5f), 8, 1);
                 const auto header = bounds.withWidth (identitySize (phoneRow));
-                const float dot = phoneRow ? 7.0f : 10.0f, gap = phoneRow ? 4.0f : 20.0f;
-                const auto ink = number.getBounds();
+                const bool phoneNumber = phoneRow && panel != nullptr && !panel->melodic;
+                const float dot = phoneRow ? 7.0f : 10.0f, gap = phoneNumber ? 7.0f : phoneRow ? 4.0f : 20.0f;
+                const auto scale = juce::AffineTransform::scale (phoneNumber ? 0.73f : 1.0f);
+                const auto ink = number.getBoundsTransformed (scale);
                 const float left = header.getCentreX() - (ink.getWidth() + gap + dot) * 0.5f;
                 g.setColour (pan.accent);
-                g.fillPath (number, juce::AffineTransform::translation (left - ink.getX(), header.getCentreY() - ink.getCentreY()));
+                g.fillPath (number, scale.translated (left - ink.getX(), header.getCentreY() - ink.getCentreY()));
                 g.setColour (Palette::app.interpolatedWith (pan.accent, pulse.intensity));
                 g.fillEllipse (left + ink.getWidth() + gap, header.getCentreY() - dot * 0.5f, dot, dot);
             }

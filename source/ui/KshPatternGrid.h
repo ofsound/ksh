@@ -187,6 +187,8 @@ namespace ksh::ui
                         }
                         const float side = std::min ({ 22.0f, bounds.getHeight() - 6, bounds.getWidth() - 6 });
                         const auto icon = bounds.withSizeKeepingCentre (side, side);
+                        const juce::Graphics::ScopedSaveState glyphState (g);
+                        g.addTransform (juce::AffineTransform::scale (0.89f, 0.89f, icon.getCentreX(), icon.getCentreY()));
                         const auto a = icon.getRelativePoint (0.08f, 0.78f);
                         const auto b = icon.getRelativePoint (0.52f, 0.22f);
                         const auto c = icon.getRelativePoint (0.92f, 0.58f);

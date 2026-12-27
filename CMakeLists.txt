@@ -327,6 +327,12 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set_source_files_properties(${KSH_IOS_SOURCES} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     target_sources(SharedCode INTERFACE ${KSH_IOS_SOURCES})
     target_compile_definitions(SharedCode INTERFACE KSH_IOS_ICLOUD_ENABLED=$<BOOL:${KSH_IOS_ICLOUD_ENABLED}>)
+    # JUCE compiles the standalone device backend into KSH's shared library.
+    # Skip the synchronous hardware rate sweep before the first window appears.
+    # Keep common interface rates for saved setups. iOS negotiates the actual
+    # rate on open, and AUv3 rendering continues to use the host's rate.
+    target_compile_definitions(KSH PRIVATE
+        JUCE_IOS_AUDIO_EXPLICIT_SAMPLERATES=8000,11025,12000,16000,22050,24000,32000,44100,48000,88200,96000,176400,192000)
     # Both device families and the AUv3 use the same container, independent of
     # the extension's bundle ID. JUCE's generated iCloud entitlements use that ID.
     if (KSH_IOS_ICLOUD_ENABLED)

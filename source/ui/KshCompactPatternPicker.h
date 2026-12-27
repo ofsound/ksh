@@ -152,7 +152,7 @@ namespace ksh::ui
             constexpr int columns = 8, rows = 2, gap = 8;
             auto content = getLocalBounds().reduced (12, 8);
             auto heading = content.removeFromTop (44);
-            stayOpen.setBounds (heading.removeFromRight (146));
+            stayOpen.setBounds (heading.removeFromRight (182));
             auto actions = content.removeFromBottom (44);
             mute.setBounds (actions.removeFromLeft (actions.getWidth() / 3));
             duplicate.setBounds (actions.withTrimmedLeft (gap).removeFromRight (mute.getWidth()));
@@ -189,9 +189,9 @@ namespace ksh::ui
             }
             g.fillAll (Palette::shell);
             const auto heading = juce::Rectangle<float> (14, 8, static_cast<float> (stayOpen.getX() - 26), 44);
-            text (g, title, heading.withHeight (22), 18, Palette::text, true, juce::Justification::centredLeft);
-            text (g, copySource >= 0 ? hint : "Tap Duplicate or hold any pattern.",
-                  heading.withTrimmedTop (22), 12, Palette::muted, false, juce::Justification::centredLeft);
+            text (g, title, copySource >= 0 ? heading.withHeight (22) : heading, 18, Palette::text, true, juce::Justification::centredLeft);
+            if (copySource >= 0)
+                text (g, hint, heading.withTrimmedTop (22), 12, Palette::muted, false, juce::Justification::centredLeft);
         }
         void mouseDown (const juce::MouseEvent& event) override
         {
@@ -270,7 +270,7 @@ namespace ksh::ui
                 const auto number = fullView ? getButtonText() : getButtonText().paddedLeft ('0', 2);
                 const auto ink = isEnabled() ? Palette::text : Palette::muted;
                 ksh::ui::text (g, number, bounds.withTrimmedBottom (5), fullView ? 28 : 19, ink, true);
-                if (occupied) paintPatternDot (g, bounds, getToggleState());
+                if (occupied) paintPatternDot (g, bounds, getToggleState(), fullView);
             }
 
         private:
@@ -294,7 +294,7 @@ namespace ksh::ui
         };
         EditorController& controller;
         std::array<Tile, 16> tiles;
-        juce::TextButton close, duplicate, mute, stayOpen { "Stay Open" };
+        juce::TextButton close, duplicate, mute, stayOpen { "Keep window open" };
         bool fullView = false;
         int copySource = -1, destination = -1;
         uint64_t epoch = 0;

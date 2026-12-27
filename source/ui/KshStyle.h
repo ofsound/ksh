@@ -1234,9 +1234,10 @@ namespace ksh::ui
             if (stepPage || b.getProperties().contains ("backToGrid"))
             {
                 const auto ink = b.isEnabled() ? Palette::text : Palette::faint;
-                const float fontSize = stepPage ? 11.0f : 18.0f;
+                const bool phonePage = stepPage && static_cast<bool> (b.getProperties()["stepPagerTrigger"]);
+                const float fontSize = phonePage ? 12.0f : stepPage ? 11.0f : 18.0f;
                 const float width = juce::GlyphArrangement::getStringWidth (font (fontSize, true), b.getButtonText());
-                const float iconWidth = stepPage ? 8.0f : 26.0f;
+                const float iconWidth = phonePage ? 13.0f : stepPage ? 8.0f : 26.0f;
                 auto content = b.getLocalBounds().toFloat().withSizeKeepingCentre (width + iconWidth, static_cast<float> (b.getHeight()));
                 const auto centre = (stepPage ? content.removeFromRight (iconWidth) : content.removeFromLeft (iconWidth)).getCentre();
                 const float direction = stepPage ? 1.0f : -1.0f;

@@ -1475,17 +1475,17 @@ namespace ksh::ui
         }
         noteChooser.setGridCells (cells, dimBounds);
     }
-    bool NativeEditor::showingSoundInspector() const
+    bool NativeEditor::showingSoundControls() const
     {
         // Mode changes notify the editor before the chooser swaps its child panels.
-        return noteChooser.isVisible() && !layout.compactOnPhone && (!layout.compact || layout.phoneTrackControls)
+        return noteChooser.isVisible() && (!layout.compact || layout.phoneTrackControls)
             && juce::isPositiveAndBelow (noteChooserChannel, controller.state.playback.channelCount)
             && controller.state.playback.channels[static_cast<size_t> (noteChooserChannel)].sound.enabled;
     }
 
     void NativeEditor::syncSoundInspector()
     {
-        controlPreview.setInspector (noteChooser.soundPanel, showingSoundInspector() ? noteChooserChannel : -1, scaleInspector.getBounds());
+        controlPreview.setInspector (noteChooser.soundPanel, !layout.compactOnPhone && showingSoundControls() ? noteChooserChannel : -1, scaleInspector.getBounds());
     }
 
     void NativeEditor::syncNoteChooserControls()
@@ -1903,7 +1903,7 @@ namespace ksh::ui
             || scaleInspector.trackRange.getEnd() > layout.channels || moduleView.isVisible() || melodicView.isVisible() || songView.isVisible()))
             setScaleRange ({});
         const bool choosingTrack = noteChooser.isVisible() || !scaleInspector.trackRange.isEmpty();
-        const bool showScale = choosingTrack && !showingSoundInspector();
+        const bool showScale = choosingTrack && !showingSoundControls();
         if (scaleInspector.isVisible() && !showScale)
             scaleInspector.reset();
         scaleInspector.setVisible (showScale);

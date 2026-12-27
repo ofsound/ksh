@@ -151,7 +151,6 @@ namespace ksh::ui
             explicit TrackScrollBar (NativeEditor& owner) : juce::ScrollBar (true), editor (owner) {}
             void mouseDown (const juce::MouseEvent&) override;
             NativeEditor& editor;
-            bool justExitedZen = false;
         } trackScroll { *this };
         int preferredCompactZoom = Layout::defaultVisibleTracks;
         int firstTrackBeforeTallMode = 0;
@@ -198,7 +197,7 @@ namespace ksh::ui
         void showNoteChooser (int, juce::Component&);
         bool showingPhoneNoteChooser() const { return layout.phoneTrackControls && noteChooser.isVisible(); }
         void syncNoteChooserGrid();
-        bool showingSoundInspector() const;
+        bool showingSoundControls() const;
         void syncSoundInspector();
         void syncNoteChooserControls();
         ScaleInspector scaleInspector { controller };
