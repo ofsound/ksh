@@ -1819,13 +1819,7 @@ namespace ksh::ui
         for (size_t i = 0; i < patterns.size(); ++i)
         {
             patterns[i].setTooltip (patternTip);
-            const auto& pattern = p.sources[i];
-            const auto stepsInPattern = p.sourceSettings[i].stepCount;
-            const auto channels = std::span (pattern).first (static_cast<size_t> (p.channelCount));
-            patterns[i].setOccupied (std::ranges::any_of (channels, [stepsInPattern] (const auto& track)
-            {
-                return std::ranges::any_of (std::span (track).first (static_cast<size_t> (stepsInPattern)), &Cell::enabled);
-            }));
+            patterns[i].setOccupied (patternOccupied (p, i));
         }
         updatePatternButtons();
         updateLayerHeading();

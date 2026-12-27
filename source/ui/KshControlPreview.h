@@ -24,7 +24,7 @@ namespace ksh::ui
                 track = row;
                 filter = filterDial;
                 values = {};
-                if (filter || rackValue()) show();
+                if (filter || showDialValue()) show();
                 else setVisible (false);
             };
             modules.previewCapture = [this] (juce::Component& arm, size_t row, const SoundLocks& held)
@@ -111,14 +111,17 @@ namespace ksh::ui
             if (inInspector) g.fillAll (Palette::shell);
             auto body = getLocalBounds().toFloat().reduced (inInspector ? 1 : 12);
             const auto target = getLocalArea (anchor, anchor->getLocalBounds()).toFloat();
-            paintPopupPanel (g, (filter || rackValue()) ? popupPanelOutline (body, 8) : popupPanelOutline (body, 8, target), accent, glow);
+            paintPopupPanel (g, (filter || showDialValue()) ? popupPanelOutline (body, 8) : popupPanelOutline (body, 8, target), accent, glow);
             body.reduce (10, 6);
-            if (rackValue())
+            if (showDialValue())
                 if (auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent()))
                 {
                     auto label = body.removeFromTop (76);
                     text (g, dial->getName(), label.removeFromTop (28), 22, Palette::text, true);
-                    text (g, dial->displayValue(), label, 40, accent, true);
+                    const auto value = dial->displayValue();
+                    const float width = juce::GlyphArrangement::getStringWidth (font (40, true), value);
+                    const float size = 40.0f * std::min (1.0f, (label.getWidth() - 2.0f) / std::max (1.0f, width));
+                    text (g, value, label, size, accent, true);
                 }
             if (filter)
             {
@@ -182,10 +185,9 @@ namespace ksh::ui
             auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent());
             return dial && dial->previewActive();
         }
-        bool rackValue() const
+        bool showDialValue() const
         {
-            if (!largeReadout || !dynamic_cast<SoundDial*> (anchor.getComponent())) return false;
-            return modules.isParentOf (anchor.getComponent()) || (!melodic() && anchor->findParentComponentOfClass<SoundPanel>() != nullptr);
+            return largeReadout && dynamic_cast<SoundDial*> (anchor.getComponent()) != nullptr;
         }
 
         void show()
@@ -196,7 +198,7 @@ namespace ksh::ui
             expires = juce::Time::getMillisecondCounterHiRes() + 450;
             const auto target = parent->getLocalArea (anchor, anchor->getLocalBounds());
             const int rows = std::min (2, static_cast<int> (std::ranges::count_if (values, [] (auto v) { return v != 0; })));
-            const bool showValue = rackValue();
+            const bool showValue = showDialValue();
             const int height = 36 + (showValue ? 76 : 0) + (filter ? 88 : 0) + 72 * rows;
             const int width = std::min (parent->getWidth(), rows ? 400 : 300);
             const int y = target.getY() >= height ? target.getY() - height : target.getBottom();

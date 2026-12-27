@@ -1,9 +1,30 @@
 #pragma once
 
 #include "KshStyle.h"
+#include "../engine/KshNativePlayback.h"
 
 namespace ksh::ui
 {
+    inline bool patternOccupied (const PlaybackSnapshot& state, size_t index)
+    {
+        const auto channels = std::span (state.sources[index]).first (static_cast<size_t> (state.channelCount));
+        const auto steps = static_cast<size_t> (state.sourceSettings[index].stepCount);
+        return std::ranges::any_of (channels, [steps] (const auto& track)
+        {
+            return std::ranges::any_of (std::span (track).first (steps), &Cell::enabled);
+        });
+    }
+
+    inline void paintPatternDot (juce::Graphics& g, juce::Rectangle<float> face, bool selected)
+    {
+        const juce::Point<float> centre { face.getCentreX(), face.getBottom() - (face.getHeight() < 45 ? 6.5f : 8.5f) };
+        const auto led = juce::Rectangle<float> (4.0f, 4.0f).withCentre (centre);
+        const auto ink = selected ? Palette::text : Palette::accent;
+        g.setGradientFill ({ ink.interpolatedWith (juce::Colours::white, 0.28f), centre,
+                             ink.withAlpha (0.82f), centre.withX (led.getRight()), true });
+        g.fillEllipse (led);
+    }
+
     /** Click selects; a deliberate drag exports without selecting or copying the pattern. */
     class PatternButton : public juce::TextButton, private juce::Timer
     {
@@ -22,15 +43,7 @@ namespace ksh::ui
         {
             juce::TextButton::paintButton (g, hover, down);
             const auto face = patternButtonFace (*this);
-            if (occupied)
-            {
-                const juce::Point<float> centre { face.getCentreX(), face.getBottom() - (getHeight() < 45 ? 6.5f : 8.5f) };
-                const auto led = juce::Rectangle<float> (4.0f, 4.0f).withCentre (centre);
-                const auto ink = getToggleState() ? Palette::text : Palette::accent;
-                g.setGradientFill ({ ink.interpolatedWith (juce::Colours::white, 0.28f), centre,
-                                     ink.withAlpha (0.82f), centre.withX (led.getRight()), true });
-                g.fillEllipse (led);
-            }
+            if (occupied) paintPatternDot (g, face, getToggleState());
             if (showsCopyDestination())
                 paintPatternCopyOutline (g, face);
         }

@@ -1632,7 +1632,10 @@ namespace ksh::ui
             // Route header taps to the grid so they switch tracks without editing the controls.
             const bool drawing = drag == Drag::velocityDraw;
             for (auto* control : std::array<juce::Component*, 5> { &r.label, &r.note, &r.more, &r.direction, &r.mute })
+            {
                 control->setInterceptsMouseClicks (!drawing, !drawing);
+                control->setAlpha (drawing && ch != anchor.channel ? 0.15f : 1.0f);
+            }
             for (auto* button : std::array<juce::TextButton*, 3> { &r.clear, &r.direction, &r.mute })
             {
                 button->setVisible (visible && !muteMode && (button != &r.clear || !drawing)
@@ -2616,13 +2619,15 @@ namespace ksh::ui
         const float stride = layout.cellWidth();
         const float width = stride * static_cast<float> (loop.loopLength);
         const float left = layout.cell ({ ch, loop.loopStart }).getX();
-        g.reduceClipRegion (area.withX (left).withWidth (width).getSmallestIntegerContainer());
+        const auto visibleLoop = area.getIntersection (area.withX (left).withWidth (width));
+        if (visibleLoop.isEmpty()) return;
+        g.reduceClipRegion (visibleLoop.getSmallestIntegerContainer());
         const auto mode = pattern.playbackModes[static_cast<size_t> (ch)];
         const int dir = !synth && (mode == PlaybackMode::reverse || mode == PlaybackMode::reverse_ping_pong) ? -1 : 1;
         const auto point = [&] (int step, int value)
         {
             const auto fraction = static_cast<float> (std::clamp (value, lane.low, lane.high) - lane.low) / static_cast<float> (lane.high - lane.low);
-            return juce::Point<float> { layout.cell ({ ch, step }).getCentreX(), graph.getBottom() - graph.getHeight() * fraction };
+            return juce::Point<float> { layout.cell ({ ch, step }).getX() + (dir < 0 ? stride : 0.0f), graph.getBottom() - graph.getHeight() * fraction };
         };
         const auto locksAt = [&] (int step) -> SoundLocks
         {
@@ -2677,9 +2682,10 @@ namespace ksh::ui
             if (!locks[index]) continue;
             const auto value = lane.decode (locks[index]);
             const auto centre = point (step, value);
-            const bool held = modPress && modPress->step == step;
+            const bool held = modPress && modPress->target == step;
             const float side = std::min (stride * 0.6f, held ? 14.0f : 11.0f);
-            const auto node = juce::Rectangle<float> (side, side).withCentre (centre);
+            // Keep the first handle inside the frame without shifting the step boundary.
+            const auto node = juce::Rectangle<float> (side, side).withCentre (centre).constrainedWithin (visibleLoop.reduced (2, 0));
             const bool ramp = locks.glides (index);
             g.setColour (Palette::shell);
             if (ramp) g.fillEllipse (node.expanded (2));
@@ -2693,7 +2699,7 @@ namespace ksh::ui
                     : lane.control == TrackSound::glideTime ? juce::String (juce::roundToInt (MelodicPatch::glideMs (value))) + " ms"
                     : lane.control == TrackSound::tune ? juce::MidiMessage::getMidiNoteName (60 + value, true, true, 4)
                     : juce::String (value + (lane.control == TrackSound::sample ? 1 : 0));
-                auto box = juce::Rectangle<float> (std::min (stride - 1, 64.0f), 19).withCentre (centre.translated (0, centre.y > graph.getCentreY() ? -21.0f : 21.0f));
+                auto box = juce::Rectangle<float> (std::min (stride - 1, 64.0f), 19).withCentre (centre.translated (0, centre.y > graph.getCentreY() ? -21.0f : 21.0f)).constrainedWithin (visibleLoop);
                 g.setColour (Palette::shell.withAlpha (0.9f));
                 g.fillRoundedRectangle (box, 4);
                 text (g, label, box, 13, Palette::text, true);
@@ -2749,14 +2755,35 @@ namespace ksh::ui
     void PatternGrid::pressModPoint (const juce::MouseEvent& e)
     {
         const int ch = anchor.channel;
-        const int step = layout.firstStep + static_cast<int> (std::floor ((e.position.x - layout.gridLeft()) / layout.cellWidth()));
         const bool synth = hasMelodicMod (ch);
+        const float stride = layout.cellWidth();
+        const float x = (e.position.x - layout.gridLeft()) / stride;
+        int step = layout.firstStep + static_cast<int> (std::floor (x));
         const auto loop = synth ? LoopRange { 0, controller.state.playback.stepCount } : controller.loop (ch);
         if (!layout.stepVisible (step) || step < loop.loopStart || step >= loop.loopStart + loop.loopLength || controller.source() < 0) return;
         const auto index = static_cast<size_t> (lockLanes[static_cast<size_t> (ch)] - 1);
         const auto& pattern = controller.state.playback.sourceSettings[static_cast<size_t> (controller.source())];
-        const auto code = synth ? pattern.melodicLocks[static_cast<size_t> (step)][index] : controller.cell ({ ch, step }).soundLocks[index];
-        modPress = ModPress { step, e.position, code };
+        const auto locksAt = [&] (int i) -> SoundLocks
+        {
+            return synth ? pattern.melodicLocks[static_cast<size_t> (i)] : controller.cell ({ ch, i }).soundLocks;
+        };
+        // Include the half of an existing handle that extends into the adjacent cell.
+        const auto mode = pattern.playbackModes[static_cast<size_t> (ch)];
+        const bool reverse = !synth && (mode == PlaybackMode::reverse || mode == PlaybackMode::reverse_ping_pong);
+        const int edge = juce::roundToInt (x);
+        const int neighbour = layout.firstStep + edge - (reverse ? 1 : 0);
+        if (neighbour != step && std::abs (x - static_cast<float> (edge)) * stride <= std::min (0.3f * stride, 6.0f)
+            && layout.stepVisible (neighbour) && neighbour >= loop.loopStart && neighbour < loop.loopStart + loop.loopLength
+            && locksAt (neighbour)[index])
+            step = neighbour;
+        const auto code = locksAt (step)[index];
+        modPress = ModPress { step, e.position, code, step };
+        for (int i = loop.loopStart; i < loop.loopStart + loop.loopLength; ++i)
+        {
+            const auto locks = locksAt (i);
+            modPress->original[static_cast<size_t> (i)] = locks[index];
+            modPress->glides.set (static_cast<size_t> (i), locks.glides (index));
+        }
         const bool popup = e.mods.isPopupMenu();
         if (popup || e.getNumberOfClicks() >= 2)
         {
@@ -2771,7 +2798,7 @@ namespace ksh::ui
         repaint();
     }
 
-    void PatternGrid::editModPoint (float dy, bool toggle, bool erase)
+    void PatternGrid::editModPoint (float dy, bool toggle, bool erase, float dx)
     {
         if (!modPress || !controller.editing() || displayedSource < 0 || displayedSource != controller.source()
             || displayedEpoch != controller.state.documentEpoch) return;
@@ -2782,28 +2809,51 @@ namespace ksh::ui
         const auto index = static_cast<size_t> (id - 1);
         const auto& state = controller.state.playback;
         const auto lane = synth ? MelodicRack::lanes[index] : state.channels[static_cast<size_t> (ch)].sound.laneFor (index);
-        const Location pos { ch, modPress->step };
+        auto& press = *modPress;
         const auto& pattern = state.sourceSettings[static_cast<size_t> (displayedSource)];
-        const auto locks = synth ? pattern.melodicLocks[static_cast<size_t> (pos.step)] : SoundLocks (controller.cell (pos).soundLocks);
+        const auto loop = synth ? LoopRange { 0, state.stepCount } : controller.loop (ch);
+        const int first = std::max (loop.loopStart, layout.firstStep);
+        const int last = std::min (loop.loopStart + loop.loopLength, layout.firstStep + layout.visibleSteps()) - 1;
+        if (press.step < first || press.step > last) return;
+        const float stride = layout.cellWidth();
+        if (std::abs (dx) >= std::max (9.0f, stride * 0.85f)) press.sweeping = true;
+        const int destination = press.sweeping ? std::clamp (press.step + juce::roundToInt (dx / stride), first, last) : press.step;
         const auto graph = velocityDrawingBounds().reduced (0, 9);
         const float travel = std::max (1.0f, graph.getHeight());
         const float range = static_cast<float> (lane.high - lane.low);
-        const float start = modPress->code ? static_cast<float> (lane.decode (modPress->code))
-            : static_cast<float> (lane.low) + range * (graph.getBottom() - modPress->down.y) / travel;
+        const float start = press.code ? static_cast<float> (lane.decode (press.code))
+            : static_cast<float> (lane.low) + range * (graph.getBottom() - press.down.y) / travel;
         const auto adjusted = std::clamp (start - dy * range / travel, static_cast<float> (lane.low), static_cast<float> (lane.high));
-        const uint8_t code = erase ? 0 : toggle ? locks[index] : encodeDrawValue (lane, synth, adjusted);
-        if (!toggle && code == locks[index]) return;
-        const bool glide = code && (locks.glides (index) != toggle);
-        if (synth)
-            controller.command ("melodic_locks", { { displayedSource, pos.step, index, code, glide } });
-        else
+        const uint8_t code = erase ? 0 : toggle ? press.code : encodeDrawValue (lane, synth, adjusted);
+        const bool glide = code && (press.glides[static_cast<size_t> (press.step)] != toggle);
+        // Rebuild just the span traversed since the last event. Retracting or crossing
+        // the origin restores the exact previous points, including their Glide flags.
+        auto edits = nlohmann::json::array();
+        bool changed = false;
+        for (int step = std::min (press.target, destination); step <= std::max (press.target, destination); ++step)
         {
-            auto cell = controller.cell (pos);
-            cell.soundLocks.write (index, code);
-            cell.soundLocks.setGlide (index, glide);
-            controller.editCell (pos, cell);
-            controller.flush();
+            const auto i = static_cast<size_t> (step);
+            const bool crossed = step >= std::min (press.step, destination) && step <= std::max (press.step, destination);
+            const uint8_t value = step == destination ? code : crossed ? 0 : press.original[i];
+            const bool sliding = step == destination ? glide : !crossed && press.glides[i];
+            const Location pos { ch, step };
+            const auto locks = synth ? pattern.melodicLocks[i] : SoundLocks (controller.cell (pos).soundLocks);
+            if (value == locks[index] && sliding == locks.glides (index)) continue;
+            changed = true;
+            if (synth)
+                edits.push_back ({ displayedSource, step, index, value, sliding });
+            else
+            {
+                auto cell = controller.cell (pos);
+                cell.soundLocks.write (index, value);
+                cell.soundLocks.setGlide (index, sliding);
+                controller.editCell (pos, cell);
+            }
         }
+        press.target = destination;
+        if (!changed) return;
+        if (synth) controller.command ("melodic_locks", edits);
+        else controller.flush();
         repaint();
     }
 
@@ -2932,22 +2982,14 @@ namespace ksh::ui
         const auto loop = controller.loop (anchor.channel);
         const float scale = 1.0f / juce::jmax (1.0f, getTransform().mat00);
         const auto& row = tracks[static_cast<size_t> (anchor.channel)];
-        const auto header = row.label.getBounds().getUnion (row.mute.getBounds()).toFloat().reduced (1)
-                                .withRight (static_cast<float> (row.mute.getRight()) + 4.0f);
         g.setColour (Palette::shell.withAlpha (0.85f));
         g.fillRect (getLocalBounds().toFloat().withTop (layout.cellsY()).withLeft (zoomEditing ? 0.0f : static_cast<float> (row.mute.getRight() + 1)));
+        const auto frame = track.expanded (3 * scale);
+        const auto outline = zoomEditing ? frame : frame.withLeft (std::max (frame.getX(), static_cast<float> (row.mute.getRight()) + scale));
         g.setColour (Palette::shell);
-        g.fillRoundedRectangle (track.expanded (4 * scale), 6 * scale);
+        g.fillRoundedRectangle (outline.expanded (scale), 6 * scale);
         g.setColour (accent);
-        g.drawRoundedRectangle (track.expanded (3 * scale), 5 * scale, 1.5f * scale);
-
-        if (!zoomEditing)
-        {
-            g.setColour (accent.withAlpha (0.22f));
-            g.drawRoundedRectangle (header.reduced (1), 6, 4);
-            g.setColour (accent);
-            g.drawRoundedRectangle (header, 6, 1.5f);
-        }
+        g.drawRoundedRectangle (outline, 5 * scale, 1.5f * scale);
 
         if (lockLanes[static_cast<size_t> (anchor.channel)])
         {
@@ -4172,7 +4214,6 @@ namespace ksh::ui
             visible = visible.getIntersection (getLocalArea (viewport, viewport->getLocalBounds().toFloat()));
         // Leave a dismissal strip above and below, including in a pre-existing selection zoom.
         const float height = juce::jmin (6.0f * layout.trackHeight(), 0.75f * visible.getHeight());
-        if (layout.phoneTrackControls) visible.removeFromLeft (9);
         if (modVelocity || lockLanes[static_cast<size_t> (anchor.channel)])
         {
             const int rows = visible.getWidth() < (hasMelodicMod (anchor.channel) ? 1140 : 820) ? 2 : 1;
@@ -4427,7 +4468,7 @@ namespace ksh::ui
                 if (!modPress->moved && delta.getDistanceFromOrigin() < (e.source.isMouse() ? 3.0f : 6.0f)) return;
                 stopTimer();
                 modPress->moved = true;
-                editModPoint (delta.y);
+                editModPoint (delta.y, false, false, delta.x);
                 return;
             }
             if (e.mods.isLeftButtonDown() && e.getDistanceFromDragStart() >= 4)

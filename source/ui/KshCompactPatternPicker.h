@@ -1,6 +1,6 @@
 #pragma once
 #include "KshEditorController.h"
-#include "KshStyle.h"
+#include "KshPatternButton.h"
 
 namespace ksh::ui
 {
@@ -117,16 +117,11 @@ namespace ksh::ui
             for (int i = 0; i < 16; ++i)
             {
                 auto& tile = tiles[static_cast<size_t> (i)];
-                int hits = 0;
-                const int steps = state.sourceSettings[static_cast<size_t> (i)].stepCount;
-                for (int ch = 0; ch < state.channelCount; ++ch)
-                    for (int step = 0; step < steps; ++step)
-                        hits += state.sources[static_cast<size_t> (i)][static_cast<size_t> (ch)][static_cast<size_t> (step)].enabled ? 1 : 0;
-                tile.hits = hits;
-                tile.current = controller.source() == i;
+                tile.occupied = patternOccupied (state, static_cast<size_t> (i));
+                tile.setDescription (tile.occupied ? "Contains steps" : "Empty");
                 tile.copyDestination = copySource >= 0 && copySource != i;
                 tile.setTooltip (fullView && copySource < 0 ? "Hold to duplicate this pattern" : "");
-                tile.setToggleState (copySource >= 0 ? destination == i : tile.current, juce::dontSendNotification);
+                tile.setToggleState (copySource >= 0 ? destination == i : controller.source() == i, juce::dontSendNotification);
                 tile.setEnabled (copySource != i);
                 tile.repaint();
             }
@@ -240,8 +235,7 @@ namespace ksh::ui
         {
         public:
             std::function<void()> onHold;
-            int hits = 0;
-            bool current = false, fullView = false, copyDestination = false;
+            bool occupied = false, fullView = false, copyDestination = false;
             void cancelHold() { stopTimer(); }
             void mouseDown (const juce::MouseEvent& event) override
             {
@@ -274,24 +268,9 @@ namespace ksh::ui
                 if (copyDestination && hover && isEnabled())
                     paintPatternCopyOutline (g, bounds);
                 const auto number = fullView ? getButtonText() : getButtonText().paddedLeft ('0', 2);
-                const auto status = hits == 0 ? "Empty" : juce::String (hits) + " hits";
                 const auto ink = isEnabled() ? Palette::text : Palette::muted;
-                if (fullView)
-                {
-                    const auto label = bounds.withSizeKeepingCentre (bounds.getWidth(), 48);
-                    ksh::ui::text (g, number, label.withHeight (32), 28, ink, true);
-                    ksh::ui::text (g, status, label.withTrimmedTop (32), 12, Palette::muted);
-                }
-                else
-                {
-                    ksh::ui::text (g, number, { 8, 4, 30, 32 }, 19, ink, true);
-                    ksh::ui::text (g, status, { 40, 10, bounds.getWidth() - 44, 24 }, 10, Palette::muted);
-                }
-                if (current && !fullView)
-                {
-                    g.setColour (Palette::accent);
-                    g.fillEllipse (9, 36, 4, 4);
-                }
+                ksh::ui::text (g, number, bounds.withTrimmedBottom (5), fullView ? 28 : 19, ink, true);
+                if (occupied) paintPatternDot (g, bounds, getToggleState());
             }
 
         private:

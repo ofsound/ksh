@@ -299,11 +299,14 @@ namespace ksh::ui
             int step;
             juce::Point<float> down;
             uint8_t code;
-            bool moved = false;
+            int target;
+            bool moved = false, sweeping = false;
+            std::array<uint8_t, Constants::maxSteps> original {};
+            std::bitset<Constants::maxSteps> glides {};
         };
         std::optional<ModPress> modPress;
         void pressModPoint (const juce::MouseEvent&);
-        void editModPoint (float dy, bool toggle = false, bool erase = false);
+        void editModPoint (float dy, bool toggle = false, bool erase = false, float dx = 0);
         void paintModSteps (juce::Graphics&, int, juce::Rectangle<float>, size_t, TrackSound::Lane, LoopRange, juce::Colour, bool);
         std::array<int, Constants::maxChannels> lockLanes {}; // One-based, zero shows steps.
         std::array<int, Constants::maxChannels> recentDrumLanes {};

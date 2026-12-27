@@ -10213,9 +10213,9 @@ TEST_CASE ("Record Mod works in individual editors and shared Mod appears on eve
     CHECK (chooser->soundSolo.getX() > mode->getRight());
     CHECK (chooser->recordMod.getY() == mode->getY());
     CHECK (chooser->recordMod.getHeight() == mode->getHeight());
-    CHECK (chooser->recordMod.getRight() >= chooser->soundPanel.getRight());
+    CHECK (chooser->soundSolo.getRight() >= chooser->soundPanel.getRight());
     CHECK (chooser->recordMod.getY() == chooser->soundSolo.getY());
-    CHECK (chooser->recordMod.getX() > chooser->soundSolo.getRight());
+    CHECK (chooser->soundSolo.getX() > chooser->recordMod.getRight());
     CHECK (chooser->recordMod.getBottom() <= chooser->soundPanel.getY());
     juce::AudioBuffer<float> audio (2, 512);
     juce::MidiBuffer midi;
@@ -10708,7 +10708,7 @@ TEST_CASE ("The Glide inspector marks selected Note destinations across tracks i
     CHECK (controller.cell (second).enabled);
 }
 
-TEST_CASE ("Expanded Mod Steps shares points with Draw and edits one point at a time", "[native-ui][locks][mod-steps]")
+TEST_CASE ("Expanded Mod Steps shares points with Draw and restores points when retracting a sweep", "[native-ui][locks][mod-steps]")
 {
     const bool synth = GENERATE (true, false);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -10755,8 +10755,9 @@ TEST_CASE ("Expanded Mod Steps shares points with Draw and edits one point at a 
     click (a, 1, true);
     REQUIRE (locks (1).glides (lane));
     grid->mouseDown (gridEvent (*grid, a, a, left));
-    grid->mouseDrag (gridEvent (*grid, point (4, 0.6f), a, left, true));
-    grid->mouseUp (gridEvent (*grid, point (4, 0.6f), a, 0, true));
+    const auto vertical = point (1, 0.6f).translated (5, 0);
+    grid->mouseDrag (gridEvent (*grid, vertical, a, left, true));
+    grid->mouseUp (gridEvent (*grid, vertical, a, 0, true));
     CHECK (locks (1)[lane] > original[lane]);
     CHECK (locks (1).glides (lane));
     for (int i = 2; i < 5; ++i) CHECK (locks (i)[lane] == 0);
@@ -10767,7 +10768,39 @@ TEST_CASE ("Expanded Mod Steps shares points with Draw and edits one point at a 
     click (b, 1, true);
     CHECK_FALSE (locks (5).glides (lane));
     click (point (7, 0.45f));
+    if (!synth)
+    {
+        auto* selected = chooserButton (*grid, "Settings channel 1");
+        auto* other = chooserButton (*grid, "Settings channel 2");
+        REQUIRE (selected);
+        REQUIRE (other);
+        CHECK (selected->getAlpha() == 1.0f);
+        CHECK (std::abs (other->getAlpha() - 0.15f) < 0.005f);
+        CHECK (juce::approximatelyEqual (graph.getX(), grid->layout.gridLeft()));
+    }
     captureMainView (editor, synth ? "mod-steps.png" : "mod-steps-phone.png");
+    const auto firstPoint = locks (1), middle = locks (5), endPoint = locks (7);
+    const auto sweep = [&] (int to)
+    {
+        grid->mouseDrag (gridEvent (*grid, point (to, 0.2f), b, left, true));
+    };
+    grid->mouseDown (gridEvent (*grid, b, b, left));
+    sweep (0);
+    CHECK (locks (0)[lane] == middle[lane]);
+    if (!synth) captureMainView (editor, "mod-first-phone.png");
+    CHECK (locks (1)[lane] == 0);
+    CHECK_FALSE (locks (1).glides (lane));
+    CHECK (locks (5)[lane] == 0);
+    sweep (9);
+    CHECK (locks (0)[lane] == 0);
+    CHECK (locks (1) == firstPoint);
+    CHECK (locks (7)[lane] == 0);
+    CHECK (locks (9)[lane] == middle[lane]);
+    sweep (5);
+    CHECK (locks (5) == middle);
+    CHECK (locks (7) == endPoint);
+    CHECK (locks (9)[lane] == 0);
+    grid->mouseUp (gridEvent (*grid, b, b, 0, true));
     const auto saved = locks (1);
     click (grid->modModeBounds (false).getCentre());
     click (steps.getCentre());
@@ -10778,6 +10811,7 @@ TEST_CASE ("Expanded Mod Steps shares points with Draw and edits one point at a 
     click (graph.getTopLeft().translated (1, -6));
     CHECK (grid->velocityDrawingBounds().isEmpty());
     CHECK (locks (1) == saved);
+    if (!synth) CHECK (chooserButton (*grid, "Settings channel 2")->getAlpha() == 1.0f);
     controller.undo();
     CHECK (locks (1)[lane] == 0);
     CHECK (locks (7)[lane] == 0);

@@ -245,7 +245,7 @@ namespace ksh::ui
         trackZoom.getProperties().set ("trackCountStepper", true);
         trackZoom.setTitle ("Track zoom");
         trackZoom.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 92, 40);
-        trackZoom.textFromValueFunction = [] (double value) { return "Zoom " + juce::String (juce::roundToInt (value)); };
+        trackZoom.textFromValueFunction = [] (double value) { return "Track Zoom " + juce::String (juce::roundToInt (value)); };
         trackZoom.setRange (4, Constants::maxChannels, 1);
         trackZoom.setTooltip ("Set how many tracks fit on screen. Scroll to reach the other tracks.");
         trackZoom.onValueChange = [this] { setCompactVisibleTracks (juce::roundToInt (trackZoom.getValue())); };
@@ -599,7 +599,7 @@ namespace ksh::ui
         styleMenuButton (midiOutput, phoneMenu::midi, "MIDI");
         midiOutput.getProperties().set ("phoneMenuTab", usePhoneLayout);
         trackZoom.getProperties().set ("phoneTrackStepper", usePhoneLayout);
-        trackZoom.setTextBoxStyle (juce::Slider::TextBoxLeft, true, usePhoneLayout ? 64 : 92, 40);
+        trackZoom.setTextBoxStyle (juce::Slider::TextBoxLeft, true, usePhoneLayout ? 104 : 92, 40);
         for (auto* button : { &compactPattern, &panelTabs[1] })
             if (usePhoneLayout)
                 button->getProperties().set ("dropdown", true);
@@ -1790,8 +1790,6 @@ namespace ksh::ui
                 break;
             case Panel::view:
             {
-                const auto firstLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
-                place (compactMutes, firstLine);
                 if (layout.standalone)
                 {
                     auto metronomeLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
@@ -1799,8 +1797,7 @@ namespace ksh::ui
                     place (metronomeOptions, metronomeLine.withTrimmedLeft (8));
                 }
                 place (recordOptions, leftControls.removeFromTop (lineStride).withHeight (buttonHeight));
-                if (layout.standalone && controller.processor.showLinkSettings)
-                    place (compactLink, leftControls.withHeight (buttonHeight));
+                compactPads.setButtonText ("Show pads for visible tracks");
 
                 if (layout.canChoosePatternLayout())
                 {
@@ -1821,20 +1818,28 @@ namespace ksh::ui
                         place (side, choices.removeFromLeft (width + (bottom ? extra : 0)));
                         choices.removeFromLeft (gap);
                     }
+                    leftControls.removeFromTop (lineStride);
                 }
+                place (compactPads, leftControls.withHeight (buttonHeight));
                 place (trackZoom, rightControls.removeFromTop (lineStride).withHeight (buttonHeight));
                 placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &dc, &cellDisplay });
                 auto appearance = rightControls.removeFromTop (lineStride).withHeight (buttonHeight);
                 place (colorPresets, appearance.removeFromRight (112));
                 place (trackOrder, appearance.withTrimmedRight (8));
-                compactPads.setButtonText ("Show pads for visible tracks");
-                place (compactPads, rightControls.withHeight (buttonHeight));
                 break;
             }
             case Panel::midi:
-                place (midiMenuViewport, menu.body);
+            {
+                auto devices = menu.body;
+                if (layout.standalone && controller.processor.showLinkSettings)
+                {
+                    devices.removeFromTop (8);
+                    place (compactLink, devices.removeFromTop (42).reduced (12, 0));
+                }
+                place (midiMenuViewport, devices);
                 layoutCompactMidiMenu();
                 break;
+            }
             case Panel::help:
             {
                 const auto brand = menu.aboutBrandColumn();

@@ -1153,6 +1153,8 @@ namespace ksh::ui
             layoutHeader();
             area.removeFromTop (select.getHeight());
             const bool phone = grid.layout.compactOnPhone;
+            for (const auto& target : selection.targets)
+                target.dial->keepCaption = phone;
             auto& vertical = viewport.getVerticalScrollBar();
             vertical.setLookAndFeel (phone ? &gridScrollLook : &rackScrollLook);
             if (phone) vertical.setColour (juce::ScrollBar::thumbColourId, Palette::white.withAlpha (0.10f));

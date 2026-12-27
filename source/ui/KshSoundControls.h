@@ -168,7 +168,7 @@ namespace ksh::ui
 
         std::function<void (int)> chooseType;
         int effectType = 0;
-        bool moduleDial = true, rackDial = false;
+        bool moduleDial = true, rackDial = false, keepCaption = false;
         int rackArtworkWidth = 0;
 
         int sampleButtonWidth() const { return std::clamp ((getWidth() - 48) / 2, 42, 58); }
@@ -383,7 +383,7 @@ namespace ksh::ui
             const auto label = displayValue();
             const bool compact = getHeight() < 100;
             const bool narrow = !compact && area.getWidth() < 90;
-            const bool reveal = !sample && control != TrackSound::division && moduleDial && (pressed || wheelReadout.isTimerRunning());
+            const bool reveal = !sample && control != TrackSound::division && moduleDial && !keepCaption && previewActive();
             g.setColour (reveal ? Palette::text : Palette::muted);
             g.setFont (font (compact ? 15 : narrow ? 16 : 17, true));
             auto caption = area.removeFromTop (sample ? static_cast<float> (folderHeight()) : compact ? 16.0f : 21.0f);

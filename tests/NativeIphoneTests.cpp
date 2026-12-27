@@ -1843,7 +1843,7 @@ TEST_CASE ("A deliberate vertical touch drag starts scrubbing before release", "
     CHECK (value() == initial);
 }
 
-TEST_CASE ("Selecting a step in touch Zen restores the header and enables drag copy", "[native-ui][touch][selection]")
+TEST_CASE ("Selecting a step in touch Zen restores the header and allows moving selected steps", "[native-ui][touch][selection]")
 {
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 4, 1, 92 }));
@@ -1892,18 +1892,13 @@ TEST_CASE ("Selecting a step in touch Zen restores the header and enables drag c
 
     editor.controller.selected.set (static_cast<size_t> (second.key()));
     editor.controller.notify();
-    auto& copy = phoneButton (editor, "Copy");
-    CHECK_FALSE (copy.getToggleState());
-    copy.onClick();
-    REQUIRE (copy.getToggleState());
-
     const auto origin = grid.cellBounds (first).getCentre();
     const auto end = grid.cellBounds (destination).getCentre();
     grid.mouseDown (touchEvent (origin, origin, pressed));
     grid.mouseDrag (touchEvent (end, origin, pressed));
     grid.mouseUp (touchEvent (end, origin, 0));
-    CHECK (editor.controller.cell (first).velocity == 92);
-    CHECK (editor.controller.cell (second).velocity == 80);
+    CHECK_FALSE (editor.controller.cell (first).enabled);
+    CHECK_FALSE (editor.controller.cell (second).enabled);
     CHECK (editor.controller.cell (destination).enabled);
     CHECK (editor.controller.cell (destination).velocity == 92);
     CHECK (editor.controller.cell (secondDestination).enabled);
@@ -2889,12 +2884,17 @@ TEST_CASE ("Touch cycle taps commit on release and double taps reset without a p
     if (viewport != 0)
     {
         const auto& rhythm = phoneButton (editor, "Span / Split");
-        const auto& copy = phoneButton (editor, "Copy selected cells when dragging");
+        if (phone)
+        {
+            for (auto* child : widget->getParentComponent()->getChildren())
+                if (child->getTitle() == "Copy selected cells when dragging") CHECK_FALSE (child->isVisible());
+        }
+        else
+            CHECK (widget->getRight() <= phoneButton (editor, "Copy selected cells when dragging").getX());
         CHECK (rhythm.getButtonText() == "Span/Split");
         CHECK (rhythm.getHeight() >= 42);
         CHECK (rhythm.getWidth() < 80);
         CHECK (widget->getX() > rhythm.getRight());
-        CHECK (widget->getRight() <= copy.getX());
         CHECK (beat->getWidth() >= (phone ? 28 : 14));
         capturePhone (editor, phone ? "iphone-cycle-inspector" : "compact-auv3-cycle-inspector");
     }
@@ -3183,6 +3183,7 @@ TEST_CASE ("iPhone and compact AUv3 can edit a CC track through the note chooser
     CHECK (glide.getWidth() == 42);
     CHECK (glide.getHeight() == 42);
     CHECK (glide.getX() > value->getRight());
+    if (phone) CHECK (glide.getRight() == glide.getParentWidth() - 54);
     CHECK_FALSE (glide.getToggleState());
     glide.onClick();
     CHECK (glide.getToggleState());
@@ -3534,9 +3535,7 @@ TEST_CASE ("Compact Copy keeps the Select control and layer indicators independe
     editor.setSize (814, 409);
     editor.controller.selected.set (0);
     editor.sync();
-    auto& copy = phoneButton (editor, "Copy");
     auto& select = dynamic_cast<GestureButton&> (phoneButton (editor, "Select modifier"));
-    CHECK (&copy != &select);
     CHECK (select.getButtonText() == "Select");
     CHECK (select.getToggleState());
     CHECK_FALSE (phoneButton (editor, "Velocity editing layer").getToggleState());
@@ -3544,6 +3543,13 @@ TEST_CASE ("Compact Copy keeps the Select control and layer indicators independe
     select.mouseDown (phoneEvent (select, centre, centre));
     select.mouseUp (phoneEvent (select, centre, centre, 0));
     CHECK (editor.controller.selectLatched);
+    if (phone)
+    {
+        CHECK_FALSE (phoneGrid (editor).isCopyMode());
+        return;
+    }
+    auto& copy = phoneButton (editor, "Copy");
+    CHECK (&copy != &select);
     CHECK_FALSE (copy.getToggleState());
     copy.onClick();
     CHECK (copy.getToggleState());
@@ -3577,6 +3583,10 @@ TEST_CASE ("iPhone pattern navigation ignores selection mode and closes when the
     CHECK (phoneButton (editor, "Pattern bank").getAlpha() == Catch::Approx (1.0f));
     CHECK (phoneButton (editor, "Open menu").isVisible());
     CHECK (phoneButton (editor, "Open menu").getAlpha() == Catch::Approx (0.10f).margin (0.002f));
+    CHECK (phoneButton (editor, "Choose pattern 1").getDescription() == "Contains steps");
+    CHECK (phoneButton (editor, "Choose pattern 2").getDescription() == "Empty");
+    CHECK (phoneButton (editor, "Choose pattern 3").getDescription() == "Contains steps");
+    capturePhone (editor, "iphone-pattern-dots");
     phoneButton (editor, "Choose pattern 3").onClick();
     CHECK (grid.isVisible());
     CHECK (phoneButton (editor, "Open menu").getAlpha() == Catch::Approx (1.0f));
@@ -3767,6 +3777,8 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    bool openedLink = false;
+    processor.showLinkSettings = [&openedLink] (juce::Component&) { openedLink = true; };
     bool openedMidi = false;
     processor.showStandaloneMidiOutputMenu = [&openedMidi] (juce::Component&) { openedMidi = true; };
     processor.standaloneMidiMenuItems = [&openedMidi] (juce::Component&)
@@ -3857,6 +3869,9 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     CHECK (phoneButton (editor, "Settings").getRight() < midiOutput.getX());
     CHECK (phoneButton (editor, "About").getRight() < phoneButton (editor, "Grid").getX());
     midiOutput.onClick();
+    auto& link = phoneButton (editor, "Ableton Link");
+    link.onClick();
+    CHECK (openedLink);
     auto& midiThru = phoneButton (editor, "MIDI Thru");
     CHECK (midiThru.getScreenY() > midiOutput.getScreenY());
     CHECK (phoneButton (editor, "KSH Output").getToggleState());
@@ -4487,7 +4502,7 @@ TEST_CASE ("iPhone visible tracks enlarge the grid and scroll without changing t
         REQUIRE (readout != nullptr);
         REQUIRE (decrement != nullptr);
         REQUIRE (increment != nullptr);
-        const juce::String label = "Zoom ";
+        const juce::String label = "Track Zoom ";
         CHECK_FALSE (readout->isEditable());
         CHECK (readout->getText() == label + "8");
         decrement->onClick();
@@ -4587,6 +4602,54 @@ TEST_CASE ("iPhone visible tracks enlarge the grid and scroll without changing t
     CHECK (editor.layout.firstTrack == (reversed ? 8 : 0));
 }
 
+TEST_CASE ("Synth dials show large values only on iPhone", "[native-ui][iphone][melodic]")
+{
+    using AP = juce::AudioProcessor;
+    const bool phone = GENERATE (true, false);
+    const bool standalone = GENERATE (true, false);
+    AP::setTypeOfNextNewPlugin (standalone ? AP::wrapperType_Standalone : AP::wrapperType_AudioUnitv3);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.layout.touchTracks = true;
+    const bool compact = phone || !standalone;
+    editor.setCompactViewport (compact, 814, 390, phone);
+    editor.setSize (compact ? 814 : 1338, compact ? 390 : 900);
+    editor.setVisible (true);
+    MelodicView* synth = nullptr;
+    ControlPreview* preview = nullptr;
+    for (auto* child : editor.getChildren())
+    {
+        if (auto* view = dynamic_cast<MelodicView*> (child)) synth = view;
+        if (auto* popup = dynamic_cast<ControlPreview*> (child)) preview = popup;
+    }
+    REQUIRE (synth);
+    REQUIRE (preview);
+    synth->open();
+    int count = 0;
+    for (auto* child : synth->getChildren())
+        if (auto* dial = dynamic_cast<SoundDial*> (child))
+        {
+            CAPTURE (dial->getTitle());
+            REQUIRE (dial->preview);
+            dial->preview();
+            const auto title = dial->getTitle();
+            const bool filter = title == "Filter" || title == "Filter Res" || title == "Filter Env";
+            CHECK (preview->isVisible() == (phone || filter));
+            if (phone)
+            {
+                CHECK (preview->getY() == 0);
+                CHECK (preview->getBounds().getCentreX() == editor.getWidth() / 8);
+            }
+            if (filter || phone)
+                CHECK (preview->getHeight() == 36 + (phone ? 76 : 0) + (filter ? 88 : 0));
+            if (title == "Material" || title == "Filter")
+                capturePhone (editor, juce::String (phone ? "phone-" : "tablet-") + (standalone ? "app-" : "auv3-") + title);
+            ++count;
+        }
+    CHECK (count == 17);
+}
+
 TEST_CASE ("Phone sound controls and Sound modules fit the track and settings menus", "[native-ui][iphone][sound]")
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -4650,7 +4713,7 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     CHECK (editor.controller.state.playback.channels[0].sound.current().semitones == -3);
     auto& phoneSolo = phoneButton (editor, "Solo sound track");
     auto& mod = phoneButton (editor, "Record sound modulation");
-    CHECK (phoneSolo.getRight() < mod.getX());
+    CHECK (mod.getRight() < phoneSolo.getX());
     CHECK (mod.getY() == phoneButton (editor, "Sound mode").getY());
     for (auto* action : { &phoneSolo, &mod })
         CHECK (editor.getComponentAt (editor.getLocalArea (action, action->getLocalBounds()).getCentre()) == action);
@@ -4662,6 +4725,7 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
         if (auto* candidate = dynamic_cast<ControlPreview*> (child)) readout = candidate;
     REQUIRE (readout);
     CHECK_FALSE (readout->isVisible());
+    CHECK_FALSE (panel->dials[1].keepCaption);
     panel->dials[1].preview();
     CHECK (readout->isVisible());
     CHECK (readout->getBounds().getCentreX() == editor.getWidth() / 8);
@@ -4679,9 +4743,10 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     phoneButton (editor, "Open menu").onClick();
     phoneButton (editor, "Settings").onClick();
     capturePhone (editor, "phone-sound-settings");
+    phoneButton (editor, "Close menu").onClick();
     for (int track = 2; track <= 8; ++track)
         editor.controller.command ("channel_sound", { track, 0, track % 4 }, "Add module");
-    auto& mutes = phoneButton (editor, "Mute Mode");
+    auto& mutes = phoneButton (editor, "Mutes");
     CHECK (editor.getComponentAt (mutes.getBounds().getCentre()) == &mutes);
     mutes.onClick();
     editor.sync();
@@ -4738,6 +4803,7 @@ TEST_CASE ("Phone sound controls and Sound modules fit the track and settings me
     CHECK (chooserBounds.getHeight() == solo.getHeight());
     for (auto* dial : { &module->dials[1], &module->dials[3], &module->dials.back() })
     {
+        CHECK (dial->keepCaption);
         dial->preview();
         REQUIRE (readout->isVisible());
         CHECK (readout->getBounds().getCentreX() == editor.getWidth() / 8);

@@ -437,9 +437,9 @@ namespace ksh::ui
             soundSolo.setVisible (sound.enabled);
             recordMod.setVisible (sound.enabled);
             if (!sound.enabled) recordMod.setToggleState (false, juce::dontSendNotification);
-            recordMod.setBounds (header.removeFromRight (std::clamp (header.getWidth() - header.getHeight() - 8, 72, menuPage ? 90 : 100)));
-            header.removeFromRight (8);
             soundSolo.setBounds (header.removeFromRight (header.getHeight()));
+            header.removeFromRight (8);
+            recordMod.setBounds (header.removeFromRight (std::clamp (header.getWidth(), 72, menuPage ? 90 : 100)));
             soundPanel.setBounds (menuPage ? content.withTrimmedTop (48) : content.reduced (0, 10));
             const int controlsWidth = std::min (304, content.getWidth());
             auto controls = menuPage ? content.withTrimmedTop (48).withSizeKeepingCentre (controlsWidth, std::min (77, content.getHeight() - 48))

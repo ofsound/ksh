@@ -2443,6 +2443,8 @@ TEST_CASE ("Sound locks change tails on empty steps and restore the base dial", 
     runner.processBlock (state, 0, 120, true, 18000, midi, {}, {}, 0, {}, 0, nullptr, {}, &block);
     block.finish();
     CHECK (audio.getMagnitude (0, 0, 6000) > 0.01f);
+    // At 120 BPM, a sixteenth begins exactly at sample 6000.
+    CHECK (audio.getMagnitude (0, 5936, 64) > 0.00001f);
     CHECK (audio.getMagnitude (0, 6000, 6000) < 0.00001f);
     CHECK (audio.getMagnitude (0, 12000, 6000) > 0.01f);
     CHECK (state.channels[0].sound.level == 80);

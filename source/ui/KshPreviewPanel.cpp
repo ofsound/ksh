@@ -940,7 +940,7 @@ namespace ksh::ui
                 const int width = control->captionWidth + side;
                 control->setBounds (inputX, inputY, width, side);
                 inputX += width + controlGap;
-                if (control == &velocity && glide.isVisible())
+                if (!compactOnPhone && control == &velocity && glide.isVisible())
                 {
                     const int captionWidth = juce::GlyphArrangement::getStringWidthInt (font (velocity.captionFontSize, true), "Glide") + 6;
                     glideCaptionBounds = { inputX, inputY, captionWidth, side };
@@ -962,7 +962,14 @@ namespace ksh::ui
             cycleCaptionBounds = { inputX, inputY, cycleCaptionWidth, side };
             const int cycleX = cycleCaptionBounds.getRight();
             cycle.captionHeight = 0;
-            const int cycleRight = copy.isVisible() ? copy.getX() : remove.getX();
+            int cycleRight = copy.isVisible() ? copy.getX() : remove.getX();
+            if (compactOnPhone && glide.isVisible())
+            {
+                glide.setBounds (remove.getX() - 6 - side, inputY, side, side);
+                const int captionWidth = juce::GlyphArrangement::getStringWidthInt (font (velocity.captionFontSize, true), "Glide") + 6;
+                glideCaptionBounds = { glide.getX() - captionWidth, inputY, captionWidth, side };
+                cycleRight = glideCaptionBounds.getX();
+            }
             cycle.setBounds (cycleX, 0, juce::jlimit (0, cycle.preferredWidth (getHeight()), cycleRight - cycleX - (touchRhythm ? 4 : 8)), getHeight());
             cycle.resized();
             if (stepPopup.isVisible())
@@ -1045,7 +1052,7 @@ namespace ksh::ui
             cycle.repaint();
         const auto selected = controller.selection (true);
         const bool active = !selected.empty();
-        const bool showCopy = touchRhythm && stepInspectorVisible && active;
+        const bool showCopy = !compactOnPhone && touchRhythm && stepInspectorVisible && active;
         if (copy.isVisible() != showCopy)
         {
             copy.setVisible (showCopy);
