@@ -31,6 +31,7 @@ namespace ksh::ui
                    StorageLocations = { {}, {}, {}, false });
         void editCurrentProject();
         void dismiss();
+        bool portraitPhone = false;
         void setTrackArea (juce::Rectangle<int>, bool compactLayout = false);
         void refreshCurrentProject();
         std::function<void (const juce::File&)> onDismiss;

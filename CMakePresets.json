@@ -13,7 +13,7 @@
     },
     {
       "name": "ios-iphone-release",
-      "displayName": "iPhone landscape release (Xcode)",
+      "displayName": "iPhone release (Xcode)",
       "inherits": "ios-xcode",
       "binaryDir": "${sourceDir}/Builds-iPhone",
       "cacheVariables": {

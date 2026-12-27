@@ -1,6 +1,6 @@
 # KSH MIDI Sequencer
 
-KSH by ofsound is a MIDI step sequencer for macOS, iPad, and landscape iPhone. It runs standalone or as a MIDI effect in a DAW.
+KSH by ofsound is a MIDI step sequencer for macOS, iPad, and iPhone. It runs standalone or as a MIDI effect in a DAW.
 
 ## Sequencing
 

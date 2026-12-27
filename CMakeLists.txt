@@ -47,7 +47,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(KSH_COPY_PLUGIN_AFTER_BUILD FALSE)
     set(KSH_BACKGROUND_AUDIO_ENABLED TRUE)
     option(KSH_IOS_ICLOUD_ENABLED "Enable the shared iCloud project library (requires a paid Apple Developer team)" OFF)
-    option(KSH_IOS_IPHONE_ONLY "Build the landscape iPhone release without iPad support" OFF)
+    option(KSH_IOS_IPHONE_ONLY "Build the iPhone release without iPad support" OFF)
     if (KSH_IOS_IPHONE_ONLY)
         set(KSH_TARGETED_DEVICE_FAMILY "1")
     else()
@@ -181,6 +181,7 @@ set(ksh_plugin_options
     BACKGROUND_AUDIO_ENABLED ${KSH_BACKGROUND_AUDIO_ENABLED}
     TARGETED_DEVICE_FAMILY ${KSH_TARGETED_DEVICE_FAMILY}
     IPHONE_SCREEN_ORIENTATIONS
+        UIInterfaceOrientationPortrait
         UIInterfaceOrientationLandscapeLeft
         UIInterfaceOrientationLandscapeRight
     IPAD_SCREEN_ORIENTATIONS

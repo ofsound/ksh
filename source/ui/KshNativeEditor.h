@@ -67,6 +67,7 @@ namespace ksh::ui
         void modifierKeysChanged (const juce::ModifierKeys&) override;
 
     private:
+        friend class PortraitEditor;
         LookAndFeel look;
         FineTouchSurface fineTouch;
         void captureFineTouch (const juce::MouseEvent&);

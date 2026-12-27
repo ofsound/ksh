@@ -9,7 +9,7 @@
 #include "platform/KshIOSFileDrop.h"
 #endif
 
-namespace ksh::ui { class SampleBrowser; }
+namespace ksh::ui { class SampleBrowser; class PortraitEditor; }
 
 //==============================================================================
 class PluginEditor : public juce::AudioProcessorEditor, private juce::Timer, private juce::ChangeListener, public juce::FileDragAndDropTarget
@@ -90,6 +90,7 @@ private:
         const juce::String& errorMessage = {}) const;
 
     std::unique_ptr<ksh::ui::NativeEditor> nativeView;
+    std::unique_ptr<ksh::ui::PortraitEditor> portraitView;
     std::unique_ptr<ksh::ui::SampleBrowser> sampleBrowser;
     int sampleTarget (int, int, juce::Rectangle<int>* = nullptr);
     juce::Rectangle<int> sampleDropBounds;

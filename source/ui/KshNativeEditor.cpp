@@ -1981,9 +1981,12 @@ namespace ksh::ui
         if (!layout.phoneTrackControls)
             noteChooser.setBounds (getLocalBounds());
         const auto projectArea = layout.phoneTrackControls ? getLocalBounds() : moduleArea;
-        projectBrowser.setTrackArea (projectArea, layout.compact || layout.phoneTrackControls);
-        projectBrowser.setBounds (getLocalBounds());
-        discardChanges.setBounds (projectArea);
+        if (projectBrowser.getParentComponent() == this)
+        {
+            projectBrowser.setTrackArea (projectArea, layout.compact || layout.phoneTrackControls);
+            projectBrowser.setBounds (getLocalBounds());
+            discardChanges.setBounds (projectArea);
+        }
         constexpr int target = Layout::touchTarget;
         const bool phoneMenu = layout.phoneTrackControls && panel >= Panel::project && panel <= Panel::midi;
         steps.valueWidth = phoneMenu ? 0 : target;

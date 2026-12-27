@@ -223,21 +223,24 @@ namespace ksh::ui
             return true;
         }
 
+        bool portraitPhone = false;
         void resized() override
         {
             auto area = getLocalBounds().reduced (getWidth() < 900 ? 14 : 30, 12);
             auto header = area.removeFromTop (46);
-            rootButton.setBounds (header.removeFromLeft (152));
-            up.setBounds (header.removeFromLeft (66));
+            rootButton.setBounds (header.removeFromLeft (portraitPhone ? 128 : 152));
+            up.setBounds (header.removeFromLeft (portraitPhone ? 48 : 66));
             favorites.setBounds (header.removeFromLeft (favorites.preferredWidth (140)));
-            heading = header;
+            heading = portraitPhone ? area.removeFromTop (27) : header;
             path = area.removeFromTop (42);
             favorite.setBounds (path.removeFromRight (44));
             layoutPath();
             auto actions = area.removeFromBottom (48);
-            factory.setBounds (actions.removeFromLeft (124));
-            replay.setBounds (actions.removeFromLeft (94));
-            autoPlay.setBounds (actions.removeFromLeft (std::clamp (actions.getWidth() - 244, 0, 128)));
+            auto auditionRow = portraitPhone ? area.removeFromBottom (48) : actions;
+            factory.setBounds (auditionRow.removeFromLeft (portraitPhone ? 88 : 124));
+            replay.setBounds (auditionRow.removeFromLeft (portraitPhone ? 84 : 94));
+            autoPlay.setBounds (auditionRow.removeFromLeft (portraitPhone ? auditionRow.getWidth() : std::clamp (auditionRow.getWidth() - 244, 0, 128)));
+            if (!portraitPhone) actions = auditionRow;
             use.setBounds (actions.removeFromRight (144));
             cancel.setBounds (actions.removeFromRight (100));
             // Keep the lists stationary while stepping between samples.

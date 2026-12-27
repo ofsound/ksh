@@ -1,8 +1,23 @@
-# Landscape iPhone release
+# iPhone release
 
 KSH has a dedicated compact native editor optimized for the iPhone 14 Pro Max in landscape. The reference screen is 932 × 430 points, with an 814 × 409 point content area after landscape safe-area insets. The interface uses the existing engine, controller, undo history, host parameters and strict v:1 project format.
 
-## Editing
+## Standalone portrait
+
+Rotate an iPhone upright to work on one track at a time. Rotation keeps the current project, transport, Jam session and undo history. The landscape editor and portrait editor share one controller. Portrait preferences stay on the device. AUv3 continues to use its host layout.
+
+- **Grid** shows 16 steps in reading order. Tap a step to toggle it, drag vertically for velocity or CC value, or hold to inspect it. Drag inspector values vertically. Cycle sets a simple repeat interval with a hit on the first pass. Rotate for custom cycle masks, individual split gates, advanced selection and Mod editing.
+- Swipe the pattern strip or track strip horizontally to see more choices. Swipe the grid or tap the range below it to change pages on long patterns. Tap the miniature or **Overview** to edit several tracks together. Tap a track name to return to focus.
+- **Play** triggers pads on touch-down. Fixed velocity uses the value in settings. In touch mode, the top of a pad is loudest. Tap **Jam**, play, then finish on the next downbeat.
+- **Sounds** edits the selected drum module or shared melodic sound. **Listen** auditions the current track. Kit buttons change multiple sound tracks together. Use Undo to restore the previous kit.
+- **Song** appends the selected pattern. Select a block to move it, change its length or remove it. The song switch controls arrangement playback.
+- Tap the gear for projects, metronome, recording quantize, pattern length, rate, swing, pad velocity, step values and page follow. Drag the header tempo vertically.
+
+### Device checks before release
+
+With rotation lock off, cold-launch upright and sideways on an SE and a Max. Rotate while playing a 64-step pattern, during a pad take, with a project browser open and during a velocity drag. Confirm that an unfinished drag cancels, completed edits still undo, and playback position advances. Save and reload a project containing landscape-only edits. Check safe areas, multi-touch and the iOS keyboard. Run the native regression cases with `./Builds/Tests "[portrait]"`.
+
+## Landscape editing
 
 - The grid starts with eight tracks and 16 steps. In **Settings**, use **Tracks** to set the track count (4–16) and **Zoom** to choose how many tracks fit on screen. Showing fewer tracks makes them taller. Drag the vertical scrollbar to reach the remaining tracks; mouse/trackpad wheel scrolling also works. The step headings and inspector stay fixed while scrolling. This device preference is remembered on iPhone and does not change the musical project, desktop or iPad layout.
 - Tap to toggle cells, drag across a track to paint, and drag vertically to edit velocity or probability. Hold a cell to select it, or latch Select and tap/drag a selection. Done clears the selection and returns to drawing. Done and Copy appear when selection is active; Copy enables duplication while moving selected cells without a hardware modifier key. Record is directly accessible in the editing toolbar.
@@ -82,7 +97,7 @@ saves, cancellation, standalone relaunch, AUv3 editor reopening, and sharing.
 
 The iOS app and AUv3 use the opaque, full-bleed `packaging/icon-ios.png`; the padded desktop icon remains separate. Its vector source is `packaging/icon-ios.svg`; regenerate the PNG with `rsvg-convert packaging/icon-ios.svg -o packaging/icon-ios.png`.
 
-The normal `ios-xcode` preset builds a universal iPhone/iPad app; iPhone orientations are landscape only and iPad orientations remain unchanged. The separate release preset limits the product to the iPhone device family:
+The normal `ios-xcode` preset builds a universal iPhone/iPad app; standalone iPhone supports portrait and both landscape orientations, and iPad orientations remain unchanged. The separate release preset limits the product to the iPhone device family:
 
 ```sh
 cmake --preset ios-iphone-release

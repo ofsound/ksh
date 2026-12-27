@@ -1532,3 +1532,173 @@ TEST_CASE ("Rejected downloaded projects preserve the current save destination a
     CHECK (processor.isDocumentModified());
     CHECK (getPluginState (processor) == before);
 }
+
+TEST_CASE ("Portrait rotates the live standalone editor without a document transition", "[native-ui][iphone][portrait]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    PluginEditor editor (processor, true);
+    auto& host = PluginEditorTestPeer::view (editor);
+    auto& controller = host.controller;
+    const auto rotate = [&] (bool upright)
+    {
+        const auto area = upright ? juce::Rectangle<float> (0, 59, 430, 839) : juce::Rectangle<float> (59, 0, 814, 409);
+        PluginEditorTestPeer::layoutMobileViewport (editor, area, true);
+    };
+    rotate (true);
+    auto* portrait = editor.findChildWithID ("portrait");
+    REQUIRE (portrait != nullptr);
+    CHECK (portrait->isVisible());
+    CHECK_FALSE (host.isVisible());
+    CHECK (portrait->getBounds() == juce::Rectangle<int> (0, 59, 430, 839));
+    const auto epoch = controller.state.documentEpoch;
+    const auto event = [&] (float x, float y, int heldMs = 0)
+    {
+        const auto time = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, y },
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0, portrait, portrait,
+            time, { x, y }, time - juce::RelativeTime::milliseconds (heldMs), 1, false);
+    };
+    const auto tap = [&] (float x, float y)
+    {
+        portrait->mouseDown (event (x, y));
+        portrait->mouseUp (event (x, y));
+    };
+    const auto capture = [&] (const juce::String& name)
+    {
+        const auto image = portrait->createComponentSnapshot (portrait->getLocalBounds());
+        REQUIRE (image.isValid());
+        const auto dir = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
+        if (dir.isEmpty()) return;
+        juce::FileOutputStream output (juce::File (dir).getChildFile (name + ".png"));
+        REQUIRE (output.openedOk());
+        REQUIRE (output.setPosition (0));
+        REQUIRE (output.truncate().wasOk());
+        REQUIRE (juce::PNGImageFormat().writeImageToStream (image, output));
+    };
+    SECTION ("step edits, tempo, transport and undo are shared")
+    {
+        processor.setStandaloneTempoBpm (117);
+        processor.setStandaloneTransportPlaying (true);
+        tap (114, 130);
+        tap (60, 308);
+        REQUIRE (controller.cell ({ 1, 4 }).enabled);
+        capture ("portrait-grid");
+        rotate (false);
+        REQUIRE (host.isVisible());
+        REQUIRE_FALSE (portrait->isVisible());
+        CHECK (controller.state.documentEpoch == epoch);
+        CHECK (processor.isStandaloneTransportPlaying());
+        CHECK (juce::approximatelyEqual (processor.getStandaloneTempoBpm(), 117.0));
+        CHECK (controller.cell ({ 1, 4 }).enabled);
+        controller.undo();
+        CHECK_FALSE (controller.cell ({ 1, 4 }).enabled);
+        rotate (true);
+        tap (132, 29);
+        REQUIRE (controller.cell ({ 1, 4 }).enabled);
+        const auto before = controller.cell ({ 1, 4 });
+        portrait->mouseDown (event (60, 308));
+        portrait->mouseDrag (event (60, 365));
+        CHECK (controller.editing());
+        CHECK (controller.cell ({ 1, 4 }).velocity < before.velocity);
+        rotate (false);
+        portrait->mouseUp (event (60, 365));
+        CHECK_FALSE (controller.editing());
+        CHECK (controller.cell ({ 1, 4 }) == before);
+        CHECK (controller.state.documentEpoch == epoch);
+    }
+    SECTION ("pattern, pages, overview, sounds, song and pads")
+    {
+        tap (164, 80);
+        REQUIRE (controller.source() == 1);
+        controller.command ("source_steps", { 2, 64 }, "Length");
+        tap (46, 590);
+        tap (60, 200);
+        CHECK (controller.cell ({ 0, 16 }).enabled);
+        tap (350, 590);
+        capture ("portrait-overview");
+        tap (365, 750);
+        tap (268, 806);
+        capture ("portrait-sounds");
+        portrait->mouseDown (event (210, 265));
+        portrait->mouseDrag (event (210, 218));
+        portrait->mouseUp (event (210, 218));
+        CHECK (controller.state.playback.channels[0].sound.current().semitones > 0);
+        tap (368, 806);
+        tap (320, 125);
+        REQUIRE (controller.state.playback.song.count == 1);
+        CHECK (controller.state.playback.song.blocks[0].source == 1);
+        capture ("portrait-song");
+        tap (160, 806);
+        capture ("portrait-play");
+        tap (80, 745);
+        tap (64, 620);
+        REQUIRE (processor.pollJamCapture());
+        rotate (false);
+        CHECK (processor.pollJamCapture());
+        rotate (true);
+        CHECK (processor.pollJamCapture());
+        tap (80, 745);
+        CHECK_FALSE (processor.pollJamCapture());
+        CHECK (controller.state.documentEpoch == epoch);
+    }
+    SECTION ("holding a step opens a stationary inspector and split edits undo together")
+    {
+        tap (60, 200);
+        portrait->mouseDown (event (60, 200));
+        portrait->mouseUp (event (60, 200, 420));
+        REQUIRE (controller.cell ({ 0, 0 }).enabled);
+        capture ("portrait-inspector");
+        portrait->mouseDown (event (297, 722));
+        portrait->mouseDrag (event (297, 700));
+        portrait->mouseDrag (event (297, 680));
+        portrait->mouseUp (event (297, 680));
+        CHECK (controller.cell ({ 0, 0 }).roll == 3);
+        rotate (false);
+        controller.undo();
+        CHECK (controller.cell ({ 0, 0 }).roll == 1);
+        CHECK (controller.cell ({ 0, 0 }).enabled);
+    }
+    SECTION ("a new document cannot receive a release from the previous one")
+    {
+        portrait->mouseDown (event (60, 200));
+        processor.resetProject();
+        controller.refresh();
+        REQUIRE (controller.state.documentEpoch != epoch);
+        portrait->mouseUp (event (60, 200));
+        CHECK_FALSE (controller.cell ({ 0, 0 }).enabled);
+    }
+    SECTION ("project browser stays open across rotations")
+    {
+        host.showProjectBrowser (juce::File::getSpecialLocation (juce::File::tempDirectory), {}, std::nullopt, {}, {});
+        REQUIRE (host.isProjectBrowserOpen());
+        capture ("portrait-projects");
+        rotate (false);
+        CHECK (host.isProjectBrowserOpen());
+        rotate (true);
+        CHECK (host.isProjectBrowserOpen());
+    }
+    SECTION ("small display and orientation isolation")
+    {
+        PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 20, 375, 647 }, true);
+        capture ("portrait-se");
+        tap (34, 21);
+        capture ("portrait-settings");
+        PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 20, 768, 980 }, false);
+        CHECK_FALSE (portrait->isVisible());
+        CHECK (host.isVisible());
+    }
+}
+
+
+TEST_CASE ("Tall iPhone AUv3 panes never activate standalone portrait", "[native-ui][iphone][portrait]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnitv3);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    PluginEditor editor (processor, true);
+    PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 0, 390, 720 }, true);
+    CHECK (editor.findChildWithID ("portrait") == nullptr);
+    CHECK (PluginEditorTestPeer::view (editor).isVisible());
+}

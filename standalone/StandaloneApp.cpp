@@ -654,7 +654,7 @@ public:
     {
        #if JUCE_IOS
         if (SystemStats::getDeviceDescription().startsWithIgnoreCase ("iPhone"))
-            Desktop::getInstance().setOrientationsEnabled (Desktop::rotatedClockwise | Desktop::rotatedAntiClockwise);
+            Desktop::getInstance().setOrientationsEnabled (Desktop::upright | Desktop::rotatedClockwise | Desktop::rotatedAntiClockwise);
        #endif
         mainWindow = rawToUniquePtr (createWindow());
 

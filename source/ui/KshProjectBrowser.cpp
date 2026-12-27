@@ -461,7 +461,7 @@ namespace ksh::ui
             g.fillRoundedRectangle (locationGroupBounds.toFloat().reduced (0.5f, 4.0f), 7.0f);
         if (!presets)
         {
-            const auto title = formOnly() ? locationGroupBounds : panelBounds().reduced (targetSize() == browserTarget ? 14 : 28, 0)
+            const auto title = formOnly() || portraitPhone ? locationGroupBounds : panelBounds().reduced (targetSize() == browserTarget ? 14 : 28, 0)
                 .withLeft (locationGroupBounds.getRight() + 12).withY (locationGroupBounds.getY()).withHeight (locationGroupBounds.getHeight());
             text (g, getTitle(), title.toFloat(), targetSize() == browserTarget ? 18.0f : 25.0f,
                   Palette::text, true, juce::Justification::centredRight);
@@ -585,15 +585,20 @@ namespace ksh::ui
             back.setBounds (nav.removeFromLeft (target));
             forward.setBounds (nav.removeFromLeft (target));
             nav.removeFromLeft (gap);
+            if (portraitPhone)
+            {
+                locationGroupBounds = nav;
+                nav = content.removeFromTop (target);
+            }
             const int locationCount = 2 + static_cast<int> (cloud.isVisible()) + static_cast<int> (import.isVisible());
-            const int titleWidth = presets ? 0 : compact ? 124 : 180;
+            const int titleWidth = presets || portraitPhone ? 0 : compact ? 124 : 180;
             const int maxLocationWidth = juce::jmax (target, (nav.getWidth() - titleWidth) / locationCount);
             const int groupLeft = nav.getX();
             home.setBounds (nav.removeFromLeft (juce::jmax (target, home.preferredWidth (maxLocationWidth))));
             if (cloud.isVisible()) cloud.setBounds (nav.removeFromLeft (juce::jmax (target, cloud.preferredWidth (maxLocationWidth))));
             if (import.isVisible()) import.setBounds (nav.removeFromLeft (juce::jmax (target, import.preferredWidth (maxLocationWidth))));
             favorites.setBounds (nav.removeFromLeft (juce::jmax (target, favorites.preferredWidth (maxLocationWidth))));
-            locationGroupBounds = nav.withX (groupLeft).withWidth (nav.getX() - groupLeft);
+            if (!portraitPhone) locationGroupBounds = nav.withX (groupLeft).withWidth (nav.getX() - groupLeft);
         }
         content.removeFromTop (gap);
 
@@ -615,8 +620,17 @@ namespace ksh::ui
         }
         else
         {
-            contents = content.removeFromLeft (content.getWidth() * (saving ? 50 : 54) / 100);
-            content.removeFromLeft (gap);
+            if (portraitPhone)
+            {
+                const int detailsHeight = saving ? 166 : 190;
+                contents = content.removeFromTop (std::max (target + 48, content.getHeight() - detailsHeight - gap));
+                content.removeFromTop (gap + (saving ? metadataLabelHeight + metadataLabelGap : 0));
+            }
+            else
+            {
+                contents = content.removeFromLeft (content.getWidth() * (saving ? 50 : 54) / 100);
+                content.removeFromLeft (gap);
+            }
             auto pathBar = contents.removeFromTop (target);
             newFolder.setBounds (pathBar.removeFromRight (newFolder.preferredWidth (144)));
             breadcrumbBounds = pathBar.withTrimmedRight (gap);
@@ -629,7 +643,7 @@ namespace ksh::ui
                 folderName.setBounds (addRow.withTrimmedRight (gap));
                 contents.removeFromTop (gap / 2);
             }
-            content.setTop (contents.getY());
+            if (!portraitPhone) content.setTop (contents.getY());
         }
         if (saving)
         {

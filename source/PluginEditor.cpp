@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/KshPortraitEditor.h"
 #include "ui/KshSampleBrowser.h"
 #include "engine/KshMath.h"
 #include "engine/KshPersistence.h"
@@ -85,7 +86,7 @@ PluginEditor::PluginEditor (PluginProcessor& p, bool fitStandaloneToViewport, st
     iosFileDrop = std::make_unique<ksh::IOSFileDrop> (*this, [this] (juce::Point<int> point)
     {
         const int track = sampleTarget (point.x, point.y);
-        const bool rack = nativeView->isRackOpen();
+        const bool rack = nativeView->isVisible() && nativeView->isRackOpen();
         const auto drop = beginFileDrop();
         const juce::Component::SafePointer<PluginEditor> safe (this);
         return [safe, drop, track, rack] (std::shared_ptr<juce::TemporaryFile> staged, juce::String originalName)
@@ -140,7 +141,12 @@ PluginEditor::PluginEditor (PluginProcessor& p, bool fitStandaloneToViewport, st
                 safe->nativeView->returnToPhoneGrid();
             }
             if ((action == 2 || action == 5) && static_cast<bool> (result["success"]))
-                safe->nativeView->showProjectSaved();
+            {
+                if (safe->portraitView && safe->portraitView->active())
+                    safe->showFileDropStatus ("Project saved");
+                else
+                    safe->nativeView->showProjectSaved();
+            }
             safe->updateNativeSize();
         };
         if ((action == 2 || action == 5 || action == 6) && processorRef.hasUnsupportedProjectVersion())
@@ -205,6 +211,7 @@ PluginEditor::~PluginEditor()
     iosLibrary->cancel (false);
    #endif
     nativeView->removeMouseListener (sampleBrowser.get());
+    portraitView.reset();
     sampleBrowser.reset();
     nativeView.reset();
 }
@@ -780,7 +787,7 @@ void PluginEditor::showFileDropStatus (const juce::String& message, bool pending
 void PluginEditor::mouseDown (const juce::MouseEvent& event)
 {
     // Include the margins around the scaled editor in standalone/mobile layouts.
-    if (nativeView != nullptr)
+    if (nativeView != nullptr && nativeView->isVisible())
         nativeView->mouseDown (event);
 }
 void PluginEditor::resized()
@@ -819,7 +826,8 @@ void PluginEditor::updateViewport (juce::Rectangle<float> available)
     lastSafeArea = available;
     if (!available.isEmpty())
         layoutNativeView (available, isIPhone);
-    nativeView->setVisible (!available.isEmpty());
+    nativeView->setVisible (!available.isEmpty() && !(portraitView && portraitView->isVisible()));
+    if (available.isEmpty() && portraitView) portraitView->setVisible (false);
    #else
     if (!available.isEmpty())
         layoutNativeView (available, false);
@@ -828,6 +836,32 @@ void PluginEditor::updateViewport (juce::Rectangle<float> available)
 
 void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPhone)
 {
+    if (onPhone && fitViewport && available.getHeight() > available.getWidth())
+    {
+        // Use the same compact starter bank even on a cold portrait launch.
+        if (!nativeView->layout.compactOnPhone)
+            nativeView->setCompactViewport (true, 814, 409, true);
+        if (!portraitView)
+        {
+            portraitView = std::make_unique<ksh::ui::PortraitEditor> (*nativeView);
+            addChildComponent (*portraitView);
+        }
+        const auto bounds = available.getSmallestIntegerContainer();
+        portraitView->setBounds (bounds);
+        portraitView->activate();
+        nativeView->setVisible (false);
+        sampleBrowser->portraitPhone = true;
+        sampleBrowser->setTransform ({});
+        sampleBrowser->setBounds (bounds);
+        if (sampleBrowser->isVisible()) sampleBrowser->toFront (false);
+        return;
+    }
+    if (portraitView && portraitView->active())
+    {
+        sampleBrowser->portraitPhone = false;
+        portraitView->deactivate();
+        nativeView->setVisible (true);
+    }
     const bool hostedTablet = usesHostedTabletViewport();
    #if JUCE_IOS
     constexpr bool mobile = true;
