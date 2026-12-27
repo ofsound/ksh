@@ -371,6 +371,7 @@ void MelodicView::sync()
         controller.processor.setMelodicSolo (false);
         recordMod.setToggleState (false, juce::dontSendNotification);
         epoch = controller.state.documentEpoch;
+        slopeHandle = -1;
         current = juce::File();
         selected = {};
         xyDrag.pointer.reset();
@@ -901,6 +902,7 @@ void MelodicView::mouseMove (const juce::MouseEvent& e)
 
 void MelodicView::mouseExit (const juce::MouseEvent&)
 {
+    slopeHandle = -1;
     if (hoveredNode >= 0)
     {
         hoveredNode = -1;
@@ -908,8 +910,34 @@ void MelodicView::mouseExit (const juce::MouseEvent&)
     }
 }
 
+void MelodicView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (!envelope.contains (e.position) || !WheelSteps::adjustment (e, wheel))
+        return juce::Component::mouseWheelMove (e, wheel);
+    if (envelopeDrag || xyDrag.pointer || wheel.isInertial || e.mods.isAnyMouseButtonDown()) return;
+    // Keep a wheel gesture on its original curve as the handle moves away from the cursor.
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (slopeHandle < 4 || now - slopeTime > 350 || slopePointer.getDistanceFrom (e.position) > 5)
+    {
+        slopePointer = e.position;
+        slopeHandle = EnvelopeGraph (envelope, displayedPatch).hit (e.position);
+    }
+    if (slopeHandle < 4) return juce::Component::mouseWheelMove (e, wheel);
+    slopeTime = now;
+    const int delta = slopeWheel.readContinuous (e, wheel, 200, slopeHandle);
+    if (!delta) return;
+    const auto bend = EnvelopeGraph::bends[static_cast<size_t> (slopeHandle - 4)];
+    controller.wheelEdit (*this, slopeHandle, "Melodic envelope", [this, bend, delta]
+    {
+        auto settings = controller.state.playback.melodic;
+        settings.patch.set (bend, std::clamp (settings.patch.values[bend] + delta, -100, 100));
+        apply (settings, "Melodic envelope");
+    });
+}
+
 void MelodicView::mouseDown (const juce::MouseEvent& e)
 {
+    slopeHandle = -1;
     if (e.mods.isPopupMenu())
     {
         if (showModMenu && (spectrum.contains (e.position) || envelope.contains (e.position) || envelopeValues.contains (e.position)))

@@ -4000,6 +4000,8 @@ TEST_CASE ("iPhone toolbar avoids overlapping page recording and selection contr
     auto& metronome = phoneButton (editor, "Metronome");
     const auto& metronomeSound = phoneButton (editor, "Metronome sound...");
     CHECK (metronome.getRight() < metronomeSound.getX());
+    CHECK (std::abs (metronome.getWidth() - metronomeSound.getWidth()) <= 1);
+    CHECK (metronome.getHeight() == phoneButton (editor, "Recording timing options").getHeight());
     CHECK (metronome.getY() == metronomeSound.getY());
     metronome.setToggleState (true, juce::sendNotificationSync);
     CHECK (processor.isStandaloneMetronomeEnabled());
@@ -4484,6 +4486,10 @@ TEST_CASE ("iPhone visible tracks enlarge the grid and scroll without changing t
     CHECK (trackZoom->isVisible());
     CHECK (trackZoom->getX() > phoneButton (editor, "Recording timing options").getRight());
     CHECK (trackZoom->getY() < phoneButton (editor, "Channel colors").getY());
+    const auto& pads = phoneButton (editor, "Show pads for visible tracks");
+    CHECK (pads.getHeight() == trackZoom->getHeight());
+    CHECK (pads.getProperties().contains ("phoneMenuIcon"));
+    CHECK (phoneButton (editor, "Channel colors").getWidth() == phoneButton (editor, "Reverse track order").getWidth());
     CHECK (trackZoom->getValue() == Catch::Approx (8));
     {
         auto* stepper = trackZoom;
@@ -5108,9 +5114,10 @@ TEST_CASE ("Phone pads step through kits and reach every track without closing p
     const auto end = start.translated (0, -140);
     dial->mouseDown (phoneEvent (*dial, start, start));
     dial->mouseDrag (phoneEvent (*dial, end, start));
+    CHECK (channels[0].sound.current().sampleIndex == 0);
     dial->mouseUp (phoneEvent (*dial, end, start, 0));
-    CAPTURE (dial->getValue());
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+    editor.sync();
+    CHECK (juce::roundToInt (dial->getValue()) == 3);
     CHECK (channels[0].sound.current().sampleIndex == 3);
     CHECK_FALSE (next.isEnabled());
     const auto initial = editor.layout.firstTrack;

@@ -1224,6 +1224,7 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     nlohmann::json noteGlides = nlohmann::json::array();
     nlohmann::json ccGlides = nlohmann::json::array();
     nlohmann::json splitCcValues = nlohmann::json::array();
+    bool hasModGlides = false;
     auto locks = nlohmann::json::array();
     auto soundTracks = nlohmann::json::array();
     auto soundFine = nlohmann::json::array();
@@ -1245,7 +1246,11 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                     if (cell.soundLocks[i] != 0)
                     {
                         locks.push_back ({ source, channel, step, i, cell.soundLocks[i] });
-                        if (cell.soundLocks.glides (i)) locks.back().push_back (true);
+                        if (cell.soundLocks.glides (i))
+                        {
+                            hasModGlides = true;
+                            locks.back().push_back (true);
+                        }
                     }
 
                 // Keep the existing v1 cell tracks unambiguous with the historical
@@ -1425,9 +1430,14 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
                 if (steps[step][lane])
                 {
                     motion.push_back ({ src, step, lane, steps[step][lane] });
-                    if (steps[step].glides (lane)) motion.back().push_back (true);
+                    if (steps[step].glides (lane))
+                    {
+                        hasModGlides = true;
+                        motion.back().push_back (true);
+                    }
                 }
     }
+    if (hasModGlides) state["modGlideInto"] = true;
     if (!motion.empty()) state["melodicLocks"] = std::move (motion);
     if (settingsIn.melodic != MelodicSettings {})
         state["melodic"] = settingsIn.melodic.json();
@@ -1582,6 +1592,7 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
                 || !std::ranges::all_of (row[1], [] (const auto& v) { return v.is_number_integer() && v >= -5 && v <= 5; })) return false;
     }
 
+    if (state.contains ("modGlideInto") && !state["modGlideInto"].is_boolean()) return false;
     if (const auto entries = state.find ("melodicLocks"); entries != state.end())
     {
         const bool old = state.contains ("melodic") && !MelodicPatch::modern (state["melodic"]["patch"].size());
@@ -1998,6 +2009,7 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
     if (const auto slides = state.find ("noteGlides"); slides != state.end())
         for (const auto& e : *slides)
             sources[e[0].get<size_t>()][e[1].get<size_t>()][e[2].get<size_t>()].noteGlide = true;
+    bool hasModGlides = false;
     for (auto& settings : sourceSettings) settings.melodicLocks = {};
     if (const auto entries = state.find ("melodicLocks"); entries != state.end())
         for (const auto& e : *entries)
@@ -2007,6 +2019,7 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
             const auto lane = MelodicRack::storedLane (e[2].get<size_t>(), old);
             locks.write (lane, e[3].get<uint8_t>());
             if (e.size() == 5) locks.setGlide (lane, e[4].get<bool>());
+            hasModGlides |= locks.glides (lane);
         }
     if (const auto entries = state.find ("soundLocks"); entries != state.end())
         for (const auto& e : *entries)
@@ -2015,7 +2028,51 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
             const auto lane = e[3].get<size_t>();
             locks.write (lane, e[4].get<uint8_t>());
             locks.setGlide (lane, e.size() == 6 && e[5].get<bool>());
+            hasModGlides |= locks.glides (lane);
         }
+
+    if (hasModGlides && !state.value ("modGlideInto", false))
+    {
+        // Older v1 projects marked the start of each ramp. Rotate flags between
+        // populated points in playback order, keeping hidden steps untouched.
+        const auto migrate = [] (LoopRange range, bool reverse, auto locksAt)
+        {
+            const auto at = [&] (int i) -> auto&
+            {
+                return locksAt (static_cast<size_t> (range.loopStart + (reverse ? range.loopLength - 1 - i : i)));
+            };
+            uint32_t mask = 0;
+            for (int i = 0; i < range.loopLength; ++i)
+                mask |= at (i).glideMask();
+            for (size_t lane = 0; mask; ++lane, mask >>= 1)
+            {
+                if (!(mask & 1)) continue;
+                int first = -1;
+                bool previous = false;
+                for (int i = 0; i < range.loopLength; ++i)
+                {
+                    auto& locks = at (i);
+                    if (!locks[lane]) continue;
+                    const bool outgoing = locks.glides (lane);
+                    if (first < 0) first = i;
+                    else locks.setGlide (lane, previous);
+                    previous = outgoing;
+                }
+                if (first >= 0) at (first).setGlide (lane, previous);
+            }
+        };
+        for (size_t src = 0; src < sourceSettings.size(); ++src)
+        {
+            auto& settings = sourceSettings[src];
+            migrate ({ 0, settings.stepCount }, false, [&] (size_t step) -> auto& { return settings.melodicLocks[step]; });
+            for (size_t ch = 0; ch < settings.loopRanges.size(); ++ch)
+            {
+                const auto mode = settings.playbackModes[ch];
+                migrate (settings.loopRanges[ch], mode == PlaybackMode::reverse || mode == PlaybackMode::reverse_ping_pong,
+                         [&] (size_t step) -> auto& { return sources[src][ch][step].soundLocks; });
+            }
+        }
+    }
 
     if (const auto entries = state.find ("splitGates"); entries != state.end())
         for (const auto& entry : *entries)

@@ -166,6 +166,7 @@ namespace ksh::ui
         std::vector<Location> popupTargets;
         bool popupTargetsAreCurrent() const;
         bool ccValueInspector = false;
+        bool glideAfterCycle = false;
         CycleEditor cycle;
         std::optional<juce::Colour> trackAccent;
         std::vector<std::pair<Location, Cell>> valueStarts;

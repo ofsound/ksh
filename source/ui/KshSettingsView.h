@@ -123,7 +123,7 @@ namespace ksh::ui
             addAndMakeVisible (viewport);
             viewport.setViewedComponent (&content, false);
             viewport.setScrollBarsShown (true, false);
-            for (auto* section : { &about, &window, &appearance, &colors, &recording, &devices })
+            for (auto* section : { &about, &appearance, &window, &colors, &recording, &devices })
                 content.addAndMakeVisible (*section);
             content.addChildComponent (linkPanel);
             linkPanel.addAndMakeVisible (linkEnabled);
@@ -335,9 +335,10 @@ namespace ksh::ui
             const int top = (content.getHeight() - height) / 2;
             const int firstHeight = 72 + 4 * unit;
             int index = 0;
-            auto* upper = window.isVisible() ? &window : &recording;
+            auto* middle = window.isVisible() ? &appearance : &recording;
+            auto* right = window.isVisible() ? &window : &appearance;
             auto* lower = window.isVisible() ? &recording : &window;
-            for (auto* section : { &about, upper, &appearance, &colors, lower, &devices })
+            for (auto* section : { &about, middle, right, &colors, lower, &devices })
             {
                 if (!section->isVisible()) continue;
                 const bool second = index >= columns;
@@ -375,7 +376,7 @@ namespace ksh::ui
             {
                 // Keep the routing column independent of the two-row grid.
                 // Extra destinations scroll inside the list, leaving Thru in reach.
-                auto column = appearance.getBounds().withBottom (top + height).withTop (appearance.getBottom());
+                auto column = right->getBounds().withBottom (top + height).withTop (right->getBottom());
                 if (linkPanel.isVisible())
                 {
                     linkPanel.setBounds (column.removeFromTop (54 + 2 * unit));

@@ -22,6 +22,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -60,6 +61,10 @@ private:
     };
     std::optional<EnvelopeDrag> envelopeDrag;
     int hoveredNode = -1;
+    WheelSteps slopeWheel;
+    juce::Point<float> slopePointer;
+    int slopeHandle = -1;
+    double slopeTime = 0;
     void paintEnvelope (juce::Graphics&);
     void editEnvelope (const juce::MouseEvent&);
     juce::Rectangle<float> spectrum;

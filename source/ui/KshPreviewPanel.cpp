@@ -989,8 +989,9 @@ namespace ksh::ui
         constexpr int glideSide = 42;
         const bool showGlide = glide.isVisible();
         // Span and Split's two slots become one wider button in the touch inspector.
-        const int inputCount = static_cast<int> (inputs.size()) + (showGlide ? 1 : 0);
-        const int gapCount = inputCount + 1; // Include the gaps before Cycle and Delete.
+        const bool earlyGlide = showGlide && !glideAfterCycle;
+        const int inputCount = static_cast<int> (inputs.size()) + (earlyGlide ? 1 : 0);
+        const int gapCount = inputCount + 1 + (showGlide && glideAfterCycle ? 1 : 0); // Include the gaps before Cycle and Delete.
         const int captionY = inspectorBounds.getCentreY() - (captionHeight + inputHeight) / 2 - 2;
         const int inputY = captionY + captionHeight;
         const int left = controls.getX() + 16;
@@ -1003,11 +1004,11 @@ namespace ksh::ui
         const int cycleSpace = cycleRight - left - static_cast<int> (inputs.size()) * inputWidth - (showGlide ? glideSide : 0);
         const int cycleWidth = juce::jlimit (0, cycle.preferredWidth (inputHeight + 8), cycleSpace - gapCount * minimumGap);
         const int gapSpace = juce::jmax (0, cycleSpace - cycleWidth);
-        const int rhythmSlot = showGlide ? 4 : 3;
+        const int rhythmSlot = earlyGlide ? 4 : 3;
         const int groupPadding = wideMode ? juce::jlimit (0, 6, (gapSpace - gapCount * minimumGap) / 2) : 0;
         const auto inputX = [&] (int index)
         {
-            const int reserved = showGlide && index > 1 ? inputWidth - glideSide : 0;
+            const int reserved = earlyGlide && index > 1 ? inputWidth - glideSide : 0;
             const int spacing = index * (gapSpace - 2 * groupPadding) / gapCount
                 + (static_cast<int> (index >= rhythmSlot) + static_cast<int> (index >= inputCount)) * groupPadding;
             return left + index * inputWidth + spacing - reserved;
@@ -1015,7 +1016,7 @@ namespace ksh::ui
         for (size_t index = 0; index < inputs.size(); ++index)
         {
             auto* control = inputs[index];
-            const int slot = static_cast<int> (index) + (showGlide && index != 0 ? 1 : 0);
+            const int slot = static_cast<int> (index) + (earlyGlide && index != 0 ? 1 : 0);
             if (touchRhythm && control == &span)
             {
                 rhythm.setBounds (inputX (slot), inputY, inputX (slot + 1) - inputX (slot) + inputWidth, inputHeight);
@@ -1027,7 +1028,8 @@ namespace ksh::ui
         }
         if (showGlide)
         {
-            const juce::Rectangle<int> slot { inputX (1), inputY, glideSide, inputHeight };
+            const int x = glideAfterCycle ? inputX (inputCount + 1) - inputWidth + cycleWidth : inputX (1);
+            const juce::Rectangle<int> slot { x, inputY, glideSide, inputHeight };
             glide.setBounds (slot.withSizeKeepingCentre (glideSide, glideSide));
             glideCaptionBounds = slot.withY (captionY).withHeight (18);
         }
@@ -1085,11 +1087,12 @@ namespace ksh::ui
         const bool mixedTypes = ccCount > 0 && !ccOnly;
         const auto lockGlide = controller.lockGlideState();
         const bool notes = !lockGlide && !ccCount && std::ranges::any_of (selected, [this] (Location p) { return controller.canSlide (p.channel); });
-        glide.setTitle (notes ? "Glide into note" : "Glide to next");
+        glide.setTitle (notes ? "Glide into note" : lockGlide ? "Glide into Mod value" : "Glide to next");
         const bool showGlide = (notes || lockGlide.has_value() || ccCount > 0) && stepInspectorVisible;
-        glide.setTooltip (notes ? "Slide into this note using the synth Glide time" : lockGlide ? "Glide to the next Mod value on this parameter" : "Glide from this CC step to the next");
-        if (glide.isVisible() != showGlide)
+        glide.setTooltip (notes ? "Slide into this note using the synth Glide time" : lockGlide ? "Glide from the previous Mod point into this value" : "Glide from this CC step to the next");
+        if (glide.isVisible() != showGlide || glideAfterCycle != notes)
         {
+            glideAfterCycle = notes;
             glide.setVisible (showGlide);
             resized();
             repaint();

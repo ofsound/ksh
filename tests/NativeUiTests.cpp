@@ -3355,7 +3355,9 @@ TEST_CASE ("Native mouse gestures respect thresholds cancellation and one-step u
 
 TEST_CASE ("Velocity edge hints require a neighboring hit and two active steps inside the loop", "[native-ui]")
 {
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     const bool leftActive = GENERATE (false, true);
     const bool rightActive = GENERATE (false, true);
     const bool loopStartsHere = GENERATE (false, true);
@@ -3420,6 +3422,7 @@ TEST_CASE ("Velocity edge hints require a neighboring hit and two active steps i
         CHECK (grid.velocityDrawingBounds().isEmpty());
         grid.mouseUp (gridEvent (grid, edge, edge, 0));
         REQUIRE_FALSE (grid.velocityDrawingBounds().isEmpty());
+        CHECK_FALSE (grid.modButtonBounds (0).isEmpty());
         grid.finishVelocityDrawing();
         CHECK (controller.cell ({ 0, 1 }) == before);
         CHECK_FALSE (controller.canUndo());
@@ -7676,6 +7679,9 @@ TEST_CASE ("Desktop settings expose MIDI destinations and independent Link switc
     CHECK_FALSE (view->midi.isVisible());
     CHECK_FALSE (view->link.isVisible());
     CHECK (view->tall.getParentComponent()->getBottom() <= view->offset.getParentComponent()->getY());
+    CHECK (view->visiblePads.getParentComponent()->getX() == view->offset.getParentComponent()->getX());
+    CHECK (view->tall.getParentComponent()->getX() == view->linkEnabled.getParentComponent()->getX());
+    CHECK (view->tall.getParentComponent()->getX() > view->visiblePads.getParentComponent()->getRight());
     for (juce::Component* control : std::array<juce::Component*, 6> { local, network, &view->midiThru, &view->linkEnabled, &view->startStop, &view->audio })
     {
         INFO (control->getTitle());
@@ -9820,7 +9826,20 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
                                 std::tuple { MelodicPatch::decaySlope, (attackX + decayX) / 2, sustainY / 2 },
                                 std::tuple { MelodicPatch::releaseSlope, (releaseStart + releaseX) / 2, (1 + sustainY) / 2 } })
     {
-        drag (plot.getRelativePoint (x, y), { 0, -15 });
+        const auto point = plot.getRelativePoint (x, y);
+        juce::MouseWheelDetails wheel {};
+        wheel.deltaY = -1;
+        view->mouseWheelMove (gridEvent (*view, point, point, 0), wheel);
+        CHECK (patch.values[slope] == 6);
+        view->mouseWheelMove (gridEvent (*view, point, point, juce::ModifierKeys::shiftModifier), wheel);
+        CHECK (patch.values[slope] == 7);
+        wheel.isInertial = true;
+        view->mouseWheelMove (gridEvent (*view, point, point, 0), wheel);
+        CHECK (patch.values[slope] == 7);
+        editor.controller.finishWheelEdit();
+        editor.controller.undo();
+        CHECK (patch == before.patch);
+        drag (point, { 0, -15 });
         CHECK (patch.values[slope] > 0);
         editor.controller.undo();
         CHECK (patch == before.patch);
@@ -10075,7 +10094,7 @@ TEST_CASE ("Sound lanes draw over empty steps and open the pencil without touchi
     for (int step = 1; step <= 5; ++step)
         CHECK (controller.cell ({ 0, step }).soundLocks[3] == 101);
     CHECK (controller.cell ({ 0, 1 }).enabled == before.enabled);
-    auto* glide = chooserButton (editor, "Glide to next");
+    auto* glide = chooserButton (editor, "Glide into Mod value");
     REQUIRE (glide);
     glide->onClick();
     for (int step = 1; step <= 5; ++step)
@@ -10791,6 +10810,11 @@ TEST_CASE ("The Glide inspector marks selected Note destinations across tracks i
     auto* glide = chooserButton (editor, "Glide into note");
     REQUIRE (glide);
     REQUIRE (glide->isVisible());
+    CycleEditor* cycle = nullptr;
+    for (auto* child : glide->getParentComponent()->getChildren())
+        if (auto* candidate = dynamic_cast<CycleEditor*> (child)) cycle = candidate;
+    REQUIRE (cycle);
+    CHECK (glide->getX() > cycle->getRight());
     glide->onClick();
     CHECK (controller.cell (first).noteGlide);
     CHECK (controller.cell (second).noteGlide);
@@ -10934,6 +10958,13 @@ TEST_CASE ("Mod picker draws hit velocity independently of sound volume", "[nati
         grid->mouseUp (gridEvent (*grid, point, point, 0));
     };
     const auto point = grid->layout.cell ({ 0, 0 }).getCentre().withY (grid->velocityDrawingBounds().getCentreY());
+    const auto sample = juce::Rectangle<int> (2, 2).withCentre (point.toInt());
+    const auto idle = grid->createComponentSnapshot (sample).getPixelAt (0, 0);
+    NativeHit flash;
+    flash.uiChannel = flash.uiSource = flash.uiSourceStep = flash.uiGeneratedStep = 1;
+    processor.getUiBridge().emitNoteHit (flash);
+    grid->updatePlayback();
+    CHECK (grid->createComponentSnapshot (sample).getPixelAt (0, 0).getPerceivedBrightness() > idle.getPerceivedBrightness());
     const auto end = point.translated (2, 6);
     grid->mouseDown (gridEvent (*grid, point, point, juce::ModifierKeys::leftButtonModifier));
     grid->mouseDrag (gridEvent (*grid, end, point, juce::ModifierKeys::leftButtonModifier, true));

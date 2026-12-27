@@ -2496,13 +2496,15 @@ TEST_CASE ("Parameter glides interpolate only the chosen lane and follow playbac
     low.soundLocks[3] = low.soundLocks[5] = 1;
     high.soundLocks[3] = 201;
     high.soundLocks[5] = 101;
-    low.soundLocks.setGlide (3, true);
+    high.soundLocks.setGlide (3, true);
     engine.setCell (0, 0, 0, low);
     engine.setCell (0, 0, 4, high);
-    REQUIRE (engine.editMelodicLocks ({ { 0, 0, 9, 1, true }, { 0, 4, 9, 201 }, { 0, 0, 16, 101, true }, { 0, 4, 16, 1 } }));
+    REQUIRE (engine.editMelodicLocks ({ { 0, 0, 9, 1 }, { 0, 4, 9, 201, true }, { 0, 0, 16, 101 }, { 0, 4, 16, 1, true } }));
     auto state = engine.makePlaybackSnapshot();
     const auto ramp = parameterRamp (state, 0, 0, 0, {});
     CHECK (ramp.at (0.5f)[3] == 26);
+    CHECK (ramp.start.glides (3));
+    CHECK_FALSE (parameterRamp (state, 0, 4, 0, {}).start.glides (3));
     CHECK (parameterRamp (state, 0, 2, 0, {}).at (0)[3] == 101);
     CHECK (parameterRamp (state, 0, 2, 0, {}).at (0)[5] == 0);
     CHECK (parameterRamp (state, 0, 5, 0, {}).at (0)[3] == 0);

@@ -542,6 +542,26 @@ TEST_CASE ("Songs and independent sound locks round trip in v1 projects", "[engi
     CHECK_FALSE (engine.deserializeForPersistence (state));
 }
 
+TEST_CASE ("Legacy outgoing Mod glides migrate once to their destinations", "[engine][locks]")
+{
+    EngineFixture fixture;
+    auto& engine = fixture.engine;
+    auto state = engine.serializeForPersistence();
+    state["soundLocks"] = { { 0, 0, 1, 3, 1, true }, { 0, 0, 4, 3, 201 }, { 0, 0, 7, 3, 50 } };
+    state["melodicLocks"] = { { 0, 0, 9, 1 }, { 0, 4, 9, 201, true } };
+    REQUIRE (engine.deserializeForPersistence (state));
+    const auto saved = engine.serializeForPersistence();
+    CHECK (saved["modGlideInto"] == true);
+    CHECK (saved["soundLocks"][0].size() == 5);
+    CHECK (saved["soundLocks"][1].at (5) == true);
+    CHECK (saved["melodicLocks"][0].at (4) == true);
+    CHECK (saved["melodicLocks"][1].size() == 4);
+    REQUIRE (engine.deserializeForPersistence (saved));
+    CHECK (engine.serializeForPersistence() == saved);
+    state["modGlideInto"] = 1;
+    CHECK_FALSE (engine.deserializeForPersistence (state));
+}
+
 TEST_CASE ("Fine dial values survive persistence and give way to Mod", "[engine][sound][fine]")
 {
     EngineFixture fixture;

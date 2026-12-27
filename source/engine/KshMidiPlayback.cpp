@@ -228,6 +228,8 @@ LockRamp parameterRamp (const PlaybackSnapshot& state, int channel, int global, 
     const int current = stepAt (0);
     if (current < 0) return ramp;
     ramp.start = locksAt (current);
+    // Stored bits mark destinations. The renderer needs bits for active segments only.
+    ramp.start.glideBits = {};
     const auto mask = state.glideLanes[src][ch];
     if (!mask) return ramp;
     // Resolve from the playback order so seeks, reversed tracks and page loops agree.
@@ -240,11 +242,11 @@ LockRamp parameterRamp (const PlaybackSnapshot& state, int channel, int global, 
         int back = 0, from = current;
         while (from >= 0 && !locksAt (from)[lane] && back < limit)
             from = stepAt (-(++back));
-        if (from < 0 || !locksAt (from).glides (lane)) continue;
+        if (from < 0 || !locksAt (from)[lane]) continue;
         int ahead = 1, to = stepAt (1);
         while (to >= 0 && !locksAt (to)[lane] && ahead < limit)
             to = stepAt (++ahead);
-        if (to < 0 || to == from || !locksAt (to)[lane]) continue;
+        if (to < 0 || to == from || !locksAt (to).glides (lane)) continue;
         const float a = locksAt (from)[lane], b = locksAt (to)[lane];
         ramp.slope[lane] = (b - a) / static_cast<float> (back + ahead);
         ramp.base[lane] = a + ramp.slope[lane] * static_cast<float> (back);

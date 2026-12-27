@@ -582,9 +582,14 @@ namespace ksh::ui
             styleMenuButton (projectButtons[i], projectIcons[i]);
         projectHeader.compactMenu = usePhoneLayout;
         styleMenuButton (recordOptions, phoneMenu::clock);
+        styleMenuButton (compactPads, phoneMenu::grid);
+        styleMenuButton (metronome, phoneMenu::metronome, "Metronome");
+        compactLink.getProperties().set ("phoneMenuSurface", usePhoneLayout);
+        for (auto& button : railSides) button.getProperties().set ("phoneMenuSurface", usePhoneLayout);
+        for (auto& button : railCounts) button.getProperties().set ("phoneMenuSurface", usePhoneLayout);
         styleMenuButton (showSwing, phoneMenu::eye, "Show swing on grid");
         styleMenuButton (dc, phoneMenu::palette, "Track colors");
-        styleMenuButton (colorPresets, phoneMenu::palette);
+        styleMenuButton (colorPresets, phoneMenu::folder, "Color presets");
         styleMenuButton (cellDisplay, phoneMenu::values, "Show values");
         styleMenuButton (trackOrder, phoneMenu::tracks);
         styleMenuButton (compactMutes, phoneMenu::grid);
@@ -595,7 +600,7 @@ namespace ksh::ui
         songMenu.getProperties().set ("icon", usePhoneLayout ? "song" : "");
         melodicButton.getProperties().set ("icon", usePhoneLayout ? "melodic" : "");
         styleMenuButton (compactAccent, phoneMenu::palette);
-        styleMenuButton (metronomeOptions, phoneMenu::metronome, "Metronome sound");
+        styleMenuButton (metronomeOptions, phoneMenu::twoNotes, "Click sound");
         styleMenuButton (midiOutput, phoneMenu::midi, "MIDI");
         midiOutput.getProperties().set ("phoneMenuTab", usePhoneLayout);
         trackZoom.getProperties().set ("phoneTrackStepper", usePhoneLayout);
@@ -839,7 +844,8 @@ namespace ksh::ui
             auto* button = new juce::TextButton (checked ? juce::String::fromUTF8 ("✓  ") + label : label);
             midiMenuItems.add (button);
             button->setTitle (label);
-            button->getProperties().set ("controlButtonFontSize", 16.0f);
+            button->getProperties().set ("controlButtonFontSize", layout.phoneTrackControls ? 14.0f : 16.0f);
+            button->getProperties().set ("phoneMenuSurface", layout.phoneTrackControls);
             button->setToggleState (checked, juce::dontSendNotification);
             button->setEnabled (enabled && midiMenuActions[i] != nullptr);
             button->onClick = [this, i]
@@ -872,7 +878,7 @@ namespace ksh::ui
             if (heading && ++headingCount > 1)
                 column = 1;
             auto& top = y[static_cast<size_t> (column)];
-            const int height = heading ? 28 : 42;
+            const int height = heading ? 28 : layout.phoneTrackControls ? 48 : 42;
             midiMenuItems[static_cast<int> (i)]->setBounds (padding + column * (columnWidth + columnGap), top, columnWidth, height);
             top += height + 6;
         }
@@ -1756,7 +1762,8 @@ namespace ksh::ui
         const int topInset = panel == Panel::project ? 14 : 44;
         auto leftControls = PhoneMenuLayout::controls (menu.left, topInset);
         auto rightControls = PhoneMenuLayout::controls (menu.right, topInset);
-        const int lineStride = std::min (58, rightControls.getHeight() / 4);
+        const int lineStride = panel == Panel::view ? std::min (56, rightControls.getHeight() / (layout.canChoosePatternLayout() ? 4 : 3))
+                                                   : std::min (58, rightControls.getHeight() / 4);
         const int buttonHeight = std::min (48, lineStride - 2);
         switch (panel)
         {
@@ -1786,11 +1793,7 @@ namespace ksh::ui
             case Panel::view:
             {
                 if (layout.standalone)
-                {
-                    auto metronomeLine = leftControls.removeFromTop (lineStride).withHeight (buttonHeight);
-                    place (metronome, metronomeLine.removeFromLeft (buttonHeight));
-                    place (metronomeOptions, metronomeLine.withTrimmedLeft (8));
-                }
+                    placeLine (leftControls.removeFromTop (lineStride).withHeight (buttonHeight), { &metronome, &metronomeOptions });
                 place (recordOptions, leftControls.removeFromTop (lineStride).withHeight (buttonHeight));
                 compactPads.setButtonText ("Show pads for visible tracks");
 
@@ -1818,9 +1821,7 @@ namespace ksh::ui
                 place (compactPads, leftControls.withHeight (buttonHeight));
                 place (trackZoom, rightControls.removeFromTop (lineStride).withHeight (buttonHeight));
                 placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &dc, &cellDisplay });
-                auto appearance = rightControls.removeFromTop (lineStride).withHeight (buttonHeight);
-                place (colorPresets, appearance.removeFromRight (112));
-                place (trackOrder, appearance.withTrimmedRight (8));
+                placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &trackOrder, &colorPresets });
                 break;
             }
             case Panel::midi:
@@ -1829,7 +1830,7 @@ namespace ksh::ui
                 if (layout.standalone && controller.processor.showLinkSettings)
                 {
                     devices.removeFromTop (8);
-                    place (compactLink, devices.removeFromTop (42).reduced (12, 0));
+                    place (compactLink, devices.removeFromTop (48).reduced (12, 0));
                 }
                 place (midiMenuViewport, devices);
                 layoutCompactMidiMenu();

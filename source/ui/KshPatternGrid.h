@@ -448,7 +448,7 @@ namespace ksh::ui
         void beginVelocityLine (VelocityEdge);
         void updateVelocityAnchorPulse (bool finished = false);
         void finishVelocityTap();
-        void beginVelocityDrawing (int channel, bool fromMod = false);
+        void beginVelocityDrawing (int channel);
         void drawVelocity (juce::Point<float>);
         void dragVelocityValues (float x, int step, int velocity);
         void clearHoverMarker();

@@ -158,7 +158,7 @@ namespace ksh::ui
         {
             static const TrackColours colours { juce::Colour (0xffdb4047), orangeAccent, juce::Colour (0xffd1a866), blueAccent,
                                                 juce::Colour (0xff52b89c), juce::Colour (0xff8cb852), juce::Colour (0xffebad24), juce::Colour (0xffa66e3b),
-                                                juce::Colour (0xffc266ab), juce::Colour (0xffed875f), juce::Colour (0xff9d8cdb), juce::Colour (0xff58abc1),
+                                                juce::Colour (0xff58abc1), juce::Colour (0xffed875f), juce::Colour (0xff9d8cdb), juce::Colour (0xffc266ab),
                                                 juce::Colour (0xff78bd78), juce::Colour (0xffade06a), juce::Colour (0xffd9bf6c), juce::Colour (0xffb78e7b) };
             return colours;
         }
@@ -796,7 +796,7 @@ namespace ksh::ui
                 const bool plain = slider != nullptr && static_cast<bool> (slider->getProperties()["phoneTrackStepper"]);
                 if (!plain)
                     controlSurface (g, bounds);
-                text (g, label.getText(), bounds, 13.0f, label.isEnabled() ? Palette::text : Palette::faint, true,
+                text (g, label.getText(), bounds, plain ? 14.0f : 13.0f, label.isEnabled() ? Palette::text : Palette::faint, true,
                       plain ? juce::Justification::centredLeft : juce::Justification::centred);
                 return;
             }
@@ -1005,7 +1005,9 @@ namespace ksh::ui
                 g.drawRoundedRectangle (r, 4, 1);
                 return;
             }
-            if (b.getProperties().contains ("phoneMenuIcon"))
+            const bool zoomButton = b.getProperties().contains ("stepper") && b.getParentComponent() != nullptr
+                && static_cast<bool> (b.getParentComponent()->getProperties()["phoneTrackStepper"]);
+            if (b.getProperties().contains ("phoneMenuIcon") || static_cast<bool> (b.getProperties()["phoneMenuSurface"]) || zoomButton)
             {
                 const bool selected = b.getToggleState();
                 const bool tab = static_cast<bool> (b.getProperties()["phoneMenuTab"]);
@@ -2001,6 +2003,23 @@ namespace ksh::ui
     {
     public:
         using juce::Slider::Slider;
+
+        void resized() override
+        {
+            juce::Slider::resized();
+            if (!static_cast<bool> (getProperties()["phoneTrackStepper"])) return;
+            // Match the two columns below, with separate touch targets for − and +.
+            auto bounds = getLocalBounds();
+            const auto label = bounds.removeFromLeft ((getWidth() - 8) / 2);
+            bounds.removeFromLeft (8);
+            const auto minus = bounds.removeFromLeft ((bounds.getWidth() - 8) / 2);
+            bounds.removeFromLeft (8);
+            for (auto* child : getChildren())
+                if (child->getProperties().contains ("stepper"))
+                    child->setBounds (static_cast<int> (child->getProperties()["stepper"]) < 0 ? minus : bounds);
+                else if (dynamic_cast<juce::Label*> (child))
+                    child->setBounds (label);
+        }
 
         void mouseDown (const juce::MouseEvent& e) override
         {

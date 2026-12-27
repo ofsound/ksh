@@ -259,7 +259,7 @@ namespace ksh::ui
         if (!glide || editing()) return;
         const auto selection = lockSelection;
         const auto lane = static_cast<size_t> (selection.lane);
-        begin ("Glide to next Mod value");
+        begin ("Glide into Mod value");
         auto edits = nlohmann::json::array();
         for (int step = 0; step < state.playback.stepCount; ++step)
         {

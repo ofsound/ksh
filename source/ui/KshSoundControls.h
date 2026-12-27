@@ -174,6 +174,14 @@ namespace ksh::ui
 
         int sampleButtonWidth() const { return std::clamp ((getWidth() - 48) / 2, 42, 58); }
 
+        // Release-only sliders post onValueChange asynchronously. Commit a kit
+        // before a pending editor refresh can restore the previous dial value.
+        std::function<void(int)> selectKit;
+        void valueChanged() override
+        {
+            if (selectKit) selectKit (juce::roundToInt (getValue()));
+        }
+
         void stepSample (int delta)
         {
             if (sampleTitle.isNotEmpty()) return;

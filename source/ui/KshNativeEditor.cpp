@@ -857,7 +857,7 @@ namespace ksh::ui
         padKit.shortCaption = "Kit";
         padKit.setTooltip ("Drag vertically or use minus and plus to choose a factory kit");
         padKit.setChangeNotificationOnlyOnRelease (true);
-        padKit.onValueChange = [this] { chooseKit (juce::roundToInt (padKit.getValue())); };
+        padKit.selectKit = [this] (int index) { chooseKit (index); };
         for (auto* button : { &previousKit, &nextKit })
         {
             const int delta = button == &previousKit ? -1 : 1;

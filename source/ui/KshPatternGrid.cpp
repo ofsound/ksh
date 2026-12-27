@@ -5,6 +5,12 @@ namespace ksh::ui
 {
     namespace
     {
+        float hitPulse (const EditorController& controller, int channel, int step, double now)
+        {
+            const double remaining = controller.sourceFlashes[static_cast<size_t> (channel)][static_cast<size_t> (step)] - now;
+            return static_cast<float> (std::clamp (remaining / EditorController::sourceFlashDurationMs, 0.0, 1.0));
+        }
+
         constexpr float velocityEdgeHitRadius = 9.0f;
         constexpr float touchVelocityEdgeHitRadius = 13.0f;
         constexpr float velocityAnchorPulseRadius = 30.0f;
@@ -2241,8 +2247,7 @@ namespace ksh::ui
                     }
                     if (c.enabled && hasSelection && !selected)
                         colour = colour.withMultipliedSaturation (0.65f).interpolatedWith (Palette::app, 0.6f);
-                    const auto remaining = controller.sourceFlashes[static_cast<size_t> (ch)][static_cast<size_t> (step)] - now;
-                    const auto pulse = muted ? 0.0f : static_cast<float> (juce::jlimit (0.0, 1.0, remaining / EditorController::sourceFlashDurationMs));
+                    const float pulse = muted ? 0.0f : hitPulse (controller, ch, step, now);
                     if (drawHits)
                         paintHit (c, r, colour, displayedSpan (pos), pulse, slot.getX(), channel.controller);
                     else
@@ -2481,7 +2486,7 @@ namespace ksh::ui
                 else
                 {
                     if (hasActiveGesture()) return;
-                    if (id == 21) beginVelocityDrawing (ch, true);
+                    if (id == 21) beginVelocityDrawing (ch);
                     else openSoundDrawing (ch, id);
                     return;
                 }
@@ -2521,8 +2526,7 @@ namespace ksh::ui
             if (!layout.stepVisible (step)) continue;
             const auto& cell = controller.cell ({ ch, step });
             const auto box = area.withX (layout.cell ({ ch, step }).getX()).withWidth (layout.cellWidth()).reduced (1, 2);
-            const double remaining = controller.sourceFlashes[static_cast<size_t> (ch)][static_cast<size_t> (step)] - now;
-            const auto pulse = static_cast<float> (std::clamp (remaining / EditorController::sourceFlashDurationMs, 0.0, 1.0));
+            const float pulse = hitPulse (controller, ch, step, now);
             g.setColour (colour.withAlpha ((cell.enabled ? 0.21f : 0.07f) + 0.55f * pulse));
             g.fillRoundedRectangle (box, 3);
             if (cell.enabled)
@@ -2565,9 +2569,10 @@ namespace ksh::ui
             const float fraction = static_cast<float> (std::min (lane.high - lane.low, code - 1)) / static_cast<float> (lane.high - lane.low);
             return juce::Point<float> { layout.cell ({ ch, step }).getX() + 1, area.getBottom() - 5 - fraction * (area.getHeight() - 7) };
         };
-        const bool reverse = !synth && state.sourceSettings[static_cast<size_t> (controller.source())].playbackModes[static_cast<size_t> (ch)] == PlaybackMode::reverse;
-        const int direction = reverse ? -1 : 1;
         const auto& settings = state.sourceSettings[static_cast<size_t> (controller.source())];
+        const auto mode = settings.playbackModes[static_cast<size_t> (ch)];
+        // The flag belongs to the destination. Trace back to its previous point.
+        const int direction = !synth && (mode == PlaybackMode::reverse || mode == PlaybackMode::reverse_ping_pong) ? 1 : -1;
         const auto lockAt = [&] (int step) -> SoundLocks
         {
             return synth ? settings.melodicLocks[static_cast<size_t> (step)] : controller.cell ({ ch, step }).soundLocks;
@@ -2587,8 +2592,8 @@ namespace ksh::ui
             g.fillEllipse (start.x - 2, start.y - 2, 5, 5);
             for (int d = 1; d < range.loopLength; ++d)
             {
-                const int next = range.loopStart + wrap (step + direction * d - range.loopStart, range.loopLength);
-                if (const auto code = lockAt (next)[laneIndex])
+                const int previous = range.loopStart + wrap (step + direction * d - range.loopStart, range.loopLength);
+                if (const auto code = lockAt (previous)[laneIndex])
                 {
                     const auto end = point (step + direction * d, code);
                     const auto left = layout.cell ({ ch, range.loopStart }).getX();
@@ -2596,7 +2601,7 @@ namespace ksh::ui
                     juce::Graphics::ScopedSaveState segment (g);
                     g.reduceClipRegion (area.withX (left).withWidth (width).getSmallestIntegerContainer());
                     g.drawLine ({ start, end }, 2);
-                    if (next != step + direction * d)
+                    if (previous != step + direction * d)
                         g.drawLine ({ start.translated (-direction * width, 0), end.translated (-direction * width, 0) }, 2);
                     break;
                 }
@@ -2646,7 +2651,7 @@ namespace ksh::ui
                 ++distance;
             const int to = step + dir * distance;
             const int next = loop.loopStart + wrap (to - loop.loopStart, loop.loopLength);
-            const bool ramp = locks.glides (index) && next != step;
+            const bool ramp = next != step && locksAt (next).glides (index);
             for (int copy = 0; copy <= (to != next ? 1 : 0); ++copy)
             {
                 const int start = step - copy * dir * loop.loopLength;
@@ -3006,7 +3011,7 @@ namespace ksh::ui
                 const auto hint = modModeBounds (false).withLeft (track.getX()).withRight (modModeBounds (false).getX() - 10);
                 if (hint.getWidth() > 220)
                     text (g, juce::String::fromUTF8 (layout.touchTracks || layout.compactOnPhone
-                              ? "Hold for Glide   ·   Double-tap to remove" : "Right-click for Glide   ·   Double-click to remove"),
+                              ? "Hold to glide into point   ·   Double-tap to remove" : "Right-click to glide into point   ·   Double-click to remove"),
                           hint, layout.compact ? 12 : 14, Palette::muted, true, juce::Justification::centredLeft);
             }
             const bool soloed = controller.soloedChannels().test (static_cast<size_t> (anchor.channel));
@@ -3056,9 +3061,11 @@ namespace ksh::ui
             g.setColour (Palette::text.withAlpha (division == 4 ? 0.35f : 0.12f));
             g.fillRect (track.getX(), y, track.getWidth(), scale);
         }
+        const auto now = juce::Time::getMillisecondCounterHiRes();
         for (int step = loop.loopStart; step < last; ++step)
         {
             const Location location { anchor.channel, step };
+            const float pulse = hitPulse (controller, anchor.channel, step, now);
             const auto& cell = controller.cell (location);
             if (!cell.enabled)
                 continue;
@@ -3073,10 +3080,10 @@ namespace ksh::ui
                 const float fraction = cc ? static_cast<float> (value) / 127.0f : static_cast<float> (value - 1) / 126.0f;
                 const float barHeight = juce::jmax (2 * scale, track.getHeight() * fraction);
                 segment = segment.reduced (juce::jmin (segment.getWidth() * 0.1f, 2 * scale), 0);
-                g.setColour (accent.withAlpha (0.14f));
+                g.setColour (accent.withAlpha (0.14f + 0.55f * pulse));
                 g.fillRoundedRectangle (segment, 3 * scale);
                 const auto bar = segment.withTop (segment.getBottom() - barHeight);
-                g.setColour (accent);
+                g.setColour (accent.interpolatedWith (juce::Colours::white, pulse));
                 g.fillRoundedRectangle (bar, juce::jmin (3 * scale, barHeight / 2));
                 if (showValues && segment.getWidth() >= 23 * scale)
                 {
@@ -3633,7 +3640,7 @@ namespace ksh::ui
                     if (!modVelocity)
                     {
                         finishVelocityDrawing();
-                        beginVelocityDrawing (ch, true);
+                        beginVelocityDrawing (ch);
                     }
                     return;
                 }
@@ -4169,9 +4176,10 @@ namespace ksh::ui
         }
     }
 
-    void PatternGrid::beginVelocityDrawing (int channel, bool fromMod)
+    void PatternGrid::beginVelocityDrawing (int channel)
     {
-        modVelocity = fromMod;
+        const auto index = static_cast<size_t> (channel);
+        modVelocity = !lockLanes[index] && (controller.state.playback.channels[index].sound.enabled || hasMelodicMod (channel));
         modSteps = false;
         modPress.reset();
         eraseLocks = false;
