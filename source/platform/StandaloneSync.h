@@ -11,6 +11,7 @@ namespace ksh
         {
             bool enabled, startStop;
             size_t peers;
+            bool localNetworkDenied = false;
             bool operator== (const Status&) const = default;
         };
         virtual ~LinkControls() = default;

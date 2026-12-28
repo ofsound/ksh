@@ -8,6 +8,7 @@ KSH by ofsound is a MIDI step sequencer for macOS, iPad, and iPhone. It runs sta
 - New standalone and audio plug-in projects start with 16 tracks. The first eight are Kick, Snare, Hat and five FX sounds. Tracks 9–16 play C minor pentatonic from C3 through F4. The default order puts Kick at the bottom. Saved track order and display preferences still apply. Turning off **Show 16 Tracks** preserves the extra tracks and their playback.
 - Use **Generate** to build a drum pattern or **Jam** in standalone to capture one from pads, the computer keyboard, or incoming MIDI.
 - In Select mode, **Shift**-drag selected steps to duplicate them. Hold **Option** and drag one selected step vertically to adjust Chance across the selection. Release Option to return to Select.
+- In iPhone portrait, hold a step to inspect it. Use **Roll / Triplet** to reveal shortcuts. Tap cycle numbers to extend or toggle the pattern and double-tap to reset it. Tap the selected step or **Grid** to close the inspector.
 - Drag **Settings → Recording → Quantize** from 0% to 100%. On iPhone in portrait, drag Quantize in the menu. **Recording Offset** adjusts timing in milliseconds.
 - Applying an **All Tracks** scale preset switches Sound tracks to the preset’s MIDI outputs. The sound patches remain available when you switch back.
 - To change just a range, hold **Shift** or **Select** and drag vertically across the note or module buttons in the full grid. Check the highlighted track numbers in the scale inspector. Presets start at the first selected track and transpose stays within the range. Click outside or press Escape to clear it.
@@ -91,7 +92,9 @@ The Debug standalone bundle is at `Builds/KSH_artefacts/Debug/Standalone/KSH.app
 
 ### Ableton Link
 
-Link shares tempo and beat phase in standalone. In the full editor, open **Link** in the footer. On iPhone, use **Menu → Settings**.
+Link shares tempo and beat phase in standalone. On Mac, open **Settings → Ableton Link**. In iPhone portrait use **Menu → Ableton Link**. For transport control enable **Start/Stop Sync** on each participant and press Play after they connect. Starts line up to the four-beat boundary. Loading a project stops KSH locally without stopping peers.
+
+If Live on this Mac connects but other devices do not, check **System Settings → Privacy & Security → Local Network → KSH**. Local development builds can have separate entries. For stable network permissions across Ninja builds configure `-DKSH_MAC_LINK_SIGN_IDENTITY="Apple Development: …"` with your signing identity. The default signs the completed bundle ad hoc.
 
 - For macOS builds, point `KSH_ABLETON_LINK_SOURCE_DIR` at the Ableton Link C++ SDK checkout with its Asio submodule.
 - For iOS builds, point `KSH_LINKKIT_SDK_DIR` at the extracted LinkKit SDK. The app’s provisioning profile needs Apple’s multicast networking entitlement, and peer discovery requires Local Network access.

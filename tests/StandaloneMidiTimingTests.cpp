@@ -1,9 +1,25 @@
 #include <PluginProcessor.h>
 #include "../standalone/StandaloneMidiClock.h"
+#include "../standalone/LinkTransport.h"
 #include "../standalone/StandaloneMidiRouting.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
+
+TEST_CASE ("Link distinguishes transport commands from a stale playing flag", "[standalone-link]")
+{
+    ksh::LinkTransport tracker;
+    CHECK_FALSE (tracker.observe (true, true, true, 10));
+    CHECK_FALSE (tracker.observe (false, true, true, 10));
+    CHECK (tracker.observe (false, true, false, 20));
+    CHECK (tracker.observe (false, true, true, 30));
+    CHECK (tracker.observe (false, true, true, 40));
+    tracker.remember (false, 50);
+    CHECK_FALSE (tracker.observe (false, true, false, 50));
+    CHECK_FALSE (tracker.observe (false, false, true, 60));
+    CHECK_FALSE (tracker.observe (false, true, true, 60));
+    CHECK (tracker.observe (false, true, false, 70));
+}
 
 TEST_CASE ("Standalone relaunch restores the session without starting playback", "[standalone-midi][transport]")
 {

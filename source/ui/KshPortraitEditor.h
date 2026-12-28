@@ -35,7 +35,7 @@ private:
         step, presets, preset, beat, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
         sample, sound, synth, synthPower, factoryPreset, xy, scaleMenu, audition, note, kit,
         append, block, songPower, earlier, later, duration, remove, scroll,
-        project, quantize, length, swing, humanize, rate, values, follow
+        project, linkSettings, quantize, length, swing, humanize, rate, values, follow
     };
     struct Target
     {

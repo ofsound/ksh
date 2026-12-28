@@ -186,6 +186,9 @@ void MelodicSynth::tune (Voice& voice, bool start)
     for (size_t i = 4; i < gains.size(); ++i)
     {
         auto& mode = voice.modes[i];
+        // No sub tuning during an ordinary glide. Finish a previous fade first.
+        if (blend <= 0 && (start || (!mode.gain.isSmoothing() && mode.gain.getCurrentValue() == 0.0f)))
+            continue;
         const double hz = fundamental * (i == 4 ? 0.5 : 0.25);
         const double omega = juce::MathConstants<double>::twoPi * hz / rate;
         const double radius = std::exp (-omega / (2 * q));
@@ -506,9 +509,15 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
             return;
         std::array<Voice*, polyphony> playing;
         size_t count = 0;
+        size_t modeCount = patch.precise (P::tilt) < 20 ? 6 : 4;
         for (auto& voice : voices)
             if (voice.envelope.isActive())
+            {
                 playing[count++] = &voice;
+                // Include sub-octaves until the fade out has finished.
+                if (voice.modes[4].gain.isSmoothing() || voice.modes[5].gain.isSmoothing())
+                    modeCount = 6;
+            }
         const auto frames = end - position;
         if (count == 0 && effectTail.remaining == 0)
         {
@@ -548,7 +557,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                 // A little sustained energy lets positive Motion speak after a hard hit.
                 const float upperFeed = feed + 0.24f * std::max (0.0f, movement) * (1 - feed);
                 voice.burst *= burstDecay;
-                for (size_t partial = 0; partial < voice.modes.size(); ++partial)
+                for (size_t partial = 0; partial < modeCount; ++partial)
                 {
                     auto& mode = voice.modes[partial];
                     const bool subMode = partial >= 4;

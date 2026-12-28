@@ -2090,13 +2090,15 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         tap (138, 755);
         REQUIRE (controller.cell ({ 0, 0 }).cycle == 4);
         CHECK (controller.cell ({ 0, 0 }).cycleMask == 5);
-        tap (280, 590);
+        tap (375, 650);
         capture ("portrait-presets");
-        tap (210, 650);
+        tap (375, 650); // Close in place.
+        tap (375, 650);
+        tap (170, 610);
         CHECK (controller.cell ({ 0, 0 }).roll == 3);
         CHECK (controller.cell ({ 0, 0 }).span == ui::rhythmPresets[1].span (controller.state.playback.beatsPerStep));
-        tap (280, 590);
-        tap (350, 730);
+        tap (375, 650);
+        tap (280, 698);
         CHECK (controller.cell ({ 0, 0 }).roll == 4);
         CHECK (controller.cell ({ 0, 0 }).span == 1);
         CHECK (controller.cell ({ 0, 0 }).cycleMask == 5);

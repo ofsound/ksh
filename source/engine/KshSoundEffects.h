@@ -170,7 +170,9 @@ public:
     }
     void reset()
     {
-        verb.reset();
+        // A bypassed unit has already cleared its buffers. Avoid clearing
+        // every comb and all-pass line again when a dry strip goes idle.
+        if (active >= 0) verb.reset();
         cursor = 0;
         active = -1;
     }

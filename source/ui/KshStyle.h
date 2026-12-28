@@ -158,8 +158,8 @@ namespace ksh::ui
         {
             static const TrackColours colours { juce::Colour (0xffdb4047), orangeAccent, juce::Colour (0xffd1a866), blueAccent,
                                                 juce::Colour (0xff52b89c), juce::Colour (0xff8cb852), juce::Colour (0xffebad24), juce::Colour (0xffa66e3b),
-                                                juce::Colour (0xff58abc1), juce::Colour (0xffed875f), juce::Colour (0xff9d8cdb), juce::Colour (0xffc266ab),
-                                                juce::Colour (0xff78bd78), juce::Colour (0xffade06a), juce::Colour (0xffd9bf6c), juce::Colour (0xffb78e7b) };
+                                                juce::Colour (0xff659aeb), juce::Colour (0xff52b7ce), juce::Colour (0xff45c0a0), juce::Colour (0xff76c376),
+                                                juce::Colour (0xffb2c65b), juce::Colour (0xffe2be53), juce::Colour (0xffef9658), juce::Colour (0xffeb6873) };
             return colours;
         }
         static const TrackColours& trackColours() { return editableTrackColours(); }

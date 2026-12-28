@@ -47,7 +47,17 @@ function(ksh_configure_standalone_link target)
             message(FATAL_ERROR "An Ableton Link checkout is required at KSH_ABLETON_LINK_SOURCE_DIR")
         endif()
         include("${KSH_ABLETON_LINK_SOURCE_DIR}/AbletonLinkConfig.cmake")
-        target_link_libraries(${target} PRIVATE Ableton::Link)
+        # Ninja's linker signature omits Info.plist and identifies the executable
+        # as KSH. Sign the finished app with its bundle ID and privacy metadata.
+        # Use an Apple Development identity for stable Local Network consent.
+        if (CMAKE_GENERATOR MATCHES "Ninja" AND NOT KSH_MACOS_TESTFLIGHT)
+            set(KSH_MAC_LINK_SIGN_IDENTITY "-" CACHE STRING "Mac development signing identity for the Link standalone")
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND /usr/bin/codesign --force --sign "${KSH_MAC_LINK_SIGN_IDENTITY}"
+                        --timestamp=none "$<TARGET_BUNDLE_DIR:${target}>"
+                VERBATIM)
+        endif()
+        target_link_libraries(${target} PRIVATE Ableton::Link "-framework Network")
         target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/standalone/StandaloneIOSMidi.mm")
         get_target_property(plist ${target} MACOSX_BUNDLE_INFO_PLIST)
         execute_process(COMMAND /usr/libexec/PlistBuddy -c

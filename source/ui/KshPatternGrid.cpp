@@ -3288,11 +3288,13 @@ namespace ksh::ui
     {
         const auto now = juce::Time::getMillisecondCounterHiRes();
         for (int ch = 0; ch < layout.channels; ++ch)
+        {
+            if (!layout.channelVisible (ch)) continue;
             for (int s = 0; s < layout.steps; ++s)
             {
                 const bool flash = controller.sourceFlashes[static_cast<size_t> (ch)][static_cast<size_t> (s)] > now;
                 auto& last = lastFlash[static_cast<size_t> (ch)][static_cast<size_t> (s)];
-                if ((flash || last) && layout.channelVisible (ch))
+                if (flash || last)
                 {
                     auto dirty = cellPaintBounds ({ ch, s });
                     if (drag == Drag::velocityDraw && anchor.channel == ch)
@@ -3301,6 +3303,7 @@ namespace ksh::ui
                 }
                 last = flash;
             }
+        }
         if (previousStep != controller.playingStep)
         {
             previousStep = controller.playingStep;

@@ -369,7 +369,8 @@ namespace ksh::ui
                     linkEnabled.setToggleState (state.enabled, juce::dontSendNotification);
                     startStop.setEnabled (state.enabled);
                     startStop.setToggleState (state.enabled && state.startStop, juce::dontSendNotification);
-                    linkStatus = !state.enabled ? "Off" : state.peers == 0 ? "On · No peers"
+                    linkStatus = !state.enabled ? "Off" : state.localNetworkDenied ? "LAN access denied"
+                        : state.peers == 0 ? "No peers"
                         : juce::String (state.peers) + (state.peers == 1 ? " peer connected" : " peers connected");
                     linkPanel.repaint();
                 }

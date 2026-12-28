@@ -7738,6 +7738,12 @@ TEST_CASE ("Desktop settings expose MIDI destinations and independent Link switc
     CHECK_FALSE (link.current.startStop);
     view->startStop.onClick();
     CHECK (link.current.startStop);
+    link.current.peers = 1;
+    link.current.localNetworkDenied = true;
+    view->syncRouting (processor);
+    capture ("routing-denied.png");
+    CHECK (view->startStop.getToggleState());
+    link.current.localNetworkDenied = false;
     link.current.peers = 2;
     view->syncRouting (processor);
     capture ("routing-connected.png");

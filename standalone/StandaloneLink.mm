@@ -1,4 +1,5 @@
 #include "StandaloneLink.h"
+#include "LinkTransport.h"
 #include "StandaloneMidiClock.h"
 #include <mach/mach_time.h>
 
@@ -8,6 +9,7 @@
  #include <ABLLinkSettingsViewController.h>
 #else
  #include <ableton/Link.hpp>
+ #import <Network/Network.h>
 #endif
 
 namespace ksh
@@ -38,6 +40,7 @@ namespace
         void commit (ABLLinkSessionStateRef state) { ABLLinkCommitAudioSessionState (link, state); }
         auto appState() const { return ABLLinkCaptureAppSessionState (link); }
         static double tempo (ABLLinkSessionStateRef state) { return ABLLinkGetTempo (state); }
+        static auto transportTime (ABLLinkSessionStateRef state) { return static_cast<std::int64_t> (ABLLinkTimeForIsPlaying (state)); }
         static bool playing (ABLLinkSessionStateRef state) { return ABLLinkIsPlaying (state); }
         static void setTempo (ABLLinkSessionStateRef state, double bpm, uint64_t time) { ABLLinkSetTempo (state, bpm, time); }
         static void setPlaying (ABLLinkSessionStateRef state, bool shouldPlay, uint64_t time) { ABLLinkSetIsPlaying (state, shouldPlay, time); }
@@ -66,6 +69,7 @@ namespace
         void commit (ableton::Link::SessionState state) { link.commitAudioSessionState (state); }
         auto appState() const { return link.captureAppSessionState(); }
         static double tempo (const ableton::Link::SessionState& state) { return state.tempo(); }
+        static auto transportTime (const ableton::Link::SessionState& state) { return state.timeForIsPlaying().count(); }
         static bool playing (const ableton::Link::SessionState& state) { return state.isPlaying(); }
         static void setTempo (ableton::Link::SessionState& state, double bpm, std::chrono::microseconds time) { state.setTempo (bpm, time); }
         static void setPlaying (ableton::Link::SessionState& state, bool shouldPlay, std::chrono::microseconds time) { state.setIsPlaying (shouldPlay, time); }
@@ -93,7 +97,7 @@ namespace
             if (settings != nullptr)
             {
                 session.link.enableStartStopSync (settings->getBoolValue ("linkStartStopSync"));
-                session.link.enable (settings->getBoolValue ("linkEnabled"));
+                enableLink (settings->getBoolValue ("linkEnabled"));
             }
            #endif
         }
@@ -105,6 +109,8 @@ namespace
                 [settingsView dismissViewControllerAnimated:NO completion:nil];
             settingsView = nil;
             session.setActive (false);
+           #else
+            if (discoveryPath) nw_connection_cancel (discoveryPath);
            #endif
         }
 
@@ -189,8 +195,7 @@ namespace
             const bool sharedPlaying = Session::playing (state);
             // Joining the session or opting into Start/Stop must never replay
             // an old peer transport command.
-            const bool remoteChange = !joining && syncTransport && wasTransportSynced && sharedPlaying != lastSharedPlaying;
-            wasTransportSynced = syncTransport;
+            const bool remoteChange = transport.observe (joining, syncTransport, sharedPlaying, Session::transportTime (state));
             if (joining)
             {
                 wantsPlayback = localPlaying;
@@ -207,12 +212,16 @@ namespace
             if (requestedPlay != 0)
             {
                 const bool shouldPlay = requestedPlay > 0;
+                const bool publish = std::abs (requestedPlay) == 2;
+                if (publish)
+                    Session::setPlaying (state, shouldPlay, time);
                 if (shouldPlay != wantsPlayback)
                 {
-                    if (std::abs (requestedPlay) == 2)
-                        Session::setPlaying (state, shouldPlay, time);
                     if (shouldPlay)
-                        Session::requestLaunch (state, time);
+                    {
+                        if (publish) Session::requestSharedLaunch (state);
+                        else Session::requestLaunch (state, time);
+                    }
                     wantsPlayback = shouldPlay;
                     launched = false;
                 }
@@ -224,7 +233,7 @@ namespace
                 if (wantsPlayback)
                     Session::requestSharedLaunch (state);
             }
-            lastSharedPlaying = Session::playing (state);
+            transport.remember (Session::playing (state), Session::transportTime (state));
             if (joining || requestedTempo > 0.0 || requestedPlay != 0 || (remoteChange && wantsPlayback))
                 session.commit (state);
 
@@ -264,12 +273,38 @@ namespace
        #if !JUCE_IOS
         Status status() const override
         {
-            return { session.enabled(), session.syncsTransport(), session.peers() };
+            bool denied = false;
+            if (@available (macOS 15.0, *))
+                if (discoveryPath)
+                    if (auto path = nw_connection_copy_current_path (discoveryPath))
+                        denied = nw_path_get_status (path) == nw_path_status_unsatisfied
+                              && nw_path_get_unsatisfied_reason (path) == nw_path_unsatisfied_reason_local_network_denied;
+            return { session.enabled(), session.syncsTransport(), session.peers(), denied };
         }
 
         void enableLink (bool enabled) override
         {
             session.link.enable (enabled);
+            // Link reports a peer count even when only loopback works. Ask
+            // Network.framework about the discovery route without sending
+            // packets or joining a second multicast group.
+            if (@available (macOS 15.0, *))
+            {
+                if (discoveryPath) nw_connection_cancel (discoveryPath);
+                discoveryPath = nullptr;
+                if (enabled)
+                {
+                    auto endpoint = nw_endpoint_create_host ("224.76.78.75", "20808");
+                    auto parameters = nw_parameters_create_secure_udp (NW_PARAMETERS_DISABLE_PROTOCOL,
+                                                                NW_PARAMETERS_DEFAULT_CONFIGURATION);
+                    discoveryPath = nw_connection_create (endpoint, parameters);
+                    if (discoveryPath)
+                    {
+                        nw_connection_set_queue (discoveryPath, dispatch_get_main_queue());
+                        nw_connection_start (discoveryPath);
+                    }
+                }
+            }
             if (settings != nullptr)
                 settings->setValue ("linkEnabled", enabled);
         }
@@ -282,6 +317,7 @@ namespace
         }
 
     private:
+        nw_connection_t discoveryPath = nullptr;
         juce::PropertySet* settings;
        #else
         void openSettings (juce::Component& target) override
@@ -319,8 +355,7 @@ namespace
         juce::uint64 nextBlockNs = 0;
         double lastLocalTempo = 0.0;
         bool wasEnabled = false;
-        bool wasTransportSynced = false;
-        bool lastSharedPlaying = false;
+        LinkTransport transport;
         bool wantsPlayback = false;
         bool launched = false;
     };

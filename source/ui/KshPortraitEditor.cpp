@@ -495,7 +495,7 @@ void PortraitEditor::grid (Canvas& v, Rect area)
     }
     const bool narrow = area.getWidth() < 336;
     const float cycleHeight = narrow ? 84.0f : 44.0f;
-    const float reserve = inspected >= 0 ? 112 + cycleHeight : 111;
+    const float reserve = inspected >= 0 ? 88 + cycleHeight : 111;
     const float side = std::min (area.getWidth(), area.getHeight() - reserve);
     auto square = area.removeFromTop (side).withSizeKeepingCentre (side, side);
     for (int i = 0; i < 16; ++i)
@@ -539,16 +539,16 @@ void PortraitEditor::grid (Canvas& v, Rect area)
             v.fill (r, P::white.withAlpha (0.32f), 12);
         if (selected || c.playingStep == loc.step + 1) v.ring (r, P::white);
     }
-    auto bar = area.removeFromTop (44);
-    if (count > 16)
-        v.button (bar.removeFromLeft (78), { Action::page, 16 }, String (firstStep + 1) + " - " + String (std::min (firstStep + 16, count)));
     if (inspected >= 0)
     {
         const Location loc { track, inspected };
         const auto& cell = c.cell (loc);
-        v.button (bar.removeFromRight (72), { Action::done }, "Done", true, ink);
-        v.button (bar.removeFromRight (std::min (126.0f, bar.getWidth() - 50)), { Action::presets }, "Roll / Triplet", presetsOpen, ink);
-        v.label (bar, "Step " + String (inspected + 1), 16);
+        const auto beats = area.removeFromBottom (cycleHeight);
+        const auto toggle = area.removeFromRight (area.getWidth() / 5);
+        v.button (toggle, { Action::presets }, "", presetsOpen, ink);
+        const auto labelInk = presetsOpen ? ink.contrasting() : P::text;
+        v.label (toggle.translated (0, -10), "Roll /", 15, labelInk);
+        v.label (toggle.translated (0, 10), "Triplet", 15, labelInk);
         if (presetsOpen)
         {
             for (size_t i = 0; i < rhythmPresets.size(); ++i)
@@ -557,12 +557,15 @@ void PortraitEditor::grid (Canvas& v, Rect area)
                 const int span = preset.span (p.beatsPerStep);
                 const int index = static_cast<int> (i);
                 const bool fits = c.canFitSpan (loc, span);
-                v.button (tile (area, index % 3, 3, index / 3, 2), fits ? Target { Action::preset, index } : Target {},
-                          preset.label, fits && cell.span == span && cell.roll == preset.split, ink);
+                const auto option = tile (area, index % 3, 3, index / 3, 2);
+                const bool active = fits && cell.span == span && cell.roll == preset.split;
+                v.button (option, fits ? Target { Action::preset, index } : Target {}, "", active, ink);
+                const auto optionInk = active ? ink.contrasting() : fits ? P::text : P::faint;
+                const String label (preset.label);
+                v.label (option.translated (0, -9), label.upToFirstOccurrenceOf (" ", false, false), 15, optionInk);
+                v.label (option.translated (0, 9), label.fromFirstOccurrenceOf (" ", false, false), 15, optionInk);
             }
-            return;
         }
-        const auto beats = area.removeFromBottom (cycleHeight);
         for (int i = 0; i < 8; ++i)
         {
             const auto r = narrow ? tile (beats, i % 4, 4, i / 4, 2) : tile (beats, i, 8);
@@ -574,19 +577,23 @@ void PortraitEditor::grid (Canvas& v, Rect area)
                 && c.sourceCycleSteps[static_cast<size_t> (track)][static_cast<size_t> (inspected)] == i + 1)
                 v.ring (r.reduced (2), P::white);
         }
-        const std::array titles { cc ? "CC" : "Vel", "Prob", "Span", "Split", "Cycle" };
-        const std::array data { cellValue (cell, Layer::velocity, cc), cell.probability, cell.span, cell.roll, cell.cycle };
+        if (presetsOpen) return;
+        const std::array titles { cc ? "CC" : "Vel", "Prob", "Span", "Split" };
+        const std::array data { cellValue (cell, Layer::velocity, cc), cell.probability, cell.span, cell.roll };
         int span = 1;
         while (span < count - inspected && c.canFitSpan (loc, span + 1)) ++span;
-        const std::array limits { 127, 100, span, Constants::maxRoll, 8 };
+        const std::array limits { 127, 100, span, Constants::maxRoll };
         for (size_t i = 0; i < data.size(); ++i)
         {
             const int index = static_cast<int> (i);
-            const String value = i == 4 && data[i] == 1 ? String ("All") : String (data[i]) + (i == 1 ? "%" : i == 4 ? "x" : "");
-            v.fader (tile (area, index, 5), { Action::parameter, index, data[i], i == 1 || (i == 0 && cc) ? 0 : 1, limits[i] }, titles[i], value, ink);
+            const String value = String (data[i]) + (i == 1 ? "%" : "");
+            v.fader (tile (area, index, 4), { Action::parameter, index, data[i], i == 1 || (i == 0 && cc) ? 0 : 1, limits[i] }, titles[i], value, ink);
         }
         return;
     }
+    auto bar = area.removeFromTop (44);
+    if (count > 16)
+        v.button (bar.removeFromLeft (78), { Action::page, 16 }, String (firstStep + 1) + " - " + String (std::min (firstStep + 16, count)));
     v.button (bar.removeFromRight (94), { Action::overview }, "Overview");
     const auto mix = c.trackMix();
     v.button (bar.removeFromLeft (58), { Action::mute }, "Mute", mix.muted[static_cast<size_t> (track)], ink);
@@ -946,7 +953,10 @@ ValueControl& PortraitEditor::humanizeControl (int index)
 void PortraitEditor::options (Canvas& v, Rect area)
 {
     auto& processor = c.processor;
-    v.label (area.removeFromTop (42), host.projectTitle() + (processor.isDocumentModified() ? " *" : ""), 19);
+    auto title = area.removeFromTop (42);
+    if (processor.showLinkSettings)
+        v.button (title.removeFromRight (110), { Action::linkSettings }, "Ableton Link");
+    v.label (title, host.projectTitle() + (processor.isDocumentModified() ? " *" : ""), 19);
     auto projects = area.removeFromTop (50);
     constexpr std::array names { "New", "Load", "Save", "Save As" };
     for (int i = 0; i < 4; ++i)
@@ -1171,11 +1181,6 @@ void PortraitEditor::adjust (Target t, int value)
             next.span = value;
         }
         if (field == 3) next.roll = value;
-        if (field == 4 && before.cycle != value)
-        {
-            next.cycle = value;
-            next.cycleMask = normalizeCycleMask (before.cycleMask, value);
-        }
         next.enabled = true;
         touch->expected = next;
         c.editCell (loc, next);
@@ -1310,6 +1315,8 @@ void PortraitEditor::tap (Target t)
     {
         case Action::menu: settings = !settings; break;
         case Action::tab:
+            if (!settings && page == Page::grid && t.index == static_cast<int> (Page::grid))
+                inspected = -1;
             settings = false;
             page = host.jamTarget ? Page::play : static_cast<Page> (t.index);
             break;
@@ -1325,6 +1332,9 @@ void PortraitEditor::tap (Target t)
         case Action::fixed: prefs.setValue ("portraitFixed", fixed = !fixed); break;
         case Action::values: prefs.setValue ("portraitValues", values = !values); break;
         case Action::follow: prefs.setValue ("portraitFollow", follow = !follow); break;
+        case Action::linkSettings:
+            if (processor.showLinkSettings) processor.showLinkSettings (*this);
+            break;
         case Action::quantize: break;
         case Action::project: settings = false; if (host.projectAction) host.projectAction (t.index); break;
         case Action::pattern: c.selectSource (t.index); break;
@@ -1383,6 +1393,11 @@ void PortraitEditor::tap (Target t)
         case Action::step:
         {
             const Location loc { t.index / Constants::maxSteps, t.index % Constants::maxSteps };
+            if (!overview && inspected == loc.step)
+            {
+                inspected = -1;
+                break;
+            }
             c.begin ("Toggle step");
             auto cell = c.cell (loc);
             cell.enabled = !cell.enabled;
