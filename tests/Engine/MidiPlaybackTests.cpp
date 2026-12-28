@@ -1376,7 +1376,7 @@ namespace
 {
 struct LoopRunEvents
 {
-    int kicks = 0;
+    std::vector<int> kickSamples;
     int snares = 0;
 };
 
@@ -1387,27 +1387,25 @@ LoopRunEvents runHostLoop (const PlaybackSnapshot& snapshot, const HostLoopRange
     MidiPlaybackRunner runner;
     runner.prepare (48000.0);
     constexpr int blockSize = 700;
-    const double beatsPerBlock = static_cast<double> (blockSize) / 24000.0;
-    const double loopLength = loopEnd;
+    const int loopSamples = juce::roundToInt (loopEnd * 24000.0);
     LoopRunEvents events;
-    double position = 0.0;
-
-    while (position < loopLength * passes)
+    // Keep internal wraps unsplit. End the last callback exactly at the
+    // requested duration, otherwise it includes the next pass's downbeat.
+    for (int sample = 0; sample < loopSamples * passes; sample += blockSize)
     {
         juce::MidiBuffer midi;
-        runner.processBlock (snapshot, std::fmod (position, loopLength), 120.0, true, blockSize, midi, {}, reportedLoop);
+        const int count = std::min (blockSize, loopSamples * passes - sample);
+        runner.processBlock (snapshot, (sample % loopSamples) / 24000.0, 120.0, true, count, midi, {}, reportedLoop);
 
         for (const auto metadata : midi)
         {
             const auto message = metadata.getMessage();
 
             if (message.isNoteOn() && message.getNoteNumber() == 36)
-                ++events.kicks;
+                events.kickSamples.push_back (sample + metadata.samplePosition);
             else if (message.isNoteOn() && message.getNoteNumber() == 38)
                 ++events.snares;
         }
-
-        position += beatsPerBlock;
     }
 
     return events;
@@ -1431,8 +1429,68 @@ TEST_CASE ("host loop wraps play the loop-start step every pass and never the lo
 
     const auto events = runHostLoop (snapshot, { true, 0.0, 1.0 }, 1.0, 6);
 
-    REQUIRE (events.kicks == 6);
+    REQUIRE (events.kickSamples == std::vector<int> { 0, 24000, 48000, 72000, 96000, 120000 });
     REQUIRE (events.snares == 0);
+}
+
+TEST_CASE ("Plain host loops schedule notes and CC at the wrap sample", "[engine][transport][loop-boundary]")
+{
+    const int blockSize = GENERATE (64, 512, 700, 4096);
+    const int startStep = GENERATE (0, 4);
+    EngineFixture fixture;
+    fixture.clearAll();
+    fixture.engine.setChannelCount (2);
+    fixture.engine.setStepCount (16);
+    fixture.engine.setGenerationMode (GenerationMode::staticSource);
+    fixture.engine.setRate ("16n");
+    fixture.engine.setTimingHumanize (0);
+    fixture.engine.setChannelController (1, true, 74, 4);
+    fixture.engine.setCell (0, 0, startStep, true, 90);
+    fixture.engine.setCell (0, 1, startStep, Cell { .enabled = true, .ccValue = 55 });
+    fixture.engine.setCell (0, 0, startStep + 4, true, 100);
+    const auto snapshot = fixture.engine.makePlaybackSnapshot();
+    REQUIRE_FALSE (snapshot.hasEarlyCells);
+    MidiPlaybackRunner runner;
+    runner.prepare (48000.0);
+    const double start = startStep * 0.25;
+    const HostLoopRange loop { true, start, start + 1.0 };
+    std::vector<int> notes, controls;
+    for (int sample = 0; sample < 96000; sample += blockSize)
+    {
+        juce::MidiBuffer midi;
+        runner.processBlock (snapshot, start + (sample % 24000) / 24000.0, 120.0, true,
+                             std::min (blockSize, 96000 - sample), midi, {}, loop);
+        for (const auto event : midi)
+        {
+            if (event.getMessage().isNoteOn()) notes.push_back (sample + event.samplePosition);
+            if (event.getMessage().isController()) controls.push_back (sample + event.samplePosition);
+        }
+    }
+    const std::vector<int> expected { 0, 24000, 48000, 72000 };
+    CHECK (notes == expected);
+    CHECK (controls == expected);
+}
+
+TEST_CASE ("Bypassed pads and stale auditions never burst on resume", "[engine][transport][audition]")
+{
+    EngineFixture fixture;
+    fixture.clearAll();
+    const auto snapshot = fixture.engine.makePlaybackSnapshot();
+    MidiPlaybackRunner runner;
+    runner.prepare (48000.0);
+    juce::MidiBuffer midi;
+    runner.queueAuditionNote ({ 36, 100, 1, 100 });
+    runner.suspend (midi);
+    runner.queueAuditionNote ({ 38, 100, 1, 100 });
+    runner.processBlock (snapshot, 0.0, 120.0, false, 512, midi);
+    CHECK (countNoteOns (midi) == 0);
+    runner.queueAuditionNote ({ 40, 100, 1, 100, 0.0, 1000.0 });
+    runner.queueAuditionNote ({ 42, 100, 1, 100, 0.0, 1495.0 });
+    midi.clear();
+    runner.processBlock (snapshot, 0.0, 120.0, false, 512, midi, {}, {}, 1500.0);
+    REQUIRE (countNoteOns (midi) == 1);
+    CHECK ((*midi.begin()).getMessage().getNoteNumber() == 42);
+    CHECK ((*midi.begin()).samplePosition == 272);
 }
 
 TEST_CASE ("host loop wraps keep cycle phases running", "[engine][transport]")
@@ -1450,7 +1508,7 @@ TEST_CASE ("host loop wraps keep cycle phases running", "[engine][transport]")
 
     const auto events = runHostLoop (snapshot, { true, 0.0, 1.0 }, 1.0, 6);
 
-    REQUIRE (events.kicks == 3);
+    REQUIRE (events.kickSamples == std::vector<int> { 24000, 72000, 120000 });
 }
 
 TEST_CASE ("Off-grid transport entry keeps upcoming hits on their original timeline", "[engine][transport][off-grid]")

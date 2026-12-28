@@ -92,7 +92,7 @@ namespace ksh::ui
                 selector.setColour (juce::ColourSelector::backgroundColourId, Palette::shell);
                 refreshTrack();
                 selector.addChangeListener (this);
-                for (auto* component : std::array<juce::Component*, 4> { &heading, &selector, &reset, &resetAll })
+                for (auto* component : std::array<juce::Component*, 5> { &heading, &selector, &reset, &resetAll, &schemes })
                     addAndMakeVisible (*component);
                 reset.onClick = [this]
                 {
@@ -109,7 +109,7 @@ namespace ksh::ui
                     Palette::setTrackColours (defaults);
                     save();
                 };
-                setSize (290, 300);
+                schemes.setTooltip ("Preview, open or save a color scheme");
             }
 
             ~TrackColourPicker() override
@@ -119,6 +119,7 @@ namespace ksh::ui
                 save();
             }
 
+            juce::TextButton schemes { "Track colors" };
             std::function<void (int)> onNavigate;
             int getTrack() const { return channel; }
             void setTrack (int track)
@@ -142,7 +143,10 @@ namespace ksh::ui
             {
                 auto bounds = getLocalBounds().reduced (10);
                 heading.setBounds (bounds.removeFromTop (28));
-                auto actions = bounds.removeFromBottom (54);
+                const int buttonHeight = getHeight() < 330 ? 44 : 52;
+                schemes.setBounds (bounds.removeFromBottom (buttonHeight));
+                bounds.removeFromBottom (6);
+                auto actions = bounds.removeFromBottom (buttonHeight);
                 reset.setBounds (actions.removeFromLeft ((actions.getWidth() - 8) / 2));
                 resetAll.setBounds (actions.withTrimmedLeft (8));
                 selector.setBounds (bounds.withTrimmedBottom (6));
@@ -383,6 +387,11 @@ namespace ksh::ui
         if (controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3 && controller.processor.hasSoundOutput())
             headerMaster = &moduleView.attachHeaderMaster (*this);
         addChildComponent (controlPreview);
+        controlPreview.spectrumArea = [this]
+        {
+            if (layout.compact || !melodicView.isVisible()) return juce::Rectangle<int>();
+            return getLocalArea (&melodicView, melodicView.spectrumBounds().toNearestInt());
+        };
         melodicView.bindDials ([this] (SoundDial& dial, int control)
         {
             moduleView.bindPreview (dial, Constants::maxChannels, control);
@@ -514,6 +523,17 @@ namespace ksh::ui
             trackColourPopup.reset();
             auto picker = std::make_unique<TrackColourPicker> (channel, uiPreferences);
             auto* content = picker.get();
+            content->setSize (310, std::min (354, getHeight() - 52));
+            content->schemes.setTitle ("Track colors");
+            content->schemes.onClick = [this]
+            {
+                trackColourPopup->exitModalState (0);
+                trackColourPopup->setVisible (false);
+                if (!colorSchemes.saving) colorSchemes.update ({});
+                colorSchemes.prepare (cloudColorsAvailable());
+                colorSchemes.setVisible (true);
+                colorSchemes.toFront (true);
+            };
             content->onNavigate = [this, content] (int delta)
             {
                 const int position = layout.displayTrack (content->getTrack()) + delta;
@@ -830,7 +850,7 @@ namespace ksh::ui
                 triggerPad (channel, pressedPad.pressedVelocity(), pressedPad.pressedTouchTime());
             };
         }
-        recordingStrip.addChildComponent (kits);
+        padKit.addChildComponent (kits);
         const auto showKits = [this] (juce::TextButton& opener)
         {
             controller.finishWheelEdit();
@@ -852,9 +872,12 @@ namespace ksh::ui
             button->getProperties().set ("dropdown", true);
             button->onClick = [showKits, button] { showKits (*button); };
         }
+        moduleView.kitDown.setTitle ("Previous kit");
+        moduleView.kitUp.setTitle ("Next kit");
+        moduleView.kitDown.onClick = [this] { padKit.stepSample (-1); };
+        moduleView.kitUp.onClick = [this] { padKit.stepSample (1); };
         recordingStrip.addChildComponent (padKit);
         padKit.configure (TrackSound::sample, "Kit");
-        padKit.shortCaption = "Kit";
         padKit.setTooltip ("Drag vertically or use minus and plus to choose a factory kit");
         padKit.setChangeNotificationOnlyOnRelease (true);
         padKit.selectKit = [this] (int index) { chooseKit (index); };
@@ -1101,6 +1124,7 @@ namespace ksh::ui
             else
                 controller.notify();
         };
+        grid.onGridPress = [this] { optionTapStarted.reset(); shiftTapStarted.reset(); };
         grid.layerChanged = [this] { updateLayerHeading(); };
         addAndMakeVisible (layerHint);
         layerHint.setFont (font (12, true));
@@ -1176,7 +1200,14 @@ namespace ksh::ui
             globalFocusChanged (getCurrentlyFocusedComponent());
             controller.command ("standalone_transport_playing", { false });
         };
-        dc.onClick = [this] { controller.drumColors = ! controller.drumColors; sync(); };
+        controller.drumColors = !uiPreferences->getBoolValue ("noTrackColors", false);
+        dc.onClick = [this]
+        {
+            controller.drumColors = !controller.drumColors;
+            uiPreferences->setValue ("noTrackColors", !controller.drumColors);
+            uiPreferences->saveIfNeeded();
+            sync();
+        };
         configureValue (swing, "Amount", 0, maxFeelPercent, "swing");
         configureValue (subdivision, "Target", 0, Constants::swingSubdivisionCount - 1, "swing_subdivision");
         swing.setTitle ("Swing amount");
@@ -1242,6 +1273,12 @@ namespace ksh::ui
         setupCompactControls();
         Palette::changes().addChangeListener (this);
         changeListenerCallback (&Palette::changes());
+        if (const auto loop = processor.getPlaybackPageLoop(); loop.appliesTo (controller.source()))
+        {
+            loopedStepPages = std::pair { controller.source(), controller.state.documentEpoch };
+            layout.firstStep = loop.firstStep;
+            layout.stepPageSpan = layout.compactStepPageSpan = (loop.stepCount + Layout::compactStepsPerPage - 1) / Layout::compactStepsPerPage;
+        }
         sync();
         if (layout.standalone)
             juce::Desktop::getInstance().addFocusChangeListener (this);
@@ -1250,8 +1287,6 @@ namespace ksh::ui
     NativeEditor::~NativeEditor()
     {
         stopTimer();
-        if (loopedStepPages)
-            controller.processor.setPlaybackPageLoop ({});
         juce::Desktop::getInstance().removeFocusChangeListener (this);
         if (jamTarget)
             controller.processor.cancelJamCapture();
@@ -1485,7 +1520,7 @@ namespace ksh::ui
 
     void NativeEditor::syncSoundInspector()
     {
-        controlPreview.setInspector (noteChooser.soundPanel, !layout.compactOnPhone && showingSoundControls() ? noteChooserChannel : -1, scaleInspector.getBounds());
+        controlPreview.setInspector (noteChooser.soundPanel, !layout.touchTracks && !layout.compactOnPhone && showingSoundControls() ? noteChooserChannel : -1, scaleInspector.getBounds());
     }
 
     void NativeEditor::syncNoteChooserControls()
@@ -1878,7 +1913,7 @@ namespace ksh::ui
         dc.setToggleState (controller.drumColors, juce::dontSendNotification);
         cellDisplay.setToggleState (!controller.graphicalCellValues, juce::dontSendNotification);
         trackOrder.setToggleState (layout.reverseTracks, juce::dontSendNotification);
-        projectHeader.setProjectName (controller.processor.hasUnsupportedProjectVersion() ? juce::String ("Unsupported project version")
+        projectHeader.setProjectName (controller.processor.hasRejectedHostState() ? juce::String ("Project could not be restored")
                                                                                          : controller.processor.getProjectName());
         projectBrowser.refreshCurrentProject();
         if (noteChooser.isVisible() && !noteChooserEditing)
@@ -1969,6 +2004,7 @@ namespace ksh::ui
 
     void NativeEditor::resized()
     {
+        colorSchemes.setBounds (getLocalBounds());
         fineTouch.setBounds (getLocalBounds());
         melodicView.setBackVisible (!layout.hasFooter() && !layout.phoneTrackControls);
         const auto moduleArea = mainContentBounds();
@@ -2042,7 +2078,7 @@ namespace ksh::ui
         constexpr int masterWidth = 72;
         const int patternInset = headerMaster != nullptr ? masterWidth + 6 : layout.standalone ? target + transportGap : 0;
         const int muteX = rightEdge - target - patternInset;
-        const int patternRight = muteX - transportGap;
+        const int patternRight = muteX - patternGap;
         const int patternLeft = patternRight - (8 * target + 7 * patternGap);
         constexpr int macroBottomPadding = 8;
         constexpr int macroCaptionGap = 6;
@@ -2521,6 +2557,7 @@ namespace ksh::ui
     }
     bool NativeEditor::keyPressed (const juce::KeyPress& key)
     {
+        if (colorSchemes.isVisible()) return colorSchemes.keyPressed (key);
         optionTapStarted.reset();
         shiftTapStarted.reset();
         if (handleJamStopKey (key))
@@ -2752,7 +2789,7 @@ namespace ksh::ui
                 ? "Tap a step or drag across steps to select. Use Copy in the inspector to duplicate by dragging."
                 : "Tap a step or drag across steps to select. Hold Select and drag selected steps to duplicate them.")
             : controller.keyboardModifiersEnabled
-                ? "Click a step or drag across steps to select. Drag selected steps to move them. Option-drag to copy. Use the inspector to edit the selection."
+                ? "Click a step or drag across steps to select. Drag selected steps to move them. Shift-drag to copy. Hold Option to edit Chance. Use the inspector to edit the selection."
                 : layout.compact
                     ? "Click a step or drag across steps to select. Drag selected steps to move them. Turn on Copy and drag to duplicate. Use the inspector to edit the selection."
                     : "Click a step or drag across steps to select. Drag selected steps to move them. Use the inspector to edit the selection.";
@@ -2908,12 +2945,7 @@ namespace ksh::ui
         };
         settingsView.reverse.onClick = trackOrder.onClick;
         settingsView.values.onClick = cellDisplay.onClick;
-        settingsView.channelColors.onClick = [this]
-        {
-            dc.onClick();
-            // The preview swatches are painted outside the switch bounds.
-            settingsView.channelColors.getParentComponent()->repaint();
-        };
+        settingsView.channelColors.onClick = dc.onClick;
         settingsView.tips.onClick = [this]
         {
             uiPreferences->setValue ("footerTooltips", !footerHelp.isHelpEnabled());
@@ -2931,13 +2963,14 @@ namespace ksh::ui
             settingsView.zen.setToggleState (zenMode, juce::dontSendNotification);
         };
         settingsView.melodic.onClick = melodicButton.onClick;
-        settingsView.openColors.onClick = [this]
+        addChildComponent (colorSchemes);
+        colorSchemes.open.onClick = [this]
         {
             auto menu = colorPresetFiles();
             menu.setLookAndFeel (&look);
-            showAnchoredPopup (menu, editorPopupOptions (settingsView.openColors), [] (int) {}, layout.touchTracks);
+            showAnchoredPopup (menu, editorPopupOptions (colorSchemes.open), [] (int) {}, layout.touchTracks || layout.compact);
         };
-        settingsView.saveColors.onClick = [this] { saveColorPreset(); };
+        colorSchemes.save.onClick = [this] { saveColorPreset (colorSchemes); };
         settingsView.midi.onClick = [this]
         {
             auto& processor = controller.processor;
@@ -2955,12 +2988,11 @@ namespace ksh::ui
             if (controller.processor.showStandaloneAudioSettings)
                 controller.processor.showStandaloneAudioSettings();
         };
-        for (size_t i = 0; i < settingsView.quantize.size(); ++i)
-            settingsView.quantize[i].onClick = [this, i]
-            {
-                controller.processor.setPatternRecordingQuantizeStrength (static_cast<int> (i) * 25);
-                syncSettingsView();
-            };
+        settingsView.quantize.onChange = [this] (int value)
+        {
+            controller.processor.setPatternRecordingQuantizeStrength (value);
+            syncSettingsView();
+        };
         settingsView.offset.onChange = [this] (int value)
         {
             controller.processor.setPatternRecordingOffsetMs (value);
@@ -2983,6 +3015,7 @@ namespace ksh::ui
             syncSettingsView();
         }
         else
+            settingsView.quantize.cancelGesture();
             settingsView.offset.cancelGesture();
         settingsView.setVisible (open);
         syncViewButtons();
@@ -3010,7 +3043,7 @@ namespace ksh::ui
         view.link.setVisible (layout.standalone && controller.processor.showLinkSettings);
         check (view.reverse, layout.reverseTracks);
         check (view.values, !controller.graphicalCellValues);
-        check (view.channelColors, controller.drumColors);
+        check (view.channelColors, !controller.drumColors);
         check (view.tips, footerHelp.isHelpEnabled(), !layout.touchTracks);
        #if JUCE_MAC
         check (view.tall, layout.tallMode, tallModeAvailable());
@@ -3030,8 +3063,7 @@ namespace ksh::ui
         if (inlineRouting) view.syncRouting (processor);
         view.midi.setVisible (!inlineRouting && layout.standalone && (processor.standaloneMidiMenuItems || processor.showStandaloneMidiOutputMenu));
         view.audio.setVisible (layout.standalone && processor.showStandaloneAudioSettings);
-        for (size_t i = 0; i < view.quantize.size(); ++i)
-            check (view.quantize[i], processor.getPatternRecordingQuantizeStrength() == static_cast<int> (i) * 25);
+        view.quantize.setValue (processor.getPatternRecordingQuantizeStrength());
         const int offset = processor.getPatternRecordingOffsetMs();
         view.offset.setValue (offset);
         view.earlier.setEnabled (offset > view.offset.minimum);
@@ -3113,20 +3145,6 @@ namespace ksh::ui
         return open;
     }
 
-    void NativeEditor::showColorPresets()
-    {
-        const juce::Component::SafePointer<NativeEditor> safe (this);
-        juce::PopupMenu presets;
-        presets.addSubMenu ("Open", colorPresetFiles());
-        presets.addItem ("Save As...", [safe]
-            {
-                if (safe != nullptr)
-                    safe->saveColorPreset();
-            });
-        presets.setLookAndFeel (&look);
-        showAnchoredPopup (presets, editorPopupOptions (colorPresets), [] (int) {}, true);
-    }
-
     void NativeEditor::openColorPreset (const juce::File& file)
     {
         const juce::Component::SafePointer<NativeEditor> safe (this);
@@ -3145,6 +3163,8 @@ namespace ksh::ui
             safe->finishThemeGesture();
             safe->editTheme ({ colors.blue, colors.accents, { colors.backgroundBrightness, colors.backgroundTint },
                                colors.textBrightness, colors.tracks });
+            safe->colorSchemes.prepare (safe->cloudColorsAvailable());
+            safe->colorSchemes.update ("Colors loaded");
         };
        #if JUCE_IOS
         controller.processor.getIOSProjectLibrary()->openColors (file, std::move (done));
@@ -3163,79 +3183,83 @@ namespace ksh::ui
        #endif
     }
 
-    void NativeEditor::saveColorPreset()
+    bool NativeEditor::cloudColorsAvailable() const
     {
-        const juce::Component::SafePointer<NativeEditor> safe (this);
        #if JUCE_IOS
-        const bool cloudAvailable = controller.processor.getIOSProjectLibrary()->hasCloudScales();
+        return controller.processor.getIOSProjectLibrary()->hasCloudScales();
        #elif JUCE_MAC
-        const bool cloudAvailable = MacProjectFiles::iCloudColorsDirectory() != juce::File();
+        return MacProjectFiles::iCloudColorsDirectory() != juce::File();
        #else
-        const bool cloudAvailable = false;
+        return false;
        #endif
-        auto* form = new juce::AlertWindow ("Save Colors", {},
-                                            juce::MessageBoxIconType::NoIcon, this);
-        const auto background = Palette::shell;
-        form->setColour (juce::AlertWindow::backgroundColourId, background);
-        form->setColour (juce::AlertWindow::textColourId, Palette::text);
-        form->addTextEditor ("name", {}, "Name");
-        if (cloudAvailable)
+    }
+
+    void NativeEditor::saveColorPreset (ColorSchemeControls& form)
+    {
+        const auto name = form.name.getText().trim();
+        if (form.saving || name.isEmpty()) return;
+        const bool cloud = form.cloud.getToggleState();
+        const auto theme = currentTheme();
+        const ColorPreset colors { theme.blue, theme.colours, theme.backdrop.brightness, theme.backdrop.tint, theme.textBrightness, theme.tracks };
+        form.saving = true;
+        form.update ("Saving...");
+        const juce::Component::SafePointer<ColorSchemeControls> safe (&form);
+        const auto done = [safe] (juce::Result result)
         {
-            form->addComboBox ("location", { "On This Device", "iCloud Drive" }, "Save to");
-            form->getComboBoxComponent ("location")->setSelectedId (2, juce::dontSendNotification);
+            if (safe == nullptr) return;
+            safe->saving = false;
+            if (result.wasOk()) safe->name.setText ({}, false);
+            safe->update (result.wasOk() ? juce::String ("Colors saved") : result.getErrorMessage());
+        };
+       #if JUCE_IOS
+        controller.processor.getIOSProjectLibrary()->saveColors (cloud, name, colors, done);
+       #else
+        auto directory = ColorPresetLibrary::defaultDirectory();
+       #if JUCE_MAC
+        if (cloud)
+            directory = MacProjectFiles::iCloudColorsDirectory();
+       #else
+        juce::ignoreUnused (cloud);
+       #endif
+        if (directory == juce::File())
+        {
+            done (juce::Result::fail ("The iCloud Colors folder is unavailable."));
+            return;
         }
-        form->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-        form->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
-        form->enterModalState (true, juce::ModalCallbackFunction::create ([safe, form] (int action)
+        juce::Thread::launch ([directory, name, colors, cloud, done]
         {
-            if (safe == nullptr || action != 1)
-                return;
-            const auto name = form->getTextEditorContents ("name");
-            const auto* location = form->getComboBoxComponent ("location");
-            const bool cloud = location != nullptr && location->getSelectedId() == 2;
-            const auto theme = currentTheme();
-            const ColorPreset colors { theme.blue, theme.colours, theme.backdrop.brightness, theme.backdrop.tint, theme.textBrightness, theme.tracks };
-            const auto done = [safe] (juce::Result result)
-            {
-                if (safe != nullptr && result.failed())
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Colors", result.getErrorMessage(), {}, safe.getComponent());
-            };
-           #if JUCE_IOS
-            safe->controller.processor.getIOSProjectLibrary()->saveColors (cloud, name, colors, done);
-           #else
-            auto directory = ColorPresetLibrary::defaultDirectory();
-           #if JUCE_MAC
-            if (cloud)
-                directory = MacProjectFiles::iCloudColorsDirectory();
-           #else
-            juce::ignoreUnused (cloud);
-           #endif
-            if (directory == juce::File())
-            {
-                done (juce::Result::fail ("The iCloud Colors folder is unavailable."));
-                return;
-            }
-            juce::Thread::launch ([directory, name, colors, cloud, done]
-            {
-                const auto result = ColorPresetLibrary (directory, cloud).saveAs (name, colors);
-                juce::MessageManager::callAsync ([done, result] { done (result); });
-            });
-           #endif
-        }), true);
+            const auto result = ColorPresetLibrary (directory, cloud).saveAs (name, colors);
+            juce::MessageManager::callAsync ([done, result] { done (result); });
+        });
+       #endif
     }
 
     void NativeEditor::addRecordingSettings (juce::PopupMenu& menu)
     {
-        juce::PopupMenu strengths, offsets;
-        const juce::Component::SafePointer<NativeEditor> safe (this);
-        const auto strength = controller.processor.getPatternRecordingQuantizeStrength();
-        for (const int value : { 0, 25, 50, 75, 100 })
-            strengths.addItem (value == 0 ? "Off - preserve feel" : value == 100 ? "100% - grid locked" : juce::String (value) + "%",
-                               true, strength == value, [safe, value]
+        struct Strength final : juce::PopupMenu::CustomComponent
+        {
+            ValueControl value;
+            Strength() : CustomComponent (false)
             {
-                if (safe != nullptr)
-                    safe->controller.processor.setPatternRecordingQuantizeStrength (value);
-            });
+                addAndMakeVisible (value);
+                value.setTitle ("Recording Quantize");
+                value.minimum = 0;
+                value.maximum = value.resetValue = 100;
+                value.format = [] (int v) { return juce::String (v) + "%"; };
+            }
+            void resized() override { value.setBounds (getLocalBounds().reduced (6, 2)); }
+            void getIdealSize (int& w, int& h) override { w = 240; h = 56; }
+        };
+        juce::PopupMenu offsets;
+        const juce::Component::SafePointer<NativeEditor> safe (this);
+        auto strength = std::make_unique<Strength>();
+        strength->value.setValue (controller.processor.getPatternRecordingQuantizeStrength());
+        strength->value.onChange = [safe] (int value)
+        {
+            if (safe != nullptr) safe->controller.processor.setPatternRecordingQuantizeStrength (value);
+        };
+        menu.addSectionHeader ("Record Quantize");
+        menu.addCustomItem (1, std::move (strength));
         offsets.addSectionHeader ("Negative advances, positive delays");
         const auto offset = controller.processor.getPatternRecordingOffsetMs();
         for (const int value : { -100, -50, -25, -20, -15, -10, -5, -2, -1, 0, 1, 2, 5, 10, 15, 20, 25, 50, 100 })
@@ -3244,7 +3268,6 @@ namespace ksh::ui
                 if (safe != nullptr)
                     safe->controller.processor.setPatternRecordingOffsetMs (value);
             });
-        menu.addSubMenu ("Record Quantize (" + juce::String (strength) + "%)", strengths);
         menu.addSubMenu ("Recording Offset (" + juce::String (offset) + " ms)", offsets);
     }
 
@@ -3647,12 +3670,18 @@ namespace ksh::ui
         const auto sound = std::find_if (playback.channels.begin(), end, [] (const auto& track) { return track.sound.enabled; });
         const bool hasKits = controller.processor.hasSoundOutput() && sound != end;
         kits.setVisible (hasKits && !layout.compactOnPhone);
-        padKit.setVisible (hasKits && layout.compactOnPhone);
+        padKit.shortCaption = layout.compactOnPhone ? "Kit" : "";
+        padKit.setVisible (hasKits);
+        moduleView.kitGroup.setEnabled (hasKits);
         if (padKit.isVisible())
         {
             const int kit = static_cast<int> (sound->sound.factorySampleIndex()) / TrackSound::kitSize;
             if (!padKit.isMouseButtonDown()) padKit.setValue (kit, juce::dontSendNotification);
             padKit.accent = previousKit.accent = nextKit.accent = Palette::accent;
+            moduleView.rackKits.setButtonText ("Kit " + juce::String (kit + 1));
+            moduleView.kitDown.accent = moduleView.kitUp.accent = Palette::accent;
+            moduleView.kitDown.setEnabled (kit > 0);
+            moduleView.kitUp.setEnabled (kit < TrackSound::kitCount - 1);
             previousKit.setEnabled (kit > 0);
             nextKit.setEnabled (kit < TrackSound::kitCount - 1);
         }
@@ -3681,7 +3710,18 @@ namespace ksh::ui
 
     void NativeEditor::layoutRecordingPads()
     {
-        const int kitSpace = padKit.isVisible() ? 140 : padsUp.isVisible() ? 104 : kits.isVisible() ? 78 : 0;
+        const int kitSpace = padKit.isVisible() ? 140 : padsUp.isVisible() ? 104 : 0;
+        const auto layoutKit = [this, kitSpace] (int x, int top, int availableHeight)
+        {
+            if (!padKit.isVisible()) return;
+            const int height = std::min (96, availableHeight);
+            padKit.setBounds (x, top + (availableHeight - height) / 2, kitSpace - 8, height);
+            auto row = padKit.getLocalBounds();
+            kits.setBounds (row.removeFromTop (padKit.folderHeight()).withTrimmedBottom (2));
+            const int width = padKit.sampleButtonWidth();
+            previousKit.setBounds (row.removeFromLeft (width));
+            nextKit.setBounds (row.removeFromRight (width));
+        };
         const int count = visiblePadsOnly ? layout.visibleTracks() : Constants::maxChannels;
         if (count <= 0) return;
         const int first = visiblePadsOnly ? std::min (layout.channelForTrack (layout.firstTrack), layout.channelForTrack (layout.lastVisibleTrack())) : 0;
@@ -3702,16 +3742,7 @@ namespace ksh::ui
                 recordingPads[static_cast<size_t> (first + index)].setBounds (x + (index % columns) * (side + gap), y + displayLine * (side + gap), side, side);
             }
             const int kitX = x - kitSpace;
-            kits.setBounds (kitX, y, 70, side);
-            if (padKit.isVisible())
-            {
-                const int height = std::min (96, side + (padsUp.isVisible() ? 0 : side + gap));
-                padKit.setBounds (kitX, y + ((padsUp.isVisible() ? side : 2 * side + gap) - height) / 2, kitSpace - gap, height);
-                auto row = padKit.getLocalBounds().withTrimmedTop (padKit.folderHeight());
-                const int width = padKit.sampleButtonWidth();
-                previousKit.setBounds (row.removeFromLeft (width));
-                nextKit.setBounds (row.removeFromRight (width));
-            }
+            layoutKit (kitX, y, padsUp.isVisible() ? side : 2 * side + gap);
             if (padsUp.isVisible())
             {
                 const int half = (kitSpace - gap) / 2;
@@ -3737,7 +3768,7 @@ namespace ksh::ui
         const int side = juce::jmax (0, juce::jmin (recordingStrip.getHeight() - 2 * verticalPadding, available / count));
         const int leftEdge = (recordingStrip.getWidth() + kitSpace - count * (side + gap) - switchWidth) / 2;
         const int y = (recordingStrip.getHeight() - side) / 2;
-        kits.setBounds (leftEdge - kitSpace, y, 70, side);
+        layoutKit (leftEdge - kitSpace, y, side);
         for (int index = 0; index < count; ++index)
             recordingPads[static_cast<size_t> (first + index)].setBounds (leftEdge + index * (side + gap), y, side, side);
         padVelocityMode.setBounds (leftEdge + count * (side + gap), y, switchWidth, side);
@@ -3763,12 +3794,13 @@ namespace ksh::ui
             return;
         if (panel == Panel::midi && midiMenuViewport.isVisible() && juce::Time::getMillisecondCounter() - lastMidiPageUpdate >= 1000)
             refreshCompactMidiMenu();
-        const bool unsupported = controller.processor.hasUnsupportedProjectVersion();
-        if (unsupported && !warnedUnsupportedProjectVersion)
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Unsupported KSH project version",
-                                                  "This build of KSH cannot open this project version. The original state will be kept when you save the session. Open it in a compatible version of KSH, or choose New or Load to replace it.",
-                                                  {}, this);
-        warnedUnsupportedProjectVersion = unsupported;
+        const auto error = controller.processor.hostStateError();
+        if (error != PluginProcessor::HostStateError::none && error != warnedHostStateError)
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                error == PluginProcessor::HostStateError::unsupportedVersion ? "Unsupported KSH project version" : "KSH could not restore the project",
+                "KSH will preserve the original project data when the session is saved. Edits here will not be saved. Try opening the session in a compatible build, or choose New or Load to replace the project.",
+                {}, this);
+        warnedHostStateError = error;
         if (jamTarget || jamPlayback != JamPlayback::stopped || heldJamStopKey)
             globalFocusChanged (getCurrentlyFocusedComponent());
         if (jamTarget)

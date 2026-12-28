@@ -1,4 +1,5 @@
 #include "KshProjectBrowser.h"
+#include "../platform/KshMelodicPreset.h"
 
 namespace ksh::ui
 {
@@ -267,6 +268,20 @@ namespace ksh::ui
         status.setBorderSize ({});
         status.setMinimumHorizontalScale (0.8f);
         addChildComponent (favorite);
+        addChildComponent (removeSound);
+        removeSound.setTooltip ("Move this sound to the Removed folder");
+        removeSound.onClick = [this]
+        {
+            if (busy || !selectedFactorySound()) return;
+            const auto path = selectedPath();
+            const auto removal = MelodicPreset::removeFromFactory (libraryRoot, path);
+            if (removal.wasOk())
+            {
+                setFavorite (path, false);
+                refresh ({}, false);
+            }
+            showStatus (removal.wasOk() ? "Moved to Presets / Removed" : removal.getErrorMessage());
+        };
         for (auto* button : { &cancel, &primary, &create })
         {
             button->getProperties().set ("insetProjectArtwork", true);
@@ -606,6 +621,7 @@ namespace ksh::ui
         const int cancelWidth = buttonWidth (cancel.getButtonText(), 94);
         primary.setBounds (actions.removeFromRight (saving ? 104 : buttonWidth (primary.getButtonText(), cancelWidth)));
         cancel.setBounds (actions.removeFromRight (cancelWidth));
+        removeSound.setBounds (actions.removeFromLeft (buttonWidth (removeSound.getButtonText(), 166)));
        #if JUCE_IOS
         if (saving && share.isVisible()) share.setBounds (actions.removeFromLeft (buttonWidth (share.getButtonText(), 76)));
        #endif
@@ -1146,12 +1162,14 @@ namespace ksh::ui
         const auto* entry = entryAt (row);
         if (busy || entry == nullptr) return;
         list.selectRow (row);
-        constexpr int openItem = 1, favoriteItem = 2, enclosingItem = 3;
+        constexpr int openItem = 1, favoriteItem = 2, enclosingItem = 3, removeItem = 4;
         juce::PopupMenu menu;
         menu.setLookAndFeel (&getLookAndFeel());
         if (entry->folder || !saving) menu.addItem (openItem, entry->folder ? "Open Folder" : presets ? "Open Preset" : "Open Project");
         if (!entry->folder && !saving)
             menu.addItem (favoriteItem, favoritePaths.contains (entry->path.getFullPathName()) ? "Remove from Favorites" : "Add to Favorites");
+        if (selectedFactorySound())
+            menu.addItem (removeItem, "Remove from Factory");
         if (showingFavorites()) menu.addItem (enclosingItem, "Go to Enclosing Folder");
         if (menu.getNumItems() == 0) return;
         const SafePointer<ProjectBrowser> safe (this);
@@ -1163,6 +1181,7 @@ namespace ksh::ui
             if (safe == nullptr || !safe->isVisible() || safe->busy || safe->location != origin || safe->selectedPath() != path) return;
             if (result == openItem) safe->activate (safe->list.getSelectedRow());
             else if (result == favoriteItem) safe->toggleFavorite();
+            else if (result == removeItem) safe->removeSound.onClick();
             else if (result == enclosingItem) safe->navigate (safe->locationForFolder (path.getParentDirectory()), path);
         });
     }
@@ -1195,6 +1214,13 @@ namespace ksh::ui
         }
     }
 
+    bool ProjectBrowser::selectedFactorySound() const
+    {
+        const auto* entry = entryAt (list.getSelectedRow());
+        return presets && !saving && entry && !entry->folder && entry->path.hasFileExtension (".kshmelodic")
+            && entry->path.getParentDirectory() == libraryRoot.getChildFile ("Factory");
+    }
+
     void ProjectBrowser::updateActions()
     {
         const auto* entry = entryAt (list.getSelectedRow());
@@ -1203,6 +1229,8 @@ namespace ksh::ui
             ? saveFavorite.value_or (favoritePaths.contains (saveDestination().getFullPathName()))
             : favoritePaths.contains (entry->path.getFullPathName()));
         const juce::String primaryLabel = saving ? "SAVE" : "OPEN";
+        removeSound.setVisible (selectedFactorySound());
+        removeSound.setEnabled (!busy);
         favorite.setVisible (canFavorite);
         favorite.setToggleState (isFavorite, juce::dontSendNotification);
         favorite.setTooltip (saving ? (isFavorite ? "Remove from favorites on save" : "Add to favorites on save")

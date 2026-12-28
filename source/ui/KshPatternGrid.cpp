@@ -483,11 +483,7 @@ namespace ksh::ui
         bool trackingPress = false, dismissOnPress = false, closeAfterChoice = false;
     };
 
-    PatternGrid::~PatternGrid()
-    {
-        if (muteMode)
-            controller.processor.setPerformanceStepMutes ({});
-    }
+    PatternGrid::~PatternGrid() = default;
 
     bool PatternGrid::hasActiveGesture() const
     {
@@ -513,6 +509,12 @@ namespace ksh::ui
 
     PatternGrid::PatternGrid (EditorController& c) : controller (c)
     {
+        const auto& live = controller.processor.performanceMutesForEditor();
+        if (live.documentEpoch == controller.state.documentEpoch)
+        {
+            performanceMutes = live;
+            muteMode = true;
+        }
         setWantsKeyboardFocus (true);
         setTitle ("Pattern grid");
         setTooltip ("Drag an active step edge for a velocity line. Click the pulsing marker or double-click a step edge to draw velocity.");
@@ -569,7 +571,7 @@ namespace ksh::ui
             };
             r.label.showColourPicker = [this, ch]
             {
-                if (!layout.compactOnPhone && trackColourRequested)
+                if (trackColourRequested)
                     trackColourRequested (ch, tracks[static_cast<size_t> (ch)].label);
             };
             addChildComponent (r.laneMenu);
@@ -1284,11 +1286,11 @@ namespace ksh::ui
         if (drag != Drag::none && drag != Drag::heldSelection && drag != Drag::marquee && drag != Drag::move && drag != Drag::copy)
             return dragLayer;
         return controller.inspectorHoverLayer.value_or (controller.chanceHeld
-            || (controller.optionDown (modifiers) && controller.selected.none()) ? Layer::chance : controller.layer);
+            || controller.optionDown (modifiers) ? Layer::chance : controller.layer);
     }
     bool PatternGrid::isCopyMode() const
     {
-        return controller.selected.any() && (touchCopyDrag || (copySelection && !controller.selectHeld) || controller.optionDown (modifiers));
+        return controller.selected.any() && (touchCopyDrag || (copySelection && !controller.selectHeld) || (controller.keyboardModifiersEnabled && modifiers.isShiftDown()));
     }
     void PatternGrid::modifierKeysChanged (const juce::ModifierKeys& m)
     {
@@ -1656,10 +1658,9 @@ namespace ksh::ui
             r.label.setEnabled (!muteMode && (p.deviceActive || channel.controller));
             r.note.setEnabled (!muteMode);
             r.more.setEnabled (!muteMode);
-            r.label.allowColourPickerHold = layout.touchTracks && !layout.compactOnPhone;
+            r.label.allowColourPickerHold = layout.touchTracks || layout.compactOnPhone;
             r.label.setTooltip (channel.controller ? "Edit CC track settings."
-                : layout.compactOnPhone ? "Triggers this track. Records when armed."
-                                                        : "Tap to trigger this track. Right-click or hold to choose its color.");
+                : "Tap to trigger this track. Right-click or hold to choose its color.");
             updateTrackControlColours (ch);
             r.note.setVisible (visible && !layout.compact && !muteMode);
             r.more.setVisible (visible && layout.compact && !muteMode);
@@ -3389,7 +3390,7 @@ namespace ksh::ui
 
         performanceMutes = {};
         performanceMutes.documentEpoch = controller.state.documentEpoch;
-        controller.processor.setPerformanceStepMutes (performanceMutes);
+        controller.processor.setPerformanceStepMutes (enabled ? performanceMutes : PerformanceStepMutes {});
         cancelGesture();
         if (enabled)
         {
@@ -3531,6 +3532,7 @@ namespace ksh::ui
 
     void PatternGrid::mouseDown (const juce::MouseEvent& e)
     {
+        if (onGridPress) onGridPress();
         controller.finishWheelEdit();
         if (viewport != nullptr && viewport->beginPan (e))
             return;
@@ -4598,7 +4600,7 @@ namespace ksh::ui
                 {
                     const bool selectMode = controller.selectLatched || controller.selectHeld;
                     const bool vertical = std::abs (current.y - origin.y) > std::abs (current.x - origin.x);
-                    const bool adjustValue = !selectMode && (controller.useSelectionModifier (e.mods) || (dragLayer == Layer::chance && vertical));
+                    const bool adjustValue = (dragLayer == Layer::chance && vertical && (!selectMode || controller.optionDown (e.mods) || controller.chanceHeld));
                     drag = adjustValue ? Drag::value : Drag::move;
                 }
                 else
@@ -4824,7 +4826,7 @@ namespace ksh::ui
             copySelection = false;
             controller.cancelSelect();
         }
-        else if (drag == Drag::pending && anchor.valid() && !alreadyAdded && !(selectedAtStart && isCopyMode()))
+        else if (drag == Drag::pending && anchor.valid() && !alreadyAdded && !(selectedAtStart && isCopyMode() && !additive))
         {
             if (selectedAtStart && additive)
             {

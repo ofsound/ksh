@@ -155,9 +155,9 @@ void MelodicSynth::tune (Voice& voice, bool start)
     const double mix = x * x * (3 - 2 * x);
     const double movement = patch.precise (P::motion) * 0.01;
     const double depthAmount = std::abs (movement);
-    std::array<double, 4> gains {};
+    std::array<double, 6> gains {};
     double power = 0;
-    for (size_t i = 0; i < gains.size(); ++i)
+    for (size_t i = 0; i < ratios.size(); ++i)
     {
         auto& mode = voice.modes[i];
         const double ratio = ratios[i];
@@ -180,10 +180,27 @@ void MelodicSynth::tune (Voice& voice, bool start)
         // half their power at full travel to recover up to 3 dB of the loss.
         power += gains[i] * gains[i] * (i == 0 ? 1 : 1 - 0.5 * depthAmount);
     }
+    // At the dark edge, fade in two resonators locked to the gliding root.
+    const double sub = std::clamp (1.0 - patch.precise (P::tilt) / 20.0, 0.0, 1.0);
+    const double blend = sub * sub * (3 - 2 * sub);
+    for (size_t i = 4; i < gains.size(); ++i)
+    {
+        auto& mode = voice.modes[i];
+        const double hz = fundamental * (i == 4 ? 0.5 : 0.25);
+        const double omega = juce::MathConstants<double>::twoPi * hz / rate;
+        const double radius = std::exp (-omega / (2 * q));
+        mode.cosine = static_cast<float> (radius * std::cos (omega));
+        mode.sine = static_cast<float> (radius * std::sin (omega));
+        mode.excitation = static_cast<float> (std::sqrt (6 * (1 - radius * radius)));
+        gains[i] = gains[0] * blend * (i == 4 ? 0.68 : 0.42) * std::clamp ((hz - 15) / 10, 0.0, 1.0);
+        power += gains[i] * gains[i];
+    }
+    // Attacks line up in phase, so reserve peak headroom for both subs.
+    const double normalizer = std::sqrt (std::max (1.0e-12, power)) + gains[4] + gains[5];
     for (size_t i = 0; i < gains.size(); ++i)
     {
         auto& mode = voice.modes[i];
-        const auto target = static_cast<float> (gains[i] / std::sqrt (std::max (1.0e-12, power)));
+        const auto target = static_cast<float> (gains[i] / normalizer);
         if (start)
         {
             // A short initial impulse gets high-Q modes ringing immediately.
@@ -534,15 +551,20 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
                 for (size_t partial = 0; partial < voice.modes.size(); ++partial)
                 {
                     auto& mode = voice.modes[partial];
-                    random ^= random << 13;
-                    random ^= random >> 17;
-                    random ^= random << 5;
+                    const bool subMode = partial >= 4;
+                    if (subMode && !mode.gain.isSmoothing() && mode.gain.getCurrentValue() == 0.0f) continue;
+                    if (!subMode)
+                    {
+                        random ^= random << 13;
+                        random ^= random >> 17;
+                        random ^= random << 5;
+                    }
                     const float noise = static_cast<float> (random) * (2.0f / 4294967296.0f) - 1;
-                    const float real = mode.cosine * mode.real - mode.sine * mode.imag + noise * mode.excitation * (partial == 0 ? feed : upperFeed);
+                    const float real = mode.cosine * mode.real - mode.sine * mode.imag + noise * mode.excitation * (partial == 0 || subMode ? feed : upperFeed);
                     mode.imag = mode.sine * mode.real + mode.cosine * mode.imag;
                     mode.real = real;
                     float gain = mode.gain.getNextValue();
-                    if (partial != 0)
+                    if (partial != 0 && !subMode)
                     {
                         // Negative Motion damps overtones. Positive Motion lets them build.
                         gain *= movement < 0 ? 1 + movement * (1 - mode.brightness * mode.brightness) : 1 - movement * mode.brightness;

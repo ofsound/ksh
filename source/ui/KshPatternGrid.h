@@ -18,7 +18,7 @@ namespace ksh::ui
         Layout layout;
         std::function<void (int)> channelSettings;
         std::function<void (int)> trackTriggered;
-        std::function<void()> layerChanged;
+        std::function<void()> layerChanged, onGridPress;
         std::function<void (bool fillEmptySelection)> openStepInspector;
         std::function<void()> revealGridHeader;
         std::function<void (int, juce::Component&)> noteChooserRequested;

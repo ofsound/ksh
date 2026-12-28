@@ -638,6 +638,30 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     phoneButton (editor, "Close menu").onClick();
     CHECK (grid.isVisible());
     CHECK_FALSE (menu.getToggleState());
+    {
+        auto* trigger = dynamic_cast<TrackTriggerButton*> (grid.trackTitle (0));
+        REQUIRE (trigger);
+        REQUIRE (trigger->allowColourPickerHold);
+        trigger->showColourPicker();
+        phoneButton (editor, "Track colors").onClick();
+        editor.sync();
+        auto* form = dynamic_cast<ColorSchemeControls*> (editor.findChildWithID ("colorSchemes"));
+        REQUIRE (form);
+        REQUIRE (form->isVisible());
+        CHECK_FALSE (form->save.isEnabled());
+        form->prepare (true);
+        CHECK (form->cloud.getToggleState());
+        form->device.onClick();
+        CHECK_FALSE (form->cloud.getToggleState());
+        CHECK (form->getLocalBounds().contains (form->save.getBounds()));
+        CHECK_FALSE (form->name.getBounds().intersects (form->device.getBounds()));
+        form->name.setText ("Evening");
+        form->name.onTextChange();
+        CHECK (form->save.isEnabled());
+        capturePhone (editor, "iphone-colors");
+        form->close.onClick();
+        CHECK_FALSE (form->isVisible());
+    }
     grid.channelSettings (1);
     CHECK (grid.isVisible());
     auto& trackSettings = phoneButton (editor, "Settings channel 2");
@@ -4662,8 +4686,10 @@ TEST_CASE ("Synth dials show large values only on iPhone", "[native-ui][iphone][
                 CHECK (preview->getY() == 0);
                 CHECK (preview->getBounds().getCentreX() == editor.getWidth() / 8);
             }
-            if (filter || phone)
-                CHECK (preview->getHeight() == 36 + (phone ? 76 : 0) + (filter ? 88 : 0));
+            if (filter && !compact)
+                CHECK (preview->getBounds() == editor.getLocalArea (synth, synth->spectrumBounds().toNearestInt()));
+            else if (filter || phone)
+                CHECK (preview->getHeight() == 36 + (phone ? 76 : 0) + (filter ? (phone ? 88 : 124) : 0));
             if (title == "Material" || title == "Filter")
                 capturePhone (editor, juce::String (phone ? "phone-" : "tablet-") + (standalone ? "app-" : "auv3-") + title);
             ++count;

@@ -11,6 +11,9 @@ public:
     MelodicView (EditorController&, juce::PropertiesFile&);
     ~MelodicView() override;
     void open();
+    void stepPreset (int direction);
+    juce::String presetTitle() const;
+    static void paintEnvelopePreview (juce::Graphics&, juce::Rectangle<float>, const MelodicPatch&, juce::Colour, int active);
     void bindDials (const std::function<void (SoundDial&, int)>&);
     void setPhoneHeader (bool);
     void setBackVisible (bool visible) { back.setVisible (visible); }
@@ -30,6 +33,7 @@ public:
     juce::Rectangle<float> envelopeValueBounds() const { return envelopeValues; }
     juce::Rectangle<float> spectrumBounds() const { return spectrum; }
     juce::Rectangle<int> waveformBounds() const;
+    void paintPortraitWave (juce::Graphics&, juce::Rectangle<float>, const MelodicPatch&, double, juce::Component&);
     bool browsing() const { return browser.isVisible(); }
     std::function<void(bool)> onVisibility;
     SoundAction recordMod { true };
@@ -47,7 +51,8 @@ private:
     std::unique_ptr<PluckPreview> previewWave;
     TrackPlaybackButton power { "Melodic" }, solo { "S" };
     juce::TextButton voiceMenu, undo, redo, load { "Load" }, save { "Save" }, back { "Back" };
-    juce::Rectangle<int> presetName;
+    juce::TextButton previousPreset, nextPreset, presetName;
+    juce::File localPresets() const;
     std::array<juce::TextButton, 4> pitchButtons;
     std::array<SoundDial, 17> dials;
     juce::Rectangle<float> envelope, envelopeValues;

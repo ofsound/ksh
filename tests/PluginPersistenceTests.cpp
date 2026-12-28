@@ -382,6 +382,116 @@ TEST_CASE ("Unsupported host project versions are saved byte for byte until repl
     CHECK (parsePersistencePayload ({ static_cast<const char*> (saved.getData()), saved.getSize() }).has_value());
 }
 
+TEST_CASE ("Rejected host states survive saves verbatim without replacing the working pattern", "[plugin][persistence][session]")
+{
+    PluginProcessor processor;
+    configureSnarePattern (processor);
+    const auto supported = getPluginState (processor);
+    auto payload = processor.enginePersistenceState();
+    std::string rejected;
+    SECTION ("Bad JSON including embedded zero bytes") { rejected = std::string ("bad\0state", 9); }
+    SECTION ("Invalid recording offset") { payload["patternRecordOffsetMs"] = 101; }
+    SECTION ("Invalid recording strength") { payload["patternRecordQuantizeStrength"] = "broken"; }
+    SECTION ("Engine validation failed") { payload["cells"] = nlohmann::json::object(); }
+    SECTION ("Unknown patch shape") { payload["melodic"] = { { "enabled", true }, { "patch", { 1, 2, 3 } } }; }
+    if (rejected.empty()) rejected = "  " + payload.dump() + "\n";
+    REQUIRE_FALSE (processor.loadStateFromData (rejected.data(), static_cast<int> (rejected.size())));
+    CHECK_FALSE (processor.hasRejectedHostState());
+    CHECK (getPluginState (processor) == supported);
+    setPluginStateText (processor, rejected);
+    CHECK (processor.hostStateError() == PluginProcessor::HostStateError::invalidData);
+    CHECK (processor.engineStateSnapshot().sources[0][1][4].enabled);
+    const juce::MemoryBlock original (rejected.data(), rejected.size());
+    CHECK (getPluginState (processor) == original);
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 93 }));
+    CHECK (getPluginState (processor) == original);
+    setPluginState (processor, supported);
+    CHECK_FALSE (processor.hasRejectedHostState());
+    CHECK_FALSE (processor.engineStateSnapshot().sources[0][0][0].enabled);
+    setPluginStateText (processor, rejected);
+    processor.resetProject();
+    CHECK_FALSE (processor.hasRejectedHostState());
+    CHECK (getPluginState (processor) != original);
+}
+
+TEST_CASE ("Solo survives editor recreation without entering the project or host state", "[plugin][persistence][solo]")
+{
+    PluginProcessor processor;
+    REQUIRE (processor.dispatchUiEngineCommand ("source_channel_mute", { 1, 1, true }));
+    processor.markDocumentClean();
+    const auto project = processor.enginePersistenceState();
+    const auto session = getPluginState (processor);
+    {
+        ui::EditorController controller (processor);
+        controller.toggleSolo (0);
+        controller.toggleSolo (2, true);
+        CHECK (controller.trackMix().muted[0]);
+        CHECK_FALSE (controller.state.playback.sourceChannelMutes[0][0]);
+        CHECK (controller.state.playback.sourceChannelMutes[0][1]);
+        CHECK_FALSE (controller.state.playback.sourceChannelMutes[0][2]);
+        CHECK (processor.enginePersistenceState() == project);
+        CHECK (getPluginState (processor) == session);
+        controller.undo();
+        CHECK (controller.soloedChannels().count() == 1);
+        controller.redo();
+        CHECK (controller.soloedChannels().count() == 2);
+        CHECK_FALSE (processor.isDocumentModified());
+    }
+    CHECK (getPluginState (processor) == session);
+    ui::EditorController reopened (processor);
+    REQUIRE (reopened.soloedChannels().count() == 2);
+    CHECK (processor.enginePlaybackSnapshot().sourceChannelMutes[0][1]);
+    REQUIRE (reopened.exitSolo());
+    CHECK (reopened.state.playback.sourceChannelMutes[0][0]);
+    CHECK_FALSE (reopened.state.playback.sourceChannelMutes[0][1]);
+    CHECK (processor.enginePersistenceState() == project);
+    reopened.toggleSolo (1);
+    reopened.toggleMute (2);
+    CHECK (processor.engineStateSnapshot().sourceChannelMutes[0][2]);
+    CHECK (reopened.soloedChannels()[1]);
+    setPluginState (processor, session);
+    reopened.refresh();
+    CHECK (reopened.soloedChannels().none());
+    CHECK (reopened.state.playback.sourceChannelMutes[0][0]);
+    CHECK_FALSE (reopened.state.playback.sourceChannelMutes[0][2]);
+}
+
+TEST_CASE ("Closing the editor preserves live mutes and a page loop until the project changes", "[plugin][session][mute-mode]")
+{
+    PluginProcessor processor;
+    REQUIRE (processor.dispatchUiEngineCommand ("steps", { 64 }));
+    const auto saved = getPluginState (processor);
+    const PlaybackPageLoop loop { 0, 16, 16 };
+    processor.setPlaybackPageLoop (loop);
+    {
+        ui::NativeEditor editor (processor);
+        CHECK (editor.layout.firstStep == 16);
+        CHECK (editor.layout.visibleSteps() == 16);
+    }
+    CHECK (processor.getPlaybackPageLoop() == loop);
+    {
+        ui::EditorController controller (processor);
+        ui::PatternGrid grid (controller);
+        grid.setMuteMode (true);
+        PerformanceTrackMix live;
+        live.solo.set (2);
+        grid.setModuleMix (live);
+    }
+    CHECK (processor.getPlaybackPageLoop() == loop);
+    CHECK (getPluginState (processor) == saved);
+    {
+        ui::EditorController controller (processor);
+        ui::PatternGrid grid (controller);
+        CHECK (grid.isMuteMode());
+        CHECK (grid.moduleMix().solo[2]);
+    }
+    setPluginState (processor, saved);
+    ui::EditorController controller (processor);
+    ui::PatternGrid grid (controller);
+    CHECK_FALSE (grid.isMuteMode());
+    CHECK (processor.getPlaybackPageLoop() == PlaybackPageLoop {});
+}
+
 TEST_CASE ("restored plugin emits MIDI from saved pattern", "[plugin][persistence]")
 {
     PluginProcessor original;
@@ -1538,7 +1648,9 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
-    PluginEditor editor (processor, true);
+    juce::TemporaryFile settings (".settings");
+    auto prefs = std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {});
+    PluginEditor editor (processor, true, prefs);
     auto& host = PluginEditorTestPeer::view (editor);
     auto& controller = host.controller;
     const auto rotate = [&] (bool upright)
@@ -1577,6 +1689,30 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         REQUIRE (output.truncate().wasOk());
         REQUIRE (juce::PNGImageFormat().writeImageToStream (image, output));
     };
+    SECTION ("Portrait synth exposes XY, Drive and continuous recording strength")
+    {
+        controller.command ("channel_cc", { 1, 0, 0, 1 }, "Note track");
+        tap (268, 806);
+        capture ("portrait-synth");
+        const auto before = controller.state.playback.melodic.patch;
+        portrait->mouseDown (event (62, 307));
+        portrait->mouseDrag (event (17, 284));
+        portrait->mouseUp (event (17, 284));
+        const auto& patch = controller.state.playback.melodic.patch;
+        CHECK (patch.values[ksh::MelodicPatch::tilt] < 20);
+        CHECK (patch.values[ksh::MelodicPatch::focus] > 50);
+        controller.undo();
+        CHECK (patch == before);
+        portrait->mouseDown (event (370, 535));
+        portrait->mouseDrag (event (370, 487));
+        portrait->mouseUp (event (370, 487));
+        CHECK (patch.values[ksh::MelodicPatch::drive] > before.values[ksh::MelodicPatch::drive]);
+        tap (24, 28);
+        portrait->mouseDown (event (314, 210));
+        portrait->mouseDrag (event (314, 250));
+        portrait->mouseUp (event (314, 250));
+        CHECK (processor.getPatternRecordingQuantizeStrength() == 72);
+    }
     SECTION ("step edits, tempo, transport and undo are shared")
     {
         processor.setStandaloneTempoBpm (117);
@@ -1610,7 +1746,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     }
     SECTION ("pattern, pages, overview, sounds, song and pads")
     {
-        tap (164, 80);
+        tap (114, 80);
         REQUIRE (controller.source() == 1);
         controller.command ("source_steps", { 2, 64 }, "Length");
         tap (46, 590);
@@ -1659,6 +1795,380 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         controller.undo();
         CHECK (controller.cell ({ 0, 0 }).roll == 1);
         CHECK (controller.cell ({ 0, 0 }).enabled);
+    }
+    SECTION ("Standalone Song plays both patterns and loops independently of the edit selection")
+    {
+        processor.prepareToPlay (48000, 512);
+        processor.setStandaloneTempoBpm (120);
+        controller.command ("channel_cc", { 1, 0, 1, 1 }, "Note track");
+        controller.command ("cell", { 1, 1, 1, 1, 55 }, "First hit");
+        controller.command ("cell", { 2, 1, 1, 1, 90 }, "Second hit");
+        tap (368, 806);
+        tap (320, 125);
+        tap (114, 80);
+        tap (320, 125);
+        const auto& state = controller.state.playback;
+        REQUIRE (state.song.enabled);
+        REQUIRE (state.song.count == 2);
+        REQUIRE (state.song.blocks[0].source == 0);
+        REQUIRE (state.song.blocks[1].source == 1);
+        tap (385, 28);
+        REQUIRE (processor.isStandaloneTransportPlaying());
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::MidiBuffer midi;
+        std::vector<int> velocities;
+        for (int loop = 0; loop < 3; ++loop)
+        {
+            const int start = loop == 0 ? 0 : state.timeline.ends[static_cast<size_t> (loop - 1)];
+            for (int i = 0; i < 250; ++i)
+            {
+                midi.clear();
+                processor.processBlock (audio, midi);
+                for (const auto metadata : midi)
+                    if (metadata.getMessage().isNoteOn()) velocities.push_back (metadata.getMessage().getVelocity());
+                if (processor.getGlobalStepForUi() >= start + 1) break;
+            }
+            (void) controller.poll();
+            REQUIRE (controller.playingGlobalStep >= start + 1);
+            CHECK (state.timeline.at (state.song, controller.playingGlobalStep).block == loop % 2);
+            const auto frame = portrait->createComponentSnapshot (portrait->getLocalBounds());
+            // The white progress bar follows playback, including when the edit selection stays on pattern 2.
+            CHECK ((frame.getPixelAt (24, 213) == ksh::ui::Palette::white) == (loop % 2 == 0));
+            CHECK ((frame.getPixelAt (229, 213) == ksh::ui::Palette::white) == (loop % 2 == 1));
+            capture ("portrait-song-playing-" + juce::String (loop));
+        }
+        CHECK (velocities == std::vector<int> { 55, 90, 55 });
+    }
+    SECTION ("Appending fills the Song list before scrolling and keeps the last page full")
+    {
+        tap (368, 806);
+        tap (320, 125);
+        tap (114, 80);
+        for (int i = 1; i < 8; ++i) tap (320, 125);
+        const auto& live = controller.state.playback.song;
+        REQUIRE (live.count == 8);
+        capture ("portrait-song-eight");
+        tap (145, 185);
+        tap (262, 750); // Change duration on the first visible row.
+        CHECK (live.blocks[0].quarters == 8);
+        tap (320, 375);
+        tap (262, 750);
+        CHECK (live.blocks[7].quarters == 8);
+        for (int i = 0; i < 13; ++i) tap (320, 125);
+        REQUIRE (live.count == 21);
+        capture ("portrait-song-twenty-one");
+        tap (145, 185);
+        tap (262, 750);
+        CHECK (live.blocks[6].quarters == 8);
+        tap (60, 700);
+        tap (145, 185);
+        tap (262, 750);
+        CHECK (live.blocks[0].quarters == 16);
+    }
+    SECTION ("Song rows drag in either direction as one undoable move")
+    {
+        ksh::Song song;
+        song.count = 3;
+        song.blocks[0] = { 0, 2 };
+        song.blocks[1] = { 1, 4 };
+        song.blocks[2] = { 2, 8 };
+        controller.command ("song", song.json(), "Set song");
+        tap (368, 806);
+        const auto& live = controller.state.playback.song;
+        portrait->mouseDown (event (190, 185));
+        portrait->mouseDrag (event (190, 250));
+        CHECK (live.blocks[0] == song.blocks[0]);
+        capture ("portrait-song-drag");
+        portrait->mouseUp (event (190, 250));
+        CHECK (live.blocks[0] == song.blocks[1]);
+        CHECK (live.blocks[1] == song.blocks[2]);
+        CHECK (live.blocks[2] == song.blocks[0]);
+        controller.undo();
+        REQUIRE (live.blocks[0] == song.blocks[0]);
+        portrait->mouseDown (event (150, 250));
+        portrait->mouseDrag (event (150, 185));
+        portrait->mouseUp (event (150, 185));
+        CHECK (live.blocks[0] == song.blocks[2]);
+        CHECK (live.blocks[1] == song.blocks[0]);
+        CHECK (live.blocks[2] == song.blocks[1]);
+        portrait->mouseDown (event (150, 185));
+        portrait->mouseDrag (event (150, 250));
+        portrait->mouseUp (event (150, 810));
+        CHECK (live.blocks[0] == song.blocks[2]);
+        portrait->mouseDown (event (150, 185));
+        portrait->mouseDrag (event (310, 185));
+        portrait->mouseUp (event (310, 185));
+        CHECK (live.blocks[1] == song.blocks[2]);
+    }
+    SECTION ("Play shows the entire pattern and updates on a recorded pad hit")
+    {
+        host.layout.reverseTracks = true;
+        processor.prepareToPlay (48000, 512);
+        controller.command ("source_steps", { 1, 64 }, "Length");
+        controller.command ("cell", { 1, controller.state.playback.channelCount, 64, 1, 100 }, "Last hit");
+        tap (160, 806);
+        tap (336, 28);
+        REQUIRE (processor.isPatternRecordingEnabled());
+        REQUIRE_FALSE (controller.cell ({ 0, 0 }).enabled);
+        const auto before = portrait->createComponentSnapshot (portrait->getLocalBounds());
+        CHECK (before.getPixelAt (408, 132) != before.getPixelAt (402, 132));
+        processor.setStandaloneTransportPlaying (true);
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::MidiBuffer midi;
+        processor.processBlock (audio, midi);
+        tap (64, 650);
+        (void) controller.poll();
+        REQUIRE (controller.cell ({ 0, 0 }).enabled);
+        const auto after = portrait->createComponentSnapshot (portrait->getLocalBounds());
+        CHECK (after.getPixelAt (22, 237).getRed() > after.getPixelAt (22, 237).getGreen());
+        CHECK (after.getPixelAt (22, 237) != before.getPixelAt (22, 237));
+        capture ("portrait-recording");
+    }
+    SECTION ("Overview follows the actual number of visible steps and wraps with playback")
+    {
+        const int width = GENERATE (430, 375, 320);
+        const int columns = width == 430 ? 8 : width == 375 ? 6 : 5;
+        host.layout.reverseTracks = false;
+        editor.setVisible (true);
+        editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+        PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 0, static_cast<float> (width), 839 }, true);
+        const auto buttonX = static_cast<float> (width) - 55;
+        tap (32, 28);
+        CHECK (portrait->findChildWithID ("colorSchemes") == nullptr);
+        tap (buttonX, 515);
+        REQUIRE (prefs->getBoolValue ("portraitFollow", false));
+        tap (32, 28);
+        tap (buttonX, 740); // Mini grid opens Overview.
+        processor.prepareToPlay (48000, 512);
+        processor.setStandaloneTempoBpm (120);
+        processor.setStandaloneTransportPlaying (true);
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::MidiBuffer midi;
+        const auto advanceTo = [&] (int step)
+        {
+            for (int i = 0; i < 210 && processor.getCurrentStepForUi() != step; ++i)
+            {
+                midi.clear();
+                processor.processBlock (audio, midi);
+            }
+            REQUIRE (processor.getCurrentStepForUi() == step);
+            REQUIRE (portrait->isShowing());
+            const auto deadline = juce::Time::getMillisecondCounterHiRes() + 500;
+            do
+            {
+                juce::Thread::sleep (40);
+                juce::Timer::callPendingTimersSynchronously();
+            } while (controller.playingStep != step && juce::Time::getMillisecondCounterHiRes() < deadline);
+            REQUIRE (controller.playingStep == step);
+        };
+        advanceTo (columns);
+        portrait->mouseDown (event (80, 140));
+        advanceTo (columns + 1);
+        portrait->mouseUp (event (80, 140));
+        CHECK (controller.cell ({ 0, 0 }).enabled);
+        advanceTo (columns + 1);
+        tap (80, 140);
+        CHECK (controller.cell ({ 0, columns }).enabled);
+        advanceTo (1);
+        tap (80, 140);
+        CHECK_FALSE (controller.cell ({ 0, 0 }).enabled);
+        CHECK (controller.cell ({ 0, columns }).enabled);
+
+        tap (32, 28);
+        tap (buttonX, 515);
+        REQUIRE_FALSE (prefs->getBoolValue ("portraitFollow", true));
+        tap (32, 28);
+        advanceTo (columns + 1);
+        tap (80, 140);
+        CHECK (controller.cell ({ 0, 0 }).enabled);
+        CHECK (controller.cell ({ 0, columns }).enabled);
+    }
+    SECTION ("portrait humanize controls share values and undo with landscape")
+    {
+        controller.command ("velocity_humanize", { 0 });
+        controller.command ("timing_humanize", { 0 });
+        tap (32, 28);
+        const auto drag = [&] (float x)
+        {
+            portrait->mouseDown (event (x, 725));
+            portrait->mouseDrag (event (x, 690));
+            portrait->mouseDrag (event (x, 655));
+            portrait->mouseUp (event (x, 655));
+        };
+        drag (100);
+        const int amount = controller.state.playback.velocityHumanize;
+        REQUIRE (amount > 0);
+        CHECK (controller.state.playback.timingHumanize == 0);
+        drag (320);
+        REQUIRE (controller.state.playback.timingHumanize == amount);
+        controller.undo();
+        CHECK (controller.state.playback.timingHumanize == 0);
+        tap (100, 725);
+        tap (100, 725);
+        CHECK (controller.state.playback.velocityHumanize == 0);
+        controller.undo();
+        rotate (false);
+        CHECK (controller.state.playback.velocityHumanize == amount);
+    }
+    SECTION ("the entire pattern strip selects patterns")
+    {
+        tap (415, 80);
+        CHECK (controller.source() == 5);
+        tap (15, 80);
+        CHECK (controller.source() == 0);
+    }
+    SECTION ("horizontal strokes fill skipped steps and erase in one undo per stroke")
+    {
+        controller.command ("source_steps", { 1, 32 }, "Length");
+        tap (160, 200);
+        portrait->mouseDown (event (60, 200));
+        portrait->mouseDrag (event (400, 300));
+        REQUIRE (controller.editing());
+        portrait->mouseDrag (event (160, 320));
+        portrait->mouseUp (event (160, 320));
+        for (int i = 0; i < 4; ++i)
+        {
+            CHECK (controller.cell ({ 0, i }).enabled);
+            CHECK_FALSE (controller.cell ({ 0, i + 4 }).enabled);
+        }
+        portrait->mouseDown (event (370, 200));
+        portrait->mouseDrag (event (250, 200));
+        portrait->mouseUp (event (5, 200));
+        for (int i = 0; i < 4; ++i) CHECK_FALSE (controller.cell ({ 0, i }).enabled);
+        controller.undo();
+        for (int i = 0; i < 4; ++i) CHECK (controller.cell ({ 0, i }).enabled);
+        controller.undo();
+        for (int i = 0; i < 4; ++i) CHECK (controller.cell ({ 0, i }).enabled == (i == 1));
+        portrait->mouseDown (event (60, 308));
+        portrait->mouseDrag (event (370, 308));
+        rotate (false);
+        CHECK_FALSE (controller.editing());
+        for (int i = 4; i < 8; ++i) CHECK_FALSE (controller.cell ({ 0, i }).enabled);
+    }
+    SECTION ("holding a Grid track opens its Sounds controls")
+    {
+        portrait->mouseDown (event (114, 130));
+        portrait->mouseUp (event (114, 130, 420));
+        portrait->mouseDown (event (210, 265));
+        portrait->mouseDrag (event (210, 218));
+        portrait->mouseUp (event (210, 218));
+        CHECK (controller.state.playback.channels[1].sound.current().semitones > 0);
+        CHECK (controller.state.playback.channels[0].sound.current().semitones == 0);
+        tap (55, 806);
+        tap (60, 200);
+        CHECK (controller.cell ({ 1, 0 }).enabled);
+    }
+    SECTION ("mini grid scrolls in the landscape track direction without moving focus")
+    {
+        const bool reverse = GENERATE (false, true);
+        host.layout.reverseTracks = reverse;
+        tap (60, 200);
+        const auto original = portrait->createComponentSnapshot (portrait->getLocalBounds());
+        const float start = reverse ? 630.0f : 750.0f;
+        const float end = reverse ? 750.0f : 630.0f;
+        const auto swipe = [&] (float from, float to)
+        {
+            portrait->mouseDown (event (190, from));
+            portrait->mouseDrag (event (190, to));
+            portrait->mouseUp (event (190, to));
+        };
+        swipe (start, end);
+        const auto scrolled = portrait->createComponentSnapshot (portrait->getLocalBounds());
+        const int row = reverse ? 761 : 628;
+        CHECK (original.getPixelAt (82, row) != scrolled.getPixelAt (82, row));
+        swipe (end, start);
+        const auto restored = portrait->createComponentSnapshot (portrait->getLocalBounds());
+        CHECK (original.getPixelAt (82, row) == restored.getPixelAt (82, row));
+        tap (160, 200);
+        CHECK (controller.cell ({ 0, 1 }).enabled);
+    }
+    SECTION ("cycle phases and rhythm shortcuts edit the held step")
+    {
+        portrait->mouseDown (event (60, 200));
+        portrait->mouseUp (event (60, 200, 420));
+        tap (190, 755);
+        tap (138, 755);
+        REQUIRE (controller.cell ({ 0, 0 }).cycle == 4);
+        CHECK (controller.cell ({ 0, 0 }).cycleMask == 5);
+        tap (280, 590);
+        capture ("portrait-presets");
+        tap (210, 650);
+        CHECK (controller.cell ({ 0, 0 }).roll == 3);
+        CHECK (controller.cell ({ 0, 0 }).span == ui::rhythmPresets[1].span (controller.state.playback.beatsPerStep));
+        tap (280, 590);
+        tap (350, 730);
+        CHECK (controller.cell ({ 0, 0 }).roll == 4);
+        CHECK (controller.cell ({ 0, 0 }).span == 1);
+        CHECK (controller.cell ({ 0, 0 }).cycleMask == 5);
+    }
+    SECTION ("the Jam pad and header launch the downbeat before release")
+    {
+        const bool header = GENERATE (false, true);
+        processor.prepareToPlay (48000, 512);
+        tap (160, 806);
+        tap (80, 745);
+        REQUIRE (processor.triggerTrackFromUi (0, 115));
+        REQUIRE (processor.pollJamCapture());
+        juce::Thread::sleep (1000); // A valid Jam must span at least 800 ms.
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::MidiBuffer midi;
+        processor.processBlock (audio, midi);
+        processor.takeSoundActivity (0);
+        const auto finish = header ? event (390, 27) : event (80, 745);
+        portrait->mouseDown (finish);
+        REQUIRE (processor.isStandaloneTransportPlaying());
+        processor.processBlock (audio, midi);
+        CHECK (processor.takeSoundActivity (0).noteOn);
+        portrait->mouseUp (finish);
+        CHECK (processor.isStandaloneTransportPlaying());
+    }
+    SECTION ("double taps reset the whole dial tile to its own default")
+    {
+        controller.command ("channel_sound", { 1, TrackSound::volume, 45 }, "Set volume");
+        controller.command ("channel_sound", { 1, TrackSound::decay, 23 }, "Set decay");
+        tap (268, 806);
+        tap (320, 660);
+        tap (320, 260);
+        CHECK (controller.state.playback.channels[0].sound.level == 45);
+        CHECK (controller.state.playback.channels[0].sound.current().decayAmount == 23);
+        tap (390, 280);
+        CHECK (controller.state.playback.channels[0].sound.current().decayAmount == 100);
+        tap (320, 660);
+        tap (390, 680);
+        CHECK (controller.state.playback.channels[0].sound.level == 80);
+        controller.undo();
+        CHECK (controller.state.playback.channels[0].sound.level == 45);
+        CHECK (controller.state.playback.channels[0].sound.current().decayAmount == 100);
+    }
+    SECTION ("filter and envelope previews follow dial drags")
+    {
+        processor.prepareToPlay (48000, 512);
+        tap (268, 806);
+        const auto snapshot = [&] { return portrait->createComponentSnapshot (portrait->getLocalBounds()); };
+        const auto idle = snapshot();
+        portrait->mouseDown (event (210, 265));
+        portrait->mouseDrag (event (210, 218));
+        capture ("portrait-tune");
+        CHECK (snapshot().getPixelAt (50, 80) != idle.getPixelAt (50, 80));
+        portrait->mouseUp (event (210, 218));
+        CHECK (snapshot().getPixelAt (50, 80) == idle.getPixelAt (50, 80));
+        portrait->mouseDown (event (76, 400));
+        portrait->mouseDrag (event (76, 444));
+        capture ("portrait-filter");
+        portrait->mouseUp (event (76, 444));
+        CHECK (controller.state.playback.channels[0].sound.current().tone < 0);
+        controller.command ("channel_cc", { 1, 0, 1, 1 }, "Note track");
+        const int before = controller.state.playback.melodic.patch.values[MelodicPatch::attack];
+        portrait->mouseDown (event (60, 400));
+        portrait->mouseDrag (event (60, 370));
+        capture ("portrait-attack");
+        portrait->mouseUp (event (60, 370));
+        CHECK (controller.state.playback.melodic.patch.values[MelodicPatch::attack] > before);
+        tap (60, 400);
+        tap (65, 400);
+        CHECK (controller.state.playback.melodic.patch.values[MelodicPatch::attack] == MelodicPatch {}.values[MelodicPatch::attack]);
+        PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 20, 375, 647 }, true);
+        capture ("portrait-se-synth");
     }
     SECTION ("a new document cannot receive a release from the previous one")
     {

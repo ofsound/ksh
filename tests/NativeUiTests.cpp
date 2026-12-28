@@ -1338,6 +1338,9 @@ TEST_CASE ("Keyboard modifier toggle gates Shift and Option without disabling ex
     grid.modifierKeysChanged (option);
     CHECK (grid.displayLayer() == Layer::chance);
     controller.selected.set (0);
+    CHECK_FALSE (grid.isCopyMode());
+    CHECK (grid.displayLayer() == Layer::chance);
+    grid.modifierKeysChanged (shift);
     CHECK (grid.isCopyMode());
 
     controller.keyboardModifiersEnabled = false;
@@ -4792,7 +4795,7 @@ TEST_CASE ("Option temporarily shows Chance while the button preserves its latch
     CHECK (toggle->getToggleState());
 }
 
-TEST_CASE ("Option edits unselected Chance values and keeps the gesture layer until release", "[native-ui]")
+TEST_CASE ("Option edits individual and selected Chance values and keeps the gesture layer until release", "[native-ui]")
 {
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 90, 60 }));
@@ -4800,6 +4803,14 @@ TEST_CASE ("Option edits unselected Chance values and keeps the gesture layer un
     NativeEditor editor (processor);
     auto* grid = findPatternGrid (editor);
     REQUIRE (grid != nullptr);
+    const bool selected = GENERATE (false, true);
+    if (selected)
+    {
+        editor.controller.selectLatched = true;
+        editor.controller.selected.set (0);
+        editor.controller.selected.set (1);
+        editor.sync();
+    }
     const auto before = editor.controller.cell ({ 0, 0 });
     const auto second = editor.controller.cell ({ 0, 1 });
     const auto start = grid->layout.cell ({ 0, 0 }).getCentre();
@@ -4812,6 +4823,7 @@ TEST_CASE ("Option edits unselected Chance values and keeps the gesture layer un
     expected.probability += 8;
     CHECK (editor.controller.cell ({ 0, 0 }) == expected);
     auto expectedSecond = second;
+    if (selected) expectedSecond.probability += 8;
     CHECK (editor.controller.cell ({ 0, 1 }) == expectedSecond);
     editor.modifierKeysChanged (juce::ModifierKeys (left));
     CHECK (grid->displayLayer() == Layer::chance);
@@ -4823,7 +4835,7 @@ TEST_CASE ("Option edits unselected Chance values and keeps the gesture layer un
     CHECK (editor.controller.cell ({ 0, 1 }) == second);
 }
 
-TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch", "[native-ui]")
+TEST_CASE ("Shift arms selection duplication on desktop and is ignored on touch", "[native-ui]")
 {
     const auto layer = GENERATE (Layer::velocity, Layer::chance);
     const int viewport = GENERATE (0, 1, 2);
@@ -4862,9 +4874,9 @@ TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch
     const auto first = controller.cell ({ 0, 0 });
     const auto second = controller.cell ({ 0, 1 });
     editor.sync();
-    const int option = juce::ModifierKeys::altModifier;
+    const int shift = juce::ModifierKeys::shiftModifier;
     const int left = juce::ModifierKeys::leftButtonModifier;
-    editor.modifierKeysChanged (juce::ModifierKeys (option));
+    editor.modifierKeysChanged (juce::ModifierKeys (shift));
     CHECK (grid->displayLayer() == layer);
     const bool touch = editor.layout.usesTouchInspector();
     CHECK_FALSE (heading->getToggleState());
@@ -4880,13 +4892,13 @@ TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch
     CHECK_FALSE (grid->copySelection);
     const auto start = grid->layout.cell ({ 0, 0 }).getCentre();
     const auto end = grid->layout.cell ({ 1, 4 }).getCentre();
-    grid->mouseMove (gridEvent (*grid, start, start, option));
+    grid->mouseMove (gridEvent (*grid, start, start, shift));
     CHECK (grid->getMouseCursor() == juce::MouseCursor (juce::MouseCursor::CopyingCursor));
-    grid->mouseDown (gridEvent (*grid, start, start, left | option));
+    grid->mouseDown (gridEvent (*grid, start, start, left | shift));
 
     SECTION ("Dragging copies the entire selection and supports undo redo")
     {
-        grid->mouseDrag (gridEvent (*grid, end, start, left | option, true));
+        grid->mouseDrag (gridEvent (*grid, end, start, left | shift, true));
         CHECK (grid->displayLayer() == layer);
         const auto preview = grid->createComponentSnapshot (grid->getLocalBounds());
         const auto blank = grid->layout.cell ({ 1, 6 }).getCentre();
@@ -4900,7 +4912,7 @@ TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch
             const auto bottom = preview.getPixelAt (x, juce::roundToInt (cell.getY() + cell.getHeight() * 0.85f));
             CHECK (bottom.getPerceivedBrightness() > top.getPerceivedBrightness() + 0.12f);
         }
-        grid->mouseUp (gridEvent (*grid, end, start, option, true));
+        grid->mouseUp (gridEvent (*grid, end, start, shift, true));
         CHECK (controller.cell ({ 0, 0 }) == first);
         CHECK (controller.cell ({ 0, 1 }) == second);
         CHECK (controller.cell ({ 1, 4 }) == first);
@@ -4920,14 +4932,14 @@ TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch
     }
     SECTION ("Clicking without dragging leaves selected notes intact")
     {
-        grid->mouseUp (gridEvent (*grid, start, start, option));
+        grid->mouseUp (gridEvent (*grid, start, start, shift));
         CHECK (controller.cell ({ 0, 0 }) == first);
         CHECK (controller.cell ({ 0, 1 }) == second);
         CHECK_FALSE (controller.canUndo());
     }
     SECTION ("Cancelling a duplicate drag leaves the pattern intact")
     {
-        grid->mouseDrag (gridEvent (*grid, end, start, left | option, true));
+        grid->mouseDrag (gridEvent (*grid, end, start, left | shift, true));
         grid->cancelGesture();
         CHECK (controller.cell ({ 0, 0 }) == first);
         CHECK (controller.cell ({ 0, 1 }) == second);
@@ -4943,9 +4955,9 @@ TEST_CASE ("Option arms selection duplication on desktop and is ignored on touch
     CHECK_FALSE (grid->copySelection);
 }
 
-TEST_CASE ("Option can switch a selection drag between moving and copying", "[native-ui]")
+TEST_CASE ("Shift can switch a selection drag between moving and copying", "[native-ui]")
 {
-    const bool optionInitially = GENERATE (false, true);
+    const bool shiftInitially = GENERATE (false, true);
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 90, 60, 4, 5, 3 }));
     EditorController controller (processor);
@@ -4957,17 +4969,17 @@ TEST_CASE ("Option can switch a selection drag between moving and copying", "[na
     const auto start = grid.layout.cell ({ 0, 0 }).getCentre();
     const auto end = grid.layout.cell ({ 1, 4 }).getCentre();
     const int left = juce::ModifierKeys::leftButtonModifier;
-    const int option = juce::ModifierKeys::altModifier;
-    const int initial = optionInitially ? option : 0;
-    const int final = optionInitially ? 0 : option;
+    const int shift = juce::ModifierKeys::shiftModifier;
+    const int initial = shiftInitially ? shift : 0;
+    const int final = shiftInitially ? 0 : shift;
     grid.mouseDown (gridEvent (grid, start, start, left | initial));
     grid.mouseDrag (gridEvent (grid, end, start, left | initial, true));
     grid.modifierKeysChanged (juce::ModifierKeys (left | final));
-    CHECK (grid.isCopyMode() == !optionInitially);
+    CHECK (grid.isCopyMode() == !shiftInitially);
     CHECK (grid.displayLayer() == Layer::velocity);
     grid.mouseUp (gridEvent (grid, end, start, final, true));
     CHECK (controller.cell ({ 1, 4 }) == original);
-    CHECK (controller.cell ({ 0, 0 }).enabled == !optionInitially);
+    CHECK (controller.cell ({ 0, 0 }).enabled == !shiftInitially);
     controller.undo();
     CHECK (controller.cell ({ 0, 0 }) == original);
     CHECK_FALSE (controller.cell ({ 1, 4 }).enabled);
@@ -5037,7 +5049,7 @@ TEST_CASE ("Move and copy drags show selection outlines only at the destination"
     const auto preview = readPixel (destinationPoint);
     CHECK (contrast (destinationBackground, preview) > ghostHit);
 
-    grid.modifierKeysChanged (juce::ModifierKeys (left | juce::ModifierKeys::altModifier));
+    grid.modifierKeysChanged (juce::ModifierKeys (left | juce::ModifierKeys::shiftModifier));
     CHECK (readPixel (sourcePoint) == sourceColour);
     CHECK (readPixel (outlinePoint) == outlineBackground);
     CHECK (readPixel (destinationPoint) == preview);
@@ -5048,7 +5060,7 @@ TEST_CASE ("Move and copy drags show selection outlines only at the destination"
     CHECK (readPixel (outlinePoint) == outlineColour);
 }
 
-TEST_CASE ("Releasing Option preserves the selected steps and their grid layer", "[native-ui][grid-selection]")
+TEST_CASE ("Releasing Shift preserves the selected steps and their grid layer", "[native-ui][grid-selection]")
 {
     PluginProcessor processor;
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 3, 1, 90 }));
@@ -5063,7 +5075,7 @@ TEST_CASE ("Releasing Option preserves the selected steps and their grid layer",
     grid.setSize (Layout::fullWidth, juce::roundToInt (grid.layout.gridHeight()));
     grid.sync();
 
-    grid.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::altModifier));
+    grid.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
     CHECK (grid.isCopyMode());
     CHECK (grid.displayLayer() == controller.layer);
     grid.modifierKeysChanged ({});
@@ -5098,11 +5110,11 @@ TEST_CASE ("Select drags move or duplicate cells from either grid layer", "[nati
     const juce::Point<float> start { bounds.getCentreX(), bounds.getY() + bounds.getHeight() * (fromCycleStrip ? 0.9f : 0.5f) };
     const auto end = grid.layout.cell (destination).getCentre();
     const int left = juce::ModifierKeys::leftButtonModifier;
-    const int option = copy ? juce::ModifierKeys::altModifier : 0;
+    const int shift = copy ? juce::ModifierKeys::shiftModifier : 0;
     grid.mouseDown (gridEvent (grid, start, start, left));
     grid.mouseDrag (gridEvent (grid, end, start, left, true));
-    grid.modifierKeysChanged (juce::ModifierKeys (left | option));
-    grid.mouseUp (gridEvent (grid, end, start, option, true));
+    grid.modifierKeysChanged (juce::ModifierKeys (left | shift));
+    grid.mouseUp (gridEvent (grid, end, start, shift, true));
     CHECK (controller.cell (destination) == original);
     CHECK (controller.cell (source).enabled == copy);
     CHECK (controller.selection() == std::vector<Location> { destination });
@@ -7568,6 +7580,8 @@ TEST_CASE ("Track color popover stays above toolbar segments and follows the vis
 {
     PluginProcessor processor;
     NativeEditor editor (processor);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    editor.setVisible (true);
     auto* grid = findPatternGrid (editor);
     REQUIRE (grid != nullptr);
     const int firstTrack = editor.layout.channelForTrack (editor.layout.firstTrack);
@@ -7575,6 +7589,7 @@ TEST_CASE ("Track color popover stays above toolbar segments and follows the vis
     auto* anchor = grid->trackTitle (firstTrack);
     REQUIRE (anchor != nullptr);
     const auto point = anchor->getLocalBounds().toFloat().getCentre();
+    REQUIRE (editor.getComponentAt (editor.getLocalPoint (anchor, point.toInt())) == anchor);
     anchor->mouseDown (gridEvent (*anchor, point, point, juce::ModifierKeys::rightButtonModifier));
     anchor->mouseUp (gridEvent (*anchor, point, point, 0));
 
@@ -7598,8 +7613,17 @@ TEST_CASE ("Track color popover stays above toolbar segments and follows the vis
     secondAnchor->mouseUp (gridEvent (*secondAnchor, secondPoint, secondPoint, 0));
     CHECK (juce::Component::getCurrentlyModalComponent() == popup);
     CHECK (picker->getTitle() == "Track " + juce::String (secondTrack + 1) + " color");
-    popup->exitModalState (0);
-    popup->setVisible (false);
+    auto* schemes = chooserButton (*picker, "Track colors");
+    REQUIRE (schemes);
+    schemes->onClick();
+    auto* form = dynamic_cast<ColorSchemeControls*> (editor.findChildWithID ("colorSchemes"));
+    REQUIRE (form);
+    CHECK_FALSE (popup->isVisible());
+    CHECK (form->isVisible());
+    CHECK (form->getBounds() == editor.getLocalBounds());
+    CHECK (editor.getComponentAt (editor.getLocalPoint (anchor, point.toInt())) == form);
+    CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    CHECK_FALSE (form->isVisible());
 }
 
 TEST_CASE ("Non-phone compact accent belongs to View and leaves both step pages available", "[native-ui][accent][compact]")
@@ -7954,11 +7978,10 @@ TEST_CASE ("Settings preserves the active view and edits recording in place", "[
     CHECK (chooserButton (*view, "Show 16 Tracks") == nullptr);
     CHECK (view->isVisible());
     CHECK_FALSE (processor.isDocumentModified());
-    for (size_t i = 0; i < view->quantize.size(); ++i)
+    for (int strength : { 0, 1, 37, 93, 100 })
     {
-        view->quantize[i].onClick();
-        CHECK (processor.getPatternRecordingQuantizeStrength() == static_cast<int> (i) * 25);
-        CHECK (view->quantize[i].getToggleState());
+        view->quantize.onChange (strength);
+        CHECK (processor.getPatternRecordingQuantizeStrength() == strength);
     }
     view->offset.onChange (-100);
     CHECK_FALSE (view->earlier.isEnabled());
@@ -8087,6 +8110,15 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     CHECK (view->visiblePads.getParentComponent() == appearance);
     CHECK (view->reverse.getParentComponent() == appearance);
     CHECK (view->values.getParentComponent() == appearance);
+    CHECK (view->channelColors.getParentComponent() == appearance);
+    CHECK (view->channelColors.getTitle() == "No track colors");
+    CHECK (view->channelColors.getY() >= view->values.getBottom());
+    CHECK (view->channelColors.getToggleState() != editor.controller.drumColors);
+    view->channelColors.onClick();
+    CHECK_FALSE (editor.controller.drumColors);
+    CHECK (view->channelColors.getToggleState());
+    view->channelColors.onClick();
+    CHECK (editor.controller.drumColors);
     CHECK (view->zen.isVisible() == standalone);
     if (standalone) CHECK (view->zen.getToggleState());
     CHECK (view->audio.isVisible() == standalone);
@@ -8151,7 +8183,7 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         REQUIRE (colors != nullptr);
         const bool initialColors = editor.controller.drumColors;
         const bool initialNumbers = !editor.controller.graphicalCellValues;
-        CHECK (colors->getCurrentState().isChecked() == initialColors);
+        CHECK (colors->getCurrentState().isChecked() != initialColors);
         CHECK (numbers->getCurrentState().isChecked() == initialNumbers);
         const auto clickToggle = [view] (juce::AccessibilityHandler& track)
         {
@@ -8163,7 +8195,7 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
         CHECK (editor.controller.graphicalCellValues == initialNumbers);
         CHECK (editor.controller.drumColors != initialColors);
         CHECK (numbers->getCurrentState().isChecked() != initialNumbers);
-        CHECK (colors->getCurrentState().isChecked() != initialColors);
+        CHECK (colors->getCurrentState().isChecked() == initialColors);
         clickToggle (*numbers);
         clickToggle (*colors);
     }
@@ -9609,6 +9641,35 @@ TEST_CASE ("All Tracks presets restore MIDI outputs even for identical pitches a
     CHECK (tracks[1].controller);
 }
 
+TEST_CASE ("Melodic factory presets are installed once and remain editable", "[melodic]")
+{
+    juce::TemporaryFile temp;
+    const auto local = temp.getFile();
+    const juce::ScopeGuard cleanup ([&] { local.deleteRecursively(); });
+    const auto bank = local.getChildFile ("Factory");
+    REQUIRE (MelodicPreset::installFactory (local).wasOk());
+    const auto files = MelodicPreset::files (bank);
+    REQUIRE (files.size() == 25);
+    MelodicPreset preset;
+    for (const auto& file : files)
+    {
+        INFO (file.getFileName().toStdString());
+        REQUIRE (preset.read (file).wasOk());
+        CHECK (preset.name == file.getFileNameWithoutExtension());
+    }
+    preset.description = "My own edit";
+    REQUIRE (preset.write (files.getLast(), true).wasOk());
+    REQUIRE (MelodicPreset::removeFromFactory (local, files[0]).wasOk());
+    const auto removed = local.getChildFile ("Removed").getChildFile (files[0].getFileName());
+    REQUIRE (removed.existsAsFile());
+    CHECK_FALSE (MelodicPreset::removeFromFactory (local, removed).wasOk());
+    REQUIRE (files[1].deleteFile());
+    REQUIRE (MelodicPreset::installFactory (local).wasOk());
+    CHECK (MelodicPreset::files (bank).size() == 23);
+    REQUIRE (preset.read (files.getLast()).wasOk());
+    CHECK (preset.description == "My own edit");
+}
+
 TEST_CASE ("Melodic presets keep metadata and reject duplicate or malformed files", "[melodic]")
 {
     juce::TemporaryFile temp (".kshmelodic");
@@ -9921,7 +9982,7 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     CHECK (glideDial->getY() == voice->getY());
     CHECK (glideDial->getX() >= voice->getRight());
     glideDial->setValue (20, juce::sendNotificationSync);
-    CHECK (glideDial->formatValue (20) == "80 ms");
+    CHECK (glideDial->formatValue (50) == "80 ms");
     CHECK (patch.values[P::glide] == 20);
     editor.controller.undo();
     auto* octave = chooserButton (*view, "Octave down");
@@ -9929,8 +9990,15 @@ TEST_CASE ("Melodic spectrum edits both axes as one undoable gesture", "[melodic
     REQUIRE ((solo && octave && semitone));
     CHECK (octave->getButtonText() == juce::String::fromUTF8 ("−12"));
     CHECK (semitone->getButtonText() == "+1");
-    CHECK_FALSE (chooserButton (*view, "Previous factory preset"));
-    CHECK_FALSE (chooserButton (*view, "Next factory preset"));
+    auto* previousSound = chooserButton (*view, "Previous factory preset");
+    auto* nextSound = chooserButton (*view, "Next factory preset");
+    auto* soundName = chooserButton (*view, "Melodic preset name");
+    REQUIRE ((previousSound && nextSound && soundName));
+    CHECK (previousSound->getRight() <= soundName->getX());
+    CHECK (soundName->getWidth() >= 120);
+    CHECK (soundName->getRight() <= nextSound->getX());
+    CHECK (previousSound->getWidth() >= 42);
+    CHECK (nextSound->getWidth() >= 42);
     CHECK_FALSE (chooserButton (*view, "Factory presets"));
     REQUIRE (chooserButton (*view, "Load"));
     REQUIRE (chooserButton (*view, "Save"));

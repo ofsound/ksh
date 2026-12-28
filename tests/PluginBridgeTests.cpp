@@ -905,6 +905,34 @@ TEST_CASE ("host macro edits after a MIDI pattern switch keep the new pattern's 
     REQUIRE (engine.sourceSettings[1].rate == "16n");
 }
 
+TEST_CASE ("Solo affects rendered MIDI with the editor closed but never the saved session", "[plugin][bridge][solo]")
+{
+    FixedPlayHead playHead;
+    PluginProcessor plugin;
+    plugin.setPlayHead (&playHead);
+    plugin.prepareToPlay (48000.0, 256);
+    REQUIRE (plugin.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 100 }));
+    REQUIRE (plugin.dispatchUiEngineCommand ("cell", { 1, 2, 1, 1, 100 }));
+    REQUIRE (plugin.dispatchUiEngineCommand ("source_channel_mute", { 1, 1, true }));
+    juce::MemoryBlock saved;
+    {
+        ksh::ui::EditorController controller (plugin);
+        controller.toggleSolo (0);
+        plugin.getStateInformation (saved);
+    }
+    juce::AudioBuffer<float> buffer (2, 256);
+    juce::MidiBuffer midi;
+    plugin.processBlock (buffer, midi);
+    REQUIRE (containsNoteOn (midi, 36));
+    REQUIRE_FALSE (containsNoteOn (midi, 37));
+
+    plugin.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    midi.clear();
+    plugin.processBlock (buffer, midi);
+    CHECK_FALSE (containsNoteOn (midi, 36));
+    CHECK (containsNoteOn (midi, 37));
+}
+
 TEST_CASE ("bypass and state restore release notes that are still sounding", "[plugin][bridge][realtime]")
 {
     PluginProcessor plugin;
@@ -1879,6 +1907,21 @@ TEST_CASE ("Unlocked recording retains played timing across audio buffer sizes",
     CHECK (snapshot.sources[0][0][1].nudge == 6);
     CHECK (snapshot.sources[0][1][2].nudge == -6);
     CHECK (snapshot.sources[0][4][0].nudge == -8);
+}
+
+TEST_CASE ("Pad recording uses the touch timestamp even when dispatch is delayed", "[plugin][record][record-timing]")
+{
+    PluginProcessor plugin;
+    plugin.prepareToPlay (48000.0, 512);
+    plugin.setPatternRecordingQuantizeStrength (0);
+    plugin.setPatternRecordingEnabled (true, 0);
+    PluginProcessorTestPeer::setRecordingClock (plugin, 0.2, 1000.0);
+    REQUIRE (plugin.triggerTrackFromUi (0, 93, 1015.0));
+    REQUIRE (plugin.takePatternRecordingEdits().cells.size() == 1);
+    const auto cell = plugin.editorDocument().sources[0][0][1];
+    CHECK (cell.enabled);
+    CHECK (cell.velocity == 93);
+    CHECK (cell.nudge == -8);
 }
 
 TEST_CASE ("Standalone timestamp capture agrees with the keyboard clock before block remapping", "[plugin][record][record-timing]")

@@ -282,6 +282,8 @@ void MidiPlaybackRunner::reset (bool clearAuditions)
     wasPlaying = false;
     expectedNextPpq = 0.0;
     loopBeatOffset = 0.0;
+    renderedWrap = false;
+    bypassed.store (false, std::memory_order_release);
     lastEmittedGlobalStep = std::nullopt;
     lastScheduledGlobalStep.reset();
     anticipatedLoopStep.reset();
@@ -313,6 +315,8 @@ void MidiPlaybackRunner::resetCycleCounters()
 
 void MidiPlaybackRunner::queueAuditionNote (const MidiNoteEvent& note)
 {
+    if (bypassed.load (std::memory_order_acquire))
+        return;
     [[maybe_unused]] const bool queued = pendingAuditions.try_enqueue (note);
 }
 
@@ -370,6 +374,9 @@ void MidiPlaybackRunner::releaseHeldNotes (juce::MidiBuffer& midiOut)
 
 void MidiPlaybackRunner::suspend (juce::MidiBuffer& midiOut)
 {
+    bypassed.store (true, std::memory_order_release);
+    MidiNoteEvent ignored;
+    while (pendingAuditions.try_dequeue (ignored)) {}
     releaseHeldNotes (midiOut);
     resetCycleCounters();
     wasPlaying = false;
@@ -820,7 +827,7 @@ void MidiPlaybackRunner::scheduleController (const PlaybackSnapshot& snapshot, c
 
 void MidiPlaybackRunner::renderControllers (const PlaybackSnapshot& snapshot, const PlaybackMacros& macros,
                                             const MidiPatternSelectionBlock& selections,
-                                            int sourceAtStart, int numSamples, int endSample, juce::MidiBuffer& midi)
+                                            int sourceAtStart, int numSamples, int endSample, int wrapSample, juce::MidiBuffer& midi)
 {
     const auto matches = [&] (const ControllerPoint& point, int source)
     {
@@ -884,6 +891,15 @@ void MidiPlaybackRunner::renderControllers (const PlaybackSnapshot& snapshot, co
     size_t selectionIndex = 0;
     const auto applySelections = [&] (int until)
     {
+        if (until >= wrapSample)
+        {
+            for (auto& ramp : controllerRamps)
+            {
+                advance (ramp, wrapSample);
+                ramp.next = 0;
+            }
+            wrapSample = numSamples;
+        }
         if (snapshot.generationMode != GenerationMode::staticSource)
             return;
         while (selectionIndex < selections.count && selections.events[selectionIndex].samplePosition <= until)
@@ -976,6 +992,10 @@ void MidiPlaybackRunner::collectAuditionNotes (int numSamples, double callbackTi
 
     while (pendingAuditions.try_dequeue (note))
     {
+        // Hosts can also stop calling the plugin altogether during bypass.
+        // Never replay a backlog of old UI events when callbacks resume.
+        if (note.timestampMs > 0.0 && callbackTimeMs - note.timestampMs > std::max (250.0, 2000.0 * numSamples / sampleRate))
+            continue;
         const int delaySamples = static_cast<int> (std::llround (note.delayMs * sampleRate / 1000.0));
         // Match MIDI playthrough's block phasing: a stable one-block scheduling
         // delay rather than moving every keypress to sample zero of the next callback.
@@ -1074,6 +1094,7 @@ const MidiPlaybackResult& MidiPlaybackRunner::processBlock (const PlaybackSnapsh
     const bool useStaticSource = songActive || macros.patternSource || snapshot.generationMode == GenerationMode::staticSource;
     const MidiPatternSelectionBlock noSelections;
     const auto& patternSelections = songActive || macros.patternSource ? noSelections : liveSelections;
+    bypassed.store (false, std::memory_order_release);
     auto& result = *blockResult;
     result.clear();
 
@@ -1110,8 +1131,10 @@ const MidiPlaybackResult& MidiPlaybackRunner::processBlock (const PlaybackSnapsh
     if (loopWrapped)
     {
         loopBeatOffset += hostLoop.endPpq - hostLoop.startPpq;
-        controllerRamps.fill ({});
+        if (!renderedWrap)
+            controllerRamps.fill ({});
     }
+    renderedWrap = false;
     blockStartBeat = ppqPosition + loopBeatOffset;
     recordingSuppressionTolerance = 2 + static_cast<int> (std::ceil (timingHumanizeInSteps (macros) * beatsPerStep / beatsPerSample));
     const bool hasEarlyHits = snapshot.hasEarlyCells || macros.timingHumanize > 0;
@@ -1336,7 +1359,9 @@ const MidiPlaybackResult& MidiPlaybackRunner::processBlock (const PlaybackSnapsh
     result.latestGlobalStep = std::max (globalStepStart, globalStepEnd);
     result.stepFraction = static_cast<float> (std::clamp (blockLastSamplePpq / beatsPerStep - result.latestGlobalStep, 0.0, 1.0));
 
-    if (hasEarlyHits && hostLoopValid && ppqPosition < hostLoop.endPpq
+    // Even a plain grid needs the next pass when the host leaves a wrap
+    // inside this callback. anticipatedLoopStep prevents replay on landing.
+    if (hostLoopValid && ppqPosition < hostLoop.endPpq
         && blockLastSamplePpq + lookaheadSteps * beatsPerStep >= hostLoop.endPpq)
     {
         const int firstLoopStep = anticipatedLoopStep.has_value() ? *anticipatedLoopStep + 1
@@ -1363,16 +1388,27 @@ const MidiPlaybackResult& MidiPlaybackRunner::processBlock (const PlaybackSnapsh
         }
     }
 
-    renderControllers (snapshot, macros, patternSelections, sourceAtBlockStart, numSamples, spanEndSample, midiOut);
+    const int wrapSample = hostLoopValid && ppqPosition < hostLoop.endPpq ? sampleForBeat (hostLoop.endPpq) : numSamples;
+    renderedWrap = wrapSample < numSamples && !endGlobalStepExclusive;
+    renderControllers (snapshot, macros, patternSelections, sourceAtBlockStart, numSamples,
+                       renderedWrap ? numSamples : spanEndSample, wrapSample, midiOut);
     // Merge step boundaries with sorted attacks. Empty steps can change a ringing
     // voice or its effects, and an unlocked step restores the underlying patch.
     int nextStep = globalStepStart, boundary = 0, nextBoundary = 0;
     std::array<LockRamp, Constants::maxChannels + 1> ramps {};
     bool moving = false;
+    double passOffset = 0.0;
+    int passEnd = renderedWrap ? wrapSample : numSamples;
     renderAttacksAndGates (snapshot, numSamples, midiOut, soundEngine, [&] (int until)
     {
-        while (soundEngine && nextStep <= globalStepEnd && boundary <= until && boundary < numSamples)
+        while (soundEngine && boundary <= until && boundary < numSamples)
         {
+            if (boundary == passEnd)
+            {
+                passOffset = hostLoop.endPpq - hostLoop.startPpq;
+                nextStep = globalStepForBeats (hostLoop.startPpq, beatsPerStep);
+                passEnd = numSamples;
+            }
             const bool newStep = boundary == nextBoundary;
             if (newStep)
             {
@@ -1401,9 +1437,9 @@ const MidiPlaybackResult& MidiPlaybackRunner::processBlock (const PlaybackSnapsh
                     }
                     moving |= ramp.moving;
                 }
-                nextBoundary = nextStep == globalStepEnd ? numSamples : sampleForBeat ((nextStep + 1.0) * beatsPerStep);
+                nextBoundary = std::min (passEnd, sampleForBeat ((nextStep + 1.0) * beatsPerStep + passOffset));
             }
-            const float fraction = static_cast<float> (std::clamp ((ppqPosition + boundary * beatsPerSample) / beatsPerStep - nextStep, 0.0, 1.0));
+            const float fraction = static_cast<float> (std::clamp ((ppqPosition + boundary * beatsPerSample - passOffset) / beatsPerStep - nextStep, 0.0, 1.0));
             for (int ch = 0; ch < snapshot.channelCount; ++ch)
             {
                 const auto i = static_cast<size_t> (ch);

@@ -316,11 +316,42 @@ void PluginProcessor::clearSamplePreview()
     publishPlaybackSnapshotLocked();
 }
 
+void PluginProcessor::setTrackSolo (int source, ksh::PerformanceTrackMix::Mask solo, uint64_t documentEpoch)
+{
+    std::scoped_lock lock { engineStateMutex };
+    if (documentEpoch != uiBridge.getDocumentEpoch() || source < 0 || source != engine.getStaticSource()
+        || (solo >> static_cast<size_t> (engine.getChannelCount())).any() || solo == trackSolo)
+        return;
+    trackSoloSource = source;
+    trackSolo = solo;
+    publishPlaybackSnapshotLocked();
+    uiBridge.invalidate();
+}
+
+ksh::PerformanceTrackMix PluginProcessor::applyTrackSoloLocked (ksh::PlaybackSnapshot& snapshot) const
+{
+    ksh::PerformanceTrackMix mix;
+    if (snapshot.staticSource < 0)
+        return mix;
+    auto& mutes = snapshot.sourceChannelMutes[static_cast<size_t> (snapshot.staticSource)];
+    mix.solo = trackSolo;
+    for (size_t i = 0; i < mutes.size(); ++i)
+    {
+        mix.muted[i] = mutes[i];
+        if (i < static_cast<size_t> (snapshot.channelCount))
+            mutes[i] = mix.suppressed (i);
+    }
+    return mix;
+}
+
 void PluginProcessor::publishPlaybackSnapshotLocked()
 {
     playbackMailbox->publishWith ([this] (ProcessorPlaybackSnapshot& snapshot)
                                  {
                                      engine.fillPlaybackSnapshot (snapshot);
+                                     if (snapshot.staticSource != trackSoloSource || (trackSolo >> static_cast<size_t> (snapshot.channelCount)).any())
+                                         trackSolo.reset();
+                                     applyTrackSoloLocked (snapshot);
                                      snapshot.documentEpoch = uiBridge.getDocumentEpoch();
                                      if (samplePreviewEpoch == snapshot.documentEpoch && juce::isPositiveAndBelow (samplePreviewTrack, snapshot.channelCount))
                                          snapshot.channels[static_cast<size_t> (samplePreviewTrack)].userSample = samplePreview;
@@ -687,7 +718,7 @@ void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     }
     recordingClockHistory.fill ({});
     recordingClockHistoryIndex = 0;
-    linkRecordingStartMs = 0.0;
+    recordingRunStartMs = 0.0;
     recordingClockInitialized = false;
     patternRecordTransport.publish ({});
 
@@ -1065,6 +1096,10 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         || (isPlaying && seeked))
     {
         ++recordingTransportGeneration;
+        // Link can correct phase between callbacks while earlier audio is
+        // still reaching the speakers. Only a real restart ends that run.
+        if (!sync.presentationTimeNs || !recordingClockInitialized || playbackReset || standaloneReset || !isPlaying)
+            recordingRunStartMs = 0.0;
         midiPlayback.clearRecordingMonitors();
     }
     recordingClockInitialized = true;
@@ -1073,7 +1108,10 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (standaloneReset || playbackReset)
         recordingClockHistory.fill ({});
     consumeStandaloneRecording (*snapshot);
-    publishPatternRecordTransportPosition (ppqPosition, bpm, isPlaying, hostLoop, sync.presentationTimeNs, sync.firstPlaybackSample);
+    // Pad monitoring uses callback phase. Link presentation time already
+    // includes output latency and belongs only to the recording/transport clock.
+    const double callbackTimeMs = juce::Time::getMillisecondCounterHiRes();
+    publishPatternRecordTransportPosition (callbackTimeMs, ppqPosition, bpm, isPlaying, hostLoop, sync.presentationTimeNs, sync.firstPlaybackSample);
 
     // Consume input before adding generated MIDI so our note-offs are never mistaken for pattern selections.
     ksh::MidiPatternSelectionBlock midiPatternSelections;
@@ -1140,7 +1178,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                                                       midiOut,
                                                       midiPatternSelections,
                                                       hostLoop,
-                                                      recordingClockHistory[(recordingClockHistoryIndex - 1) % recordingClockHistory.size()].updatedMs,
+                                                      callbackTimeMs,
                                                       std::nullopt, sync.firstPlaybackSample, &macros,
                                                       playbackPageLoop.load (std::memory_order_relaxed),
                                                       soundBlock ? &*soundBlock : nullptr);
@@ -1209,6 +1247,8 @@ void PluginProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, ju
     metronomeClickSample = juce::roundToInt (recordingSampleRate * 0.018);
     applyStandaloneMidiThru (midiMessages);
     midiPlayback.suspend (midiMessages);
+    recordingClockInitialized = false;
+    patternRecordTransport.publish (PatternRecordTransport {});
     currentStepForUi.store (0, std::memory_order_relaxed);
     sendStandaloneMidiOutput (midiMessages, buffer.getNumSamples());
 }
@@ -1314,23 +1354,23 @@ bool PluginProcessor::consumeMidiInput (const juce::MidiBuffer& midiMessages,
     return shouldFilter;
 }
 
-void PluginProcessor::publishPatternRecordTransportPosition (double ppqPosition, double bpm, bool isPlaying, ksh::HostLoopRange loop,
+void PluginProcessor::publishPatternRecordTransportPosition (double callbackTimeMs, double ppqPosition, double bpm, bool isPlaying, ksh::HostLoopRange loop,
                                                             juce::Optional<juce::uint64> presentationTimeNs, int firstPlaybackSample)
 {
-    double timeMs = juce::Time::getMillisecondCounterHiRes();
+    double timeMs = callbackTimeMs;
     if (presentationTimeNs)
     {
         const auto firstSampleMs = firstPlaybackSample * 1000.0 / recordingSampleRate;
         timeMs = static_cast<double> (*presentationTimeNs) / 1.0e6 + firstSampleMs;
         ppqPosition += firstSampleMs * bpm / 60000.0;
     }
-    if (!presentationTimeNs || !isPlaying)
-        linkRecordingStartMs = 0.0;
-    else if (linkRecordingStartMs <= 0.0)
-        linkRecordingStartMs = timeMs;
+    if (!isPlaying)
+        recordingRunStartMs = 0.0;
+    else if (recordingRunStartMs <= 0.0)
+        recordingRunStartMs = timeMs;
 
     const PatternRecordTransport anchor { ppqPosition, bpm, timeMs, isPlaying, loop, uiBridge.getDocumentEpoch(),
-                                          recordingTransportGeneration, linkRecordingStartMs };
+                                          recordingTransportGeneration, recordingRunStartMs };
     recordingClockHistory[recordingClockHistoryIndex++ % recordingClockHistory.size()] = anchor;
     patternRecordTransport.publish (anchor);
 }
@@ -1687,9 +1727,9 @@ void PluginProcessor::getStateInformation (juce::MemoryBlock& destData)
     nlohmann::json state;
     {
         std::scoped_lock lock { engineStateMutex };
-        if (!unsupportedProjectState.isEmpty())
+        if (!rejectedHostState.isEmpty())
         {
-            destData = unsupportedProjectState;
+            destData = rejectedHostState;
             return;
         }
         state = persistenceStateLocked (!hasStandaloneTransport());
@@ -1732,10 +1772,10 @@ bool PluginProcessor::restorePreviousProject()
     return loadStateFromDataInternal (state.data(), static_cast<int> (state.size()), ProjectLoad::recovery, epoch);
 }
 
-void PluginProcessor::clearUnsupportedProjectStateLocked()
+void PluginProcessor::clearRejectedHostStateLocked()
 {
-    unsupportedProjectState.reset();
-    unsupportedProjectVersion.store (false, std::memory_order_release);
+    rejectedHostState.reset();
+    rejectedHostStateError.store (HostStateError::none, std::memory_order_release);
 }
 
 bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInBytes, ProjectLoad load, uint64_t recoveryEpoch)
@@ -1748,27 +1788,39 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
     const auto payload = ksh::parsePersistencePayload (
         std::string_view (static_cast<const char*> (data), static_cast<size_t> (sizeInBytes)), &unsupportedVersion);
 
-    if (! payload.has_value())
+    // A host can request a save immediately after a failed restore, without ever
+    // opening an editor. Keep its original bytes separate from the working engine.
+    const auto rejectLocked = [&]
     {
-        if (isHostState && unsupportedVersion)
+        if (isHostState)
         {
+            // A malformed follow-up must not displace an intact newer-version project.
+            if (unsupportedVersion || !hasUnsupportedProjectVersion())
             {
-                std::scoped_lock lock { engineStateMutex };
-                unsupportedProjectState.replaceAll (data, static_cast<size_t> (sizeInBytes));
-                unsupportedProjectVersion.store (true, std::memory_order_release);
-                previousProject.clear();
+                rejectedHostState.replaceAll (data, static_cast<size_t> (sizeInBytes));
+                rejectedHostStateError.store (unsupportedVersion ? HostStateError::unsupportedVersion : HostStateError::invalidData,
+                                              std::memory_order_release);
             }
+            previousProject.clear();
             uiBridge.invalidate();
             requestMessageThreadWork();
         }
         return false;
+    };
+    if (!payload)
+    {
+        std::scoped_lock lock { engineStateMutex };
+        return rejectLocked();
     }
     for (const auto& [key, minimum, maximum] : { std::tuple { "patternRecordQuantizeStrength", 0, 100 },
                                                std::tuple { "patternRecordOffsetMs", -100, 100 } })
     {
         const auto value = payload->find (key);
         if (value != payload->end() && (!value->is_number_integer() || *value < minimum || *value > maximum))
-            return false;
+        {
+            std::scoped_lock lock { engineStateMutex };
+            return rejectLocked();
+        }
     }
 
     const bool recovering = load == ProjectLoad::recovery;
@@ -1801,7 +1853,7 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         if (recovering && (previousProject.empty() || recoveryEpoch != uiBridge.getDocumentEpoch()))
             return false;
         const bool replacingProject = load == ProjectLoad::project || load == ProjectLoad::importedProject;
-        const bool checkpoint = replacingProject && unsupportedProjectState.isEmpty();
+        const bool checkpoint = replacingProject && rejectedHostState.isEmpty();
         const auto previousState = checkpoint ? persistenceStateLocked (!hasStandaloneTransport()) : engine.serializeForPersistence();
         auto previousProjectText = checkpoint ? previousState.dump() : std::string {};
         const auto previousSuppression = suppressEngineCallbacks.exchange (true, std::memory_order_acq_rel);
@@ -1835,7 +1887,7 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         suppressEngineCallbacks.store (previousSuppression, std::memory_order_release);
 
         if (! restored)
-            return false;
+            return rejectLocked();
 
         patternRecordingQuantizeStrength.store (payload->value ("patternRecordQuantizeStrength", 100), std::memory_order_release);
         patternRecordingOffsetMs.store (payload->value ("patternRecordOffsetMs", 0), std::memory_order_release);
@@ -1856,13 +1908,15 @@ bool PluginProcessor::loadStateFromDataInternal (const void* data, int sizeInByt
         }
         applyProjectMetadataFromState (*payload);
         previousProject = std::move (previousProjectText);
-        clearUnsupportedProjectStateLocked();
+        clearRejectedHostStateLocked();
         patternRecordingSession.store (0, std::memory_order_release);
         patternRecordingEnabled.store (0, std::memory_order_release);
         patternRecordingEdits.armed = false;
         patternRecordingEdits.cells.clear();
         recordingMonitorSession.store (0, std::memory_order_release);
         initialKitVersion.reset();
+        trackSolo.reset();
+        setPlaybackPageLoop ({});
         uiBridge.documentReplaced();
         publishPlaybackSnapshotLocked();
     }
@@ -1960,7 +2014,9 @@ ksh::PlaybackSnapshot PluginProcessor::enginePlaybackSnapshot()
     applyPendingMacroParametersLocked();
     publishPlaybackSnapshotIfChangedLocked();
 
-    return engine.makePlaybackSnapshot();
+    auto snapshot = engine.makePlaybackSnapshot();
+    applyTrackSoloLocked (snapshot);
+    return snapshot;
 }
 
 bool PluginProcessor::applyPersistenceFromUi (const nlohmann::json& state)
@@ -2269,7 +2325,7 @@ bool PluginProcessor::PatternRecordTransport::containsTime (double timestampMs) 
 {
     // The Link anchor is at hardware output, which can be ahead of a pad hit.
     // Project backward from it only within this playback run.
-    const auto startMs = linkStartMs > 0.0 ? linkStartMs : updatedMs;
+    const auto startMs = runStartMs > 0.0 ? runStartMs : updatedMs;
     return updatedMs > 0.0 && timestampMs >= startMs && std::abs (timestampMs - updatedMs) <= kMaxPatternRecordTransportAgeMs;
 }
 
@@ -2335,7 +2391,7 @@ bool PluginProcessor::triggerTrackFromUi (int channelZeroBased, int velocity, do
     const int source = ksh::clampInt (patternRecordingSource.load (std::memory_order_acquire),
                                      0, ksh::Constants::sourceCount - 1);
     uint64_t generation = 0;
-    const auto position = positionForUiTrigger (source, channelZeroBased, 0.0, &generation);
+    const auto position = positionForUiTrigger (source, channelZeroBased, timestampMs, &generation);
     if (!position.has_value())
         return auditioned;
     const bool queued = enqueuePatternRecordEvent (pendingUiPatternRecordEvents, source, channelZeroBased, position->step, vel,
@@ -2477,7 +2533,7 @@ bool PluginProcessor::setStarterLayout (bool onPhone, bool compactTablet)
         return false;
     const auto initial = std::exchange (initialKitVersion, std::nullopt);
     if (engine.playbackSnapshotVersion() != *initial || isDocumentModified()
-        || !unsupportedProjectState.isEmpty())
+        || !rejectedHostState.isEmpty())
         return false;
 
     for (int track = starterBankSize; track < 8; ++track)
@@ -2493,7 +2549,7 @@ void PluginProcessor::resetProject()
     uint32_t changedMacros = 0;
     {
         std::scoped_lock lock { engineStateMutex };
-        auto checkpoint = unsupportedProjectState.isEmpty() ? persistenceStateLocked (!hasStandaloneTransport()).dump() : std::string {};
+        auto checkpoint = rejectedHostState.isEmpty() ? persistenceStateLocked (!hasStandaloneTransport()).dump() : std::string {};
         const auto previousSuppression = suppressEngineCallbacks.exchange (true, std::memory_order_acq_rel);
 
         try
@@ -2508,7 +2564,7 @@ void PluginProcessor::resetProject()
 
         suppressEngineCallbacks.store (previousSuppression, std::memory_order_release);
         previousProject = std::move (checkpoint);
-        clearUnsupportedProjectStateLocked();
+        clearRejectedHostStateLocked();
         patternRecordingQuantizeStrength.store (100, std::memory_order_release);
         patternRecordingOffsetMs.store (0, std::memory_order_release);
         acknowledgeHostMacrosLocked();
@@ -2519,6 +2575,8 @@ void PluginProcessor::resetProject()
         patternRecordingEdits.cells.clear();
         recordingMonitorSession.store (0, std::memory_order_release);
         initialKitVersion.reset();
+        trackSolo.reset();
+        setPlaybackPageLoop ({});
         uiBridge.documentReplaced();
         publishPlaybackSnapshotLocked();
     }
@@ -2554,6 +2612,7 @@ void PluginProcessor::copyNativeUiState (UiState& state)
     applyPendingMacroParametersLocked();
     publishPlaybackSnapshotIfChangedLocked();
     engine.fillPlaybackSnapshot (state.playback);
+    state.trackMix = applyTrackSoloLocked (state.playback);
     state.refreshSteps = engine.getRefreshSteps();
     state.revision = uiBridge.getRevision();
     state.documentEpoch = uiBridge.getDocumentEpoch();

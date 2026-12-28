@@ -477,6 +477,23 @@ namespace ksh::ui
         g.drawRoundedRectangle (bounds, 4, 1.5f);
     }
 
+    inline juce::Path historyGlyph (bool redo)
+    {
+        juce::Path path;
+        path.startNewSubPath (6, 7);
+        path.cubicTo (9, 3, 15, 3, 18, 7);
+        path.cubicTo (22, 12, 18, 20, 12, 20);
+        path.cubicTo (9, 20, 7, 19, 5.5f, 17);
+        path.startNewSubPath (6, 2.5f);
+        path.lineTo (6, 7);
+        path.lineTo (10.5f, 7);
+        const auto centre = path.getBounds().getCentre();
+        path.applyTransform (juce::AffineTransform::translation (12 - centre.x, 12 - centre.y));
+        if (redo)
+            path.applyTransform (juce::AffineTransform::scale (-1, 1).translated (24, 0));
+        return path;
+    }
+
     inline juce::Path gearGlyph()
     {
         juce::Path shape;
@@ -1539,17 +1556,7 @@ namespace ksh::ui
                 }
                 else
                 {
-                    path.startNewSubPath (6, 7);
-                    path.cubicTo (9, 3, 15, 3, 18, 7);
-                    path.cubicTo (22, 12, 18, 20, 12, 20);
-                    path.cubicTo (9, 20, 7, 19, 5.5f, 17);
-                    path.startNewSubPath (6, 2.5f);
-                    path.lineTo (6, 7);
-                    path.lineTo (10.5f, 7);
-                    const auto centre = path.getBounds().getCentre();
-                    path.applyTransform (juce::AffineTransform::translation (12 - centre.x, 12 - centre.y));
-                    if (icon == "redo")
-                        path.applyTransform (juce::AffineTransform::scale (-1, 1).translated (24, 0));
+                    path = historyGlyph (icon == "redo");
                 }
                 g.strokePath (path, juce::PathStrokeType (footerControl ? 1.8f : historyIcon ? 2.4f : 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 return;
@@ -2174,7 +2181,7 @@ namespace ksh::ui
             {
                 const auto path = iconPath (getProperties()["icon"].toString());
                 juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (lineArt, path);
-                const float size = face.getWidth() * 0.62f;
+                const float size = face.getWidth() * (getProperties()["icon"].toString() == "power" ? 0.48f : 0.62f);
                 lineArt.applyTransform (juce::AffineTransform::scale (size / 24.0f).translated (face.getCentreX() - size / 2.0f,
                                                                                                 face.getCentreY() - size / 2.0f));
             }

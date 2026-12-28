@@ -99,8 +99,9 @@ namespace ksh::ui
         void finishThemeGesture();
         juce::PopupMenu colorPresetFiles();
         void openColorPreset (const juce::File&);
-        void saveColorPreset();
-        void showColorPresets();
+        void saveColorPreset (ColorSchemeControls&);
+        bool cloudColorsAvailable() const;
+        ColorSchemeControls colorSchemes;
         uint64_t colorPresetRequest = 0;
         FooterHelp footerHelp { *this };
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
@@ -113,7 +114,6 @@ namespace ksh::ui
         juce::TextButton midiOutput { "MIDI Output" };
         juce::TextButton settings;
         juce::TextButton zoomSelection;
-        juce::TextButton colorPresets { "Colors" };
         StepPager stepPager { controller };
         bool fullTabletPlugin = false, followStepPages = false;
         std::optional<std::pair<int, uint64_t>> loopedStepPages;
@@ -320,7 +320,7 @@ namespace ksh::ui
         void layoutGridLengthPopup();
         std::optional<double> optionTapStarted, shiftTapStarted;
         bool lastOptionDown = false, lastShiftDown = false;
-        bool warnedUnsupportedProjectVersion = false;
+        PluginProcessor::HostStateError warnedHostStateError = PluginProcessor::HostStateError::none;
         static constexpr int minimumTempoBpm = 20, maximumTempoBpm = 300;
         struct TempoTaps
         {

@@ -48,6 +48,23 @@ namespace ksh::ui
             };
         }
 
+        static void paintDialValue (juce::Graphics& g, juce::Rectangle<float> label, const juce::String& title, const juce::String& value, juce::Colour accent)
+        {
+            text (g, title, label.removeFromTop (28), 22, Palette::text, true);
+            const float width = juce::GlyphArrangement::getStringWidth (font (40, true), value);
+            const float size = 40.0f * std::min (1.0f, (label.getWidth() - 2.0f) / std::max (1.0f, width));
+            text (g, value, label, size, accent, true);
+        }
+
+        void paintPortraitFilter (juce::Graphics& g, juce::Rectangle<float> plot, size_t row, juce::Colour ink)
+        {
+            if (row != track) bands.fill (0);
+            track = row;
+            updateSpectrum();
+            paintFilter (g, plot, ink);
+        }
+
+        std::function<juce::Rectangle<int>()> spectrumArea;
         bool largeReadout = false;
         void setInspector (juce::Component& panel, int channel, juce::Rectangle<int> area)
         {
@@ -65,6 +82,7 @@ namespace ksh::ui
             const auto row = static_cast<size_t> (channel);
             if (!inInspector || track != row || epoch != controller.state.documentEpoch)
             {
+                overSpectrum = false;
                 inInspector = true;
                 filter = true;
                 track = row;
@@ -108,6 +126,12 @@ namespace ksh::ui
         {
             if (!anchor) return;
             const auto accent = melodic() ? Palette::accent : Palette::channel (static_cast<int> (track), controller.drumColors);
+            if (overSpectrum)
+            {
+                g.fillAll (Palette::shell);
+                paintFilter (g, getLocalBounds().toFloat().reduced (8), accent);
+                return;
+            }
             if (inInspector) g.fillAll (Palette::shell);
             auto body = getLocalBounds().toFloat().reduced (inInspector ? 1 : 12);
             const auto target = getLocalArea (anchor, anchor->getLocalBounds()).toFloat();
@@ -117,17 +141,13 @@ namespace ksh::ui
                 if (auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent()))
                 {
                     auto label = body.removeFromTop (76);
-                    text (g, dial->getName(), label.removeFromTop (28), 22, Palette::text, true);
-                    const auto value = dial->displayValue();
-                    const float width = juce::GlyphArrangement::getStringWidth (font (40, true), value);
-                    const float size = 40.0f * std::min (1.0f, (label.getWidth() - 2.0f) / std::max (1.0f, width));
-                    text (g, value, label, size, accent, true);
+                    paintDialValue (g, label, dial->getName(), dial->displayValue(), accent);
                 }
             if (filter)
             {
                 const auto plot = inInspector && values != SoundLocks {}
                     ? body.removeFromLeft (body.getWidth() * 0.55f)
-                    : body.removeFromTop (inInspector ? body.getHeight() : 88.0f);
+                    : body.removeFromTop (inInspector ? body.getHeight() : largeReadout ? 88.0f : 124.0f);
                 paintFilter (g, plot, accent);
                 if (inInspector) body.removeFromLeft (16);
             }
@@ -176,7 +196,7 @@ namespace ksh::ui
         melatonin::DropShadow glow { juce::Colours::transparentBlack, 10, {}, 1 };
         SoundLocks values {};
         size_t track = 0;
-        bool filter = false;
+        bool filter = false, overSpectrum = false;
         uint64_t epoch = 0;
         double expires = 0;
         bool melodic() const { return track == Constants::maxChannels; }
@@ -187,7 +207,7 @@ namespace ksh::ui
         }
         bool showDialValue() const
         {
-            return largeReadout && dynamic_cast<SoundDial*> (anchor.getComponent()) != nullptr;
+            return (largeReadout || modules.isVisible()) && dynamic_cast<SoundDial*> (anchor.getComponent()) != nullptr;
         }
 
         void show()
@@ -199,14 +219,16 @@ namespace ksh::ui
             const auto target = parent->getLocalArea (anchor, anchor->getLocalBounds());
             const int rows = std::min (2, static_cast<int> (std::ranges::count_if (values, [] (auto v) { return v != 0; })));
             const bool showValue = showDialValue();
-            const int height = 36 + (showValue ? 76 : 0) + (filter ? 88 : 0) + 72 * rows;
-            const int width = std::min (parent->getWidth(), rows ? 400 : 300);
+            const auto spectrum = filter && melodic() && spectrumArea ? spectrumArea() : juce::Rectangle<int>();
+            overSpectrum = !spectrum.isEmpty();
+            const int height = 36 + (showValue ? 76 : 0) + (filter ? (largeReadout ? 88 : 124) : 0) + 72 * rows;
+            const int width = std::min (parent->getWidth(), rows ? 400 : largeReadout ? 300 : 344);
             const int y = target.getY() >= height ? target.getY() - height : target.getBottom();
             // Keep the plot in one place as the user moves between filter controls.
             const auto bounds = filter || showValue
-                ? juce::Rectangle<int> (0, 0, showValue ? std::min (width, parent->getWidth() / 4) : width, height)
+                ? juce::Rectangle<int> (0, 0, showValue && largeReadout ? std::min (width, parent->getWidth() / 4) : width, height)
                 : juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height);
-            setBounds (bounds.constrainedWithin (parent->getLocalBounds()));
+            setBounds (overSpectrum ? spectrum : bounds.constrainedWithin (parent->getLocalBounds()));
             setVisible (true);
             toFront (false);
             repaint();

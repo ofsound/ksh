@@ -49,7 +49,7 @@ to save a copy there.
 To restore the shared library later, configure the relevant preset with
 `-DKSH_IOS_ICLOUD_ENABLED=ON` and use a paid Apple Developer Program team.
 With that option enabled, the iPhone and iPad app, including AUv3, use the fixed document container
-`iCloud.com.ofsound.ksh`. It creates `Projects` and `Scales` in the **KSH** folder
+`iCloud.com.ofsound.ksh`. It creates `Projects`, `Melodic`, `Scales` and `Colors` in the **KSH Library** folder
 in iCloud Drive. Open and first Save / Save As start in `Projects` for new projects. Use **Local Projects**
 and **iCloud Drive** to switch between locations. Devices signed into the same Apple
 account with iCloud Drive enabled see the same library. The iPhone-only preset
@@ -65,8 +65,10 @@ folders. When iCloud becomes available, open a local project and choose
 **Save As → iCloud Drive** to copy it into the shared library.
 
 On Mac, choose **Save As → iCloud Drive** and select the destination folder.
-Choose **KSH → Projects** in iCloud Drive to use the same project files as an iPhone or iPad
-with the shared library enabled.
+Choose **KSH Library → Projects** in iCloud Drive to use the same project files as an iPhone or iPad
+with the shared library enabled. The display name changed from KSH to KSH Library without moving any files.
+A manually created iCloud Drive/KSH folder is separate. On Mac, Finder’s Go to Folder
+can open `~/Library/Mobile Documents/iCloud~com~ofsound~ksh/Documents/` directly.
 
 Cloud discovery uses a metadata query so the library includes files that have
 not downloaded yet. Downloads, coordinated reads and coordinated atomic writes

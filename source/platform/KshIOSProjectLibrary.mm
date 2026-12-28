@@ -152,7 +152,11 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
                 const auto projects = projectsIn (folder).createDirectory();
                 const auto scales = scalesIn (folder).createDirectory();
                 if (projects.wasOk() && scales.wasOk()) cloud = folder;
-                if (cloud != juce::File()) colorsIn (cloud).createDirectory();
+                if (cloud != juce::File())
+                {
+                    colorsIn (cloud).createDirectory();
+                    cloud.getChildFile ("Melodic").createDirectory();
+                }
             }
            #endif
             dispatch_async (dispatch_get_main_queue(), ^{

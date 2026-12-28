@@ -14,8 +14,12 @@ struct MelodicPatch
     enum Control : size_t { tilt, focus, impact, material, attack, decay, sustain, release, width, drive, level, octaveShift, semitones, filter, reverb, delay, filterType, attackSlope, decaySlope, releaseSlope, driveType, reverbType, filterResonance, division, motion, filterEnv, delayFeedback, glide, voiceMode, portamento, count };
     enum VoiceMode { poly, mono, legato };
     enum Portamento { steps, overlap, always };
-    static bool modern (size_t size) { return size == glide || size == count; }
-    static double glideMs (double value) { return 0.2 * value * value; }
+    // Keep the first 0.5.0 v1 shape on disk. Also read the 30-value
+    // arrays already saved by the first Glide builds.
+    static constexpr size_t v1Size = 27;
+    static_assert (glide == v1Size && count == 30);
+    static bool modern (size_t size) { return size == v1Size || size == count; }
+    static double glideMs (double value) { return value * value * (0.014 + 0.00036 * value); }
     // Normalised integer controls keep project equality and undo exact.
     std::array<int, count> values { 50, 50, 70, 32, 12, 32, 16, 24, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 2 };
     int filterTimeIndex = 2;
@@ -75,6 +79,20 @@ struct MelodicPatch
                 const auto value = patch->precise (static_cast<Control> (i));
                 if (value > 100 || value < (i == filter || i == motion || i == filterEnv ? -100 : 0)) return {};
             }
+        }
+        if (patch)
+        {
+            const auto read = [&] (const char* key, Control control, int maximum)
+            {
+                const auto it = document.find (key);
+                if (it == document.end()) return true;
+                if (document.at ("patch").size() != v1Size || !it->is_number_integer() || *it < 0 || *it > maximum)
+                    return false;
+                patch->set (control, it->get<int>() / (control == glide ? 10.0 : 1.0));
+                return true;
+            };
+            if (!read ("glideTenths", glide, 1000) || !read ("voiceMode", voiceMode, legato) || !read ("portamento", portamento, always))
+                return {};
         }
         return patch;
     }
@@ -177,8 +195,14 @@ struct MelodicSettings
 
     nlohmann::json json() const
     {
-        nlohmann::json result { { "enabled", enabled }, { "patch", patch.values } };
-        patch.writeFine (result);
+        using P = MelodicPatch;
+        nlohmann::json result { { "enabled", enabled }, { "patch", std::span (patch.values).first<P::v1Size>() } };
+        const auto fine = std::span (patch.fine).first<P::v1Size>();
+        if (std::ranges::any_of (fine, [] (auto v) { return v != 0; })) result["fine"] = fine;
+        if (patch.values[P::glide] || patch.fine[P::glide])
+            result["glideTenths"] = patch.values[P::glide] * 10 + patch.fine[P::glide];
+        if (patch.values[P::voiceMode]) result["voiceMode"] = patch.values[P::voiceMode];
+        if (patch.values[P::portamento]) result["portamento"] = patch.values[P::portamento];
         if (patch.filterTimeIndex != 2) result["filterTime"] = patch.filterTimeIndex;
         if (muted) result["muted"] = true;
         return result;

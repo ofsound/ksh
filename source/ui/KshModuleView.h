@@ -416,7 +416,12 @@ namespace ksh::ui
             header.removeFromLeft (6);
             recordLocks.setBounds (header.removeFromLeft (compact ? 92 : 114));
             header.removeFromLeft (6);
-            rackKits.setBounds (header.removeFromLeft (compact ? 72 : 88));
+            const int stepWidth = header.getWidth() >= 146 ? 42 : 0;
+            kitGroup.setBounds (header.removeFromLeft ((compact ? 62 : 80) + 2 * stepWidth));
+            auto kitArea = kitGroup.getLocalBounds();
+            kitDown.setBounds (kitArea.removeFromLeft (stepWidth));
+            kitUp.setBounds (kitArea.removeFromRight (stepWidth));
+            rackKits.setBounds (kitArea);
             if (master.inHeader)
                 return;
             const auto space = header.withTrimmedLeft (80).withTrimmedRight (64);
@@ -686,6 +691,8 @@ namespace ksh::ui
 
     public:
         juce::TextButton rackKits { "Kits" };
+        juce::Component kitGroup;
+        SoundPanel::SampleButton kitDown { "-" }, kitUp { "+" };
         static SoundPanel* stripPanel (juce::Component& component)
         {
             if (auto* strip = dynamic_cast<Strip*> (&component)) return strip->panel.get();
@@ -793,7 +800,10 @@ namespace ksh::ui
             deselect.getProperties().set ("gridToolbarAction", true);
             recordLocks.getProperties().set ("gridToolbarAction", true);
             addAndMakeVisible (recordLocks);
-            addAndMakeVisible (rackKits);
+            addAndMakeVisible (kitGroup);
+            kitGroup.addAndMakeVisible (rackKits);
+            kitGroup.addAndMakeVisible (kitDown);
+            kitGroup.addAndMakeVisible (kitUp);
             recordLocks.setTitle ("Record Mod");
             recordLocks.setTooltip ("While playing, turn a dial to overwrite its lane until release.");
             recordLocks.setClickingTogglesState (true);

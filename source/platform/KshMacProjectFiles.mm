@@ -29,14 +29,20 @@ namespace ksh
         return home.isNotEmpty() ? juce::File (home).getChildFile ("Library/Mobile Documents/com~apple~CloudDocs") : juce::File();
     }
 
-    juce::File MacProjectFiles::iCloudColorsDirectory()
+    juce::File MacProjectFiles::iCloudLibraryDirectory()
     {
         const auto drive = iCloudDriveDirectory();
         if (drive == juce::File())
             return {};
         const auto shared = drive.getSiblingFile ("iCloud~com~ofsound~ksh").getChildFile ("Documents");
-        if (shared.isDirectory())
+        return shared.isDirectory() ? shared : juce::File();
+    }
+
+    juce::File MacProjectFiles::iCloudColorsDirectory()
+    {
+        if (const auto shared = iCloudLibraryDirectory(); shared != juce::File())
             return shared.getChildFile ("Colors");
+        const auto drive = iCloudDriveDirectory();
         return drive.isDirectory() ? drive.getChildFile ("KSH").getChildFile ("Colors") : juce::File();
     }
 

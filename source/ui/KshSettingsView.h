@@ -6,6 +6,145 @@
 
 namespace ksh::ui
 {
+    class ColorSchemeControls final : public juce::Component
+    {
+    public:
+        juce::TextEditor name;
+        juce::TextButton device { "Device" }, cloud { "iCloud" }, open { "Open" }, save { "Save" }, close { "Done" };
+        juce::String status;
+        bool saving = false;
+        juce::Rectangle<int> card, swatches, statusBounds;
+
+        ColorSchemeControls()
+        {
+            setComponentID ("colorSchemes");
+            setTitle ("Track colors");
+            setWantsKeyboardFocus (true);
+            setFocusContainerType (FocusContainerType::keyboardFocusContainer);
+            setAlwaysOnTop (true);
+            addAndMakeVisible (name);
+            name.setTitle ("Color scheme name");
+            name.setInputRestrictions (48);
+            name.setFont (font (17, true));
+            name.setJustification (juce::Justification::centredLeft);
+            name.setIndents (12, 0);
+            name.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+            name.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+            name.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
+            name.onTextChange = [this] { if (!saving) update ({}); };
+            name.onReturnKey = [this] { if (save.isEnabled()) save.onClick(); };
+            name.onEscapeKey = [this] { dismiss(); };
+            close.onClick = [this] { dismiss(); };
+            close.setTitle ("Close track colors");
+            for (auto* b : { &device, &cloud, &open, &save, &close })
+            {
+                addAndMakeVisible (*b);
+                b->getProperties().set ("gridToolbarAction", true);
+            }
+            open.setTitle ("Open color scheme");
+            save.setTitle ("Save color scheme as");
+            device.onClick = [this] { selectCloud (false); };
+            cloud.onClick = [this] { selectCloud (true); };
+            update ({});
+        }
+
+        void prepare (bool available)
+        {
+            name.setTextToShowWhenEmpty ("Color scheme name", Palette::muted);
+            name.setColour (juce::TextEditor::textColourId, Palette::text);
+            name.applyColourToAllText (Palette::text);
+            if (available != cloud.isVisible() || (!device.getToggleState() && !cloud.getToggleState()))
+            {
+                device.setVisible (available);
+                cloud.setVisible (available);
+                selectCloud (available);
+            }
+            resized();
+        }
+
+        void selectCloud (bool useCloud)
+        {
+            device.setToggleState (!useCloud, juce::dontSendNotification);
+            cloud.setToggleState (useCloud, juce::dontSendNotification);
+            if (!saving) update ({});
+        }
+
+        void update (juce::String message)
+        {
+            status = message;
+            name.setEnabled (!saving);
+            for (auto* b : { &device, &cloud, &open }) b->setEnabled (!saving);
+            save.setEnabled (!saving && name.getText().trim().isNotEmpty());
+            save.setToggleState (save.isEnabled(), juce::dontSendNotification);
+            repaint();
+        }
+
+        void dismiss()
+        {
+            setVisible (false);
+            if (auto* parent = getParentComponent(); parent && parent->isShowing())
+                parent->grabKeyboardFocus();
+        }
+
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            if (key == juce::KeyPress::escapeKey) dismiss();
+            return true;
+        }
+
+        void mouseDown (const juce::MouseEvent& event) override
+        {
+            if (!card.contains (event.getPosition())) dismiss();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (juce::Colours::black.withAlpha (0.56f));
+            const auto panel = card.toFloat();
+            g.setColour (Palette::shell);
+            g.fillRoundedRectangle (panel, 14);
+            g.setColour (Palette::border);
+            g.drawRoundedRectangle (panel.reduced (0.75f), 14, 1.5f);
+            auto title = close.getBounds().withLeft (swatches.getX()).withRight (close.getX() - 8);
+            text (g, "Track colors", title.toFloat(), 23, Palette::text, true, juce::Justification::centredLeft);
+            const float width = swatches.getWidth() / static_cast<float> (Constants::maxChannels);
+            auto strip = swatches.toFloat();
+            for (int i = 0; i < Constants::maxChannels; ++i)
+            {
+                g.setColour (Palette::channel (i));
+                g.fillRoundedRectangle (strip.removeFromLeft (width).reduced (1.5f, 0), 4);
+            }
+            const auto field = name.getBounds().toFloat();
+            g.setColour (Palette::app);
+            g.fillRoundedRectangle (field, 7);
+            g.setColour (name.hasKeyboardFocus (true) ? Palette::accent : Palette::border);
+            g.drawRoundedRectangle (field.reduced (0.75f), 7, 1.5f);
+            text (g, status, statusBounds.toFloat(), 15, Palette::text, true);
+        }
+
+        void resized() override
+        {
+            if (getLocalBounds().isEmpty()) return;
+            const int rows = cloud.isVisible() ? 3 : 2;
+            const int stride = juce::jlimit (48, 72, (getHeight() - 112) / (1 + rows));
+            card = getLocalBounds().withSizeKeepingCentre (std::min (520, getWidth() - 24), 88 + (1 + rows) * stride);
+            auto area = card.reduced (20, 10);
+            const auto line = [&] { return area.removeFromTop (stride).reduced (0, 4); };
+            close.setBounds (line().removeFromRight (96));
+            swatches = area.removeFromTop (42).reduced (0, 7);
+            name.setBounds (line());
+            const auto split = [&] (juce::Component& left, juce::Component& right)
+            {
+                auto row = line();
+                left.setBounds (row.removeFromLeft (row.getWidth() / 2).withTrimmedRight (4));
+                right.setBounds (row.withTrimmedLeft (4));
+            };
+            if (cloud.isVisible()) split (device, cloud);
+            split (open, save);
+            statusBounds = area;
+        }
+    };
+
     class SettingsView final : public juce::Component
     {
         class Switch final : public juce::TextButton
@@ -44,11 +183,11 @@ namespace ksh::ui
                 else
                 {
                     const auto rail = area.removeFromRight (46).withSizeKeepingCentre (46, 25);
-                    g.setColour (active ? Palette::accent : Palette::controls.raised);
+                    g.setColour (active ? Palette::controls.raised.interpolatedWith (Palette::accent, 0.22f) : Palette::controls.raised);
                     g.fillRoundedRectangle (rail, 13);
-                    g.setColour (active ? Palette::accent : Palette::muted.withAlpha (0.55f));
+                    g.setColour (active ? Palette::accent.withAlpha (0.75f) : Palette::muted.withAlpha (0.55f));
                     g.drawRoundedRectangle (rail, 13, 1);
-                    g.setColour (active ? Palette::accent.contrasting() : Palette::muted);
+                    g.setColour (active ? Palette::accent.interpolatedWith (Palette::text, 0.22f) : Palette::muted);
                     g.fillEllipse (rail.reduced (4).withWidth (17).translated (active ? 21.0f : 0.0f, 0));
                 }
                 area.removeFromRight (12);
@@ -75,10 +214,12 @@ namespace ksh::ui
                     if (paintDetails) paintDetails (g);
                     return;
                 }
+                g.setGradientFill (juce::ColourGradient (Palette::text.withAlpha (0.06f), 0, 0,
+                                                        Palette::text.withAlpha (0.012f), 0, 106, false));
+                g.fillRoundedRectangle (bounds, 9);
                 auto bar = bounds.reduced (20, 0).withHeight (54);
                 text (g, getTitle(), bar, 23, Palette::text, true, juce::Justification::centredLeft);
-                g.setColour (Palette::border.withAlpha (0.7f));
-                g.drawHorizontalLine (53, 20, bounds.getRight() - 20);
+
                 if (paintDetails) paintDetails (g);
             }
 
@@ -88,7 +229,7 @@ namespace ksh::ui
 
         juce::Viewport viewport;
         juce::Component content;
-        Section about { "" }, recording { "Recording" }, colors { "Colors" },
+        Section about { "" }, recording { "Recording" },
                 window { "Window" }, devices { "Audio & MIDI" }, appearance { "Appearance" }, linkPanel { "Ableton Link" };
         juce::Viewport ports;
         juce::Component portList;
@@ -100,19 +241,16 @@ namespace ksh::ui
 
     public:
         AccentWordmark wordmark;
-        Switch visiblePads { "Show pads for visible tracks", "Follow the tracks on screen" },
-               reverse { "Reverse track order", "Place Track 1 at the bottom" }, values { "Show values", "Display numbers on steps" },
-               channelColors { "Track colors", "Use a separate color for each track" },
-               tall { "Tall Mode", "Fit all 16 tracks vertically" }, wide { "Wide Mode", "Show 32 steps across the grid" },
-               zen { "Zen Mode", "Use the full screen" },
-               tips { "Show tooltips", "Show control hints in the footer" },
+        Switch tips { "Show tool tips" }, visiblePads { "Show pads for visible tracks" },
+               reverse { "Reverse track order" }, values { "Show values on steps" },
+               channelColors { "No track colors" },
+               wide { "Show 32 steps" }, tall { "Show 16 tracks" }, zen { "Fullscreen mode" },
                midiThru { "MIDI Thru", "Forward incoming MIDI to this output" },
-               linkEnabled { "Sync tempo and beat", "Play in time with other Link apps" },
+               linkEnabled { "Sync tempo and beat" },
                startStop { "Start/Stop Sync" };
-        juce::TextButton openColors { "Open" }, saveColors { "Save As..." }, midi { "MIDI routing" },
+        juce::TextButton midi { "MIDI routing" },
                          link { "Ableton Link" }, audio { "Audio/MIDI Settings" }, melodic { "Melodic" }, earlier { juce::String::fromUTF8 ("−") }, later { "+" };
-        std::array<juce::TextButton, 5> quantize;
-        ValueControl offset;
+        ValueControl quantize, offset;
 
         SettingsView()
         {
@@ -123,7 +261,7 @@ namespace ksh::ui
             addAndMakeVisible (viewport);
             viewport.setViewedComponent (&content, false);
             viewport.setScrollBarsShown (true, false);
-            for (auto* section : { &about, &appearance, &window, &colors, &recording, &devices })
+            for (auto* section : { &about, &appearance, &window, &recording, &devices })
                 content.addAndMakeVisible (*section);
             content.addChildComponent (linkPanel);
             linkPanel.addAndMakeVisible (linkEnabled);
@@ -141,6 +279,7 @@ namespace ksh::ui
             ports.setTitle ("MIDI output destinations");
 
             about.addAndMakeVisible (wordmark);
+            wordmark.hideMaker = true;
             wordmark.setViewportIgnoreDragFlag (true);
             about.addAndMakeVisible (website);
             website.setFont (font (17, true), false);
@@ -148,20 +287,20 @@ namespace ksh::ui
             about.paintDetails = [this] (juce::Graphics& g)
             {
                 auto credits = about.getLocalBounds().withTop (wordmark.getBottom()).withBottom (website.getY()).toFloat();
+                const auto build = juce::String (KSH_BUILD_NUMBER);
+                const auto version = "v" + juce::String (VERSION) + (build.isEmpty() ? "" : " (" + build + ")") + "  ·  " + __DATE__;
+                text (g, version, credits.removeFromTop (23), 16, Palette::muted, true);
                 text (g, juce::String::fromUTF8 ("© 2026 ofsound"), credits.removeFromTop (23), 16, Palette::text, true);
                 text (g, "Built with JUCE and Ableton Link", credits, 15, Palette::muted);
             };
-            for (auto* item : { &visiblePads, &reverse, &values, &tips }) appearance.addAndMakeVisible (*item);
-            for (auto* item : { &tall, &wide, &zen }) window.addAndMakeVisible (*item);
+            for (auto* item : { &tips, &visiblePads, &reverse, &values, &channelColors }) appearance.addAndMakeVisible (*item);
+            for (auto* item : { &wide, &tall, &zen }) window.addAndMakeVisible (*item);
             const auto action = [] (juce::Component& parent, juce::TextButton& button, const juce::String& title)
             {
                 parent.addAndMakeVisible (button);
                 button.setTitle (title);
                 button.getProperties().set ("gridToolbarAction", true);
             };
-            colors.addAndMakeVisible (channelColors);
-            action (colors, openColors, "Open color scheme");
-            action (colors, saveColors, "Save color scheme as");
             devices.addAndMakeVisible (midi);
             midi.setTitle ("MIDI routing");
             midi.getProperties().set ("dropdown", true);
@@ -183,14 +322,15 @@ namespace ksh::ui
             action (devices, link, "Ableton Link");
             action (devices, audio, audio.getButtonText());
             action (devices, melodic, "Melodic");
-            for (size_t i = 0; i < quantize.size(); ++i)
-            {
-                auto& b = quantize[i];
-                const auto label = i == 0 ? juce::String ("Off") : juce::String (static_cast<int> (i) * 25) + "%";
-                b.setButtonText (label);
-                b.setToggleable (true);
-                action (recording, b, "Record Quantize " + label);
-            }
+            audio.getProperties().set ("controlButtonFontSize", 20.0f);
+            recording.addAndMakeVisible (quantize);
+            quantize.setTitle ("Recording Quantize");
+            quantize.setViewportIgnoreDragFlag (true);
+            quantize.minimum = 0;
+            quantize.maximum = quantize.resetValue = 100;
+            quantize.valueFontSize = 21;
+            quantize.format = [] (int v) { return juce::String (v) + "%"; };
+            quantize.setTooltip ("Drag to adjust or double-click to type");
             action (recording, earlier, "Record earlier");
             action (recording, later, "Record later");
             recording.addAndMakeVisible (offset);
@@ -203,31 +343,11 @@ namespace ksh::ui
             offset.setTooltip ("Drag to adjust or double-click to type");
             recording.paintDetails = [this] (juce::Graphics& g)
             {
-                const auto label = [&] (juce::Rectangle<int> row, const juce::String& name, const juce::String& hint)
-                {
-                    auto line = row.toFloat().withSizeKeepingCentre (static_cast<float> (row.getWidth()), 46);
-                    text (g, name, line.removeFromTop (25), 20, Palette::text, true, juce::Justification::centredLeft);
-                    text (g, hint, line, 16, Palette::muted, false, juce::Justification::centredLeft);
-                };
                 auto body = recording.body();
                 const int h = body.getHeight() / 4;
-                label (body.removeFromTop (h), "Quantize", "Move recorded notes toward the grid");
+                text (g, "Quantize", body.removeFromTop (h).withTrimmedTop (std::max (0, h - 32)).toFloat(), 20, Palette::text, true, juce::Justification::centredLeft);
                 body.removeFromTop (h);
-                label (body.removeFromTop (h), "Offset", "Negative moves notes earlier, positive later");
-            };
-            colors.paintDetails = [this] (juce::Graphics& g)
-            {
-                auto area = colors.body().toFloat().withTop (static_cast<float> (channelColors.getBottom()))
-                                                      .withBottom (static_cast<float> (openColors.getY()));
-                const float w = area.getWidth() / Constants::maxChannels;
-                auto strip = area.removeFromTop (area.getHeight() * 0.6f);
-                for (int i = 0; i < Constants::maxChannels; ++i)
-                {
-                    const auto swatch = strip.removeFromLeft (w).reduced (2, 0).withSizeKeepingCentre (w - 4, 32);
-                    g.setColour (Palette::channel (i, channelColors.getToggleState()));
-                    g.fillRoundedRectangle (swatch, 3);
-                }
-                text (g, "Color scheme", area, 20, Palette::text, true, juce::Justification::centredLeft);
+                text (g, "Offset", body.removeFromTop (h).withTrimmedTop (std::max (0, h - 32)).toFloat(), 20, Palette::text, true, juce::Justification::centredLeft);
             };
         }
 
@@ -247,12 +367,9 @@ namespace ksh::ui
                 {
                     displayedLink = state;
                     linkEnabled.setToggleState (state.enabled, juce::dontSendNotification);
-                    linkEnabled.setTooltip (state.enabled && state.peers == 0 ? "Enable Link in another app on this network" : "Play in time with other Link apps");
                     startStop.setEnabled (state.enabled);
                     startStop.setToggleState (state.enabled && state.startStop, juce::dontSendNotification);
-                    startStop.setTooltip (!state.enabled ? "Turn on tempo sync first"
-                        : state.startStop ? "Play and stop with other synced apps" : "Start and stop KSH independently");
-                    linkStatus = !state.enabled ? "Off" : state.peers == 0 ? "Waiting for peers"
+                    linkStatus = !state.enabled ? "Off" : state.peers == 0 ? "On · No peers"
                         : juce::String (state.peers) + (state.peers == 1 ? " peer connected" : " peers connected");
                     linkPanel.repaint();
                 }
@@ -316,39 +433,31 @@ namespace ksh::ui
             if (viewport.getWidth() < 1) return;
             window.setVisible (tall.isVisible() || wide.isVisible() || zen.isVisible());
             const bool routing = ports.isVisible();
-            devices.setTitle (routing ? "MIDI Out" : "Audio & MIDI");
+            devices.setTitle (routing ? "MIDI" : "Audio & MIDI");
             devices.setVisible (routing || link.isVisible() || midi.isVisible() || audio.isVisible() || melodic.isVisible());
-            // Four groups fit a 2 x 2 layout. With more groups, keep the three
-            // primary sections together and centre the remaining ones below.
-            const int extras = 1 + window.isVisible() + devices.isVisible();
-            const int columns = extras == 1 ? 2 : 3;
-            constexpr int rows = 2;
+            const bool sidebar = window.isVisible() || devices.isVisible();
+            const int columns = sidebar ? 3 : 2;
             constexpr int gap = 20;
-            // The desktop column adds two Link switches above four MIDI rows.
             const bool withLink = routing && linkPanel.isVisible();
-            const int lines = withLink ? 10 : 8;
-            const int overhead = withLink ? 72 + 2 * 54 + 10 : rows * (72 + gap);
+            const int lines = withLink ? 10 : 9;
+            const int overhead = withLink ? 72 + 2 * 54 + 10 : 2 * 72 + gap;
             const int unit = juce::jlimit (Layout::touchTarget, 84, (viewport.getHeight() - overhead) / lines);
             const int height = overhead + lines * unit;
             const int width = viewport.getWidth() - (height > viewport.getHeight() ? viewport.getScrollBarThickness() : 0);
             content.setSize (width, juce::jmax (height, viewport.getHeight()));
             const int top = (content.getHeight() - height) / 2;
-            const int firstHeight = 72 + 4 * unit;
-            int index = 0;
-            auto* middle = window.isVisible() ? &appearance : &recording;
-            auto* right = window.isVisible() ? &window : &appearance;
-            auto* lower = window.isVisible() ? &recording : &window;
-            for (auto* section : { &about, middle, right, &colors, lower, &devices })
-            {
-                if (!section->isVisible()) continue;
-                const bool second = index >= columns;
-                const int count = second ? 3 + extras - columns : columns;
-                const int w = juce::jmin (500, (width - gap * (count + 1)) / count);
-                const int x = (width - count * w - (count - 1) * gap) / 2 + (index % columns) * (w + gap);
-                const int rowGap = withLink ? 0 : gap;
-                section->setBounds (x, top + (second ? firstHeight + rowGap : 0), w, second ? height - firstHeight - 2 * gap : firstHeight);
-                ++index;
-            }
+            const int w = juce::jmin (500, (width - gap * (columns + 1)) / columns);
+            const int leftEdge = (width - columns * w - (columns - 1) * gap) / 2;
+            const int appearanceHeight = 72 + (4 + tips.isVisible()) * unit;
+            about.setBounds (leftEdge, top, w, height);
+            auto middle = about.getBounds().translated (w + gap, 0);
+            appearance.setBounds (middle.removeFromTop (appearanceHeight));
+            recording.setBounds (middle.withTrimmedTop (gap));
+            auto column = about.getBounds().translated (2 * (w + gap), 0);
+            if (window.isVisible())
+                window.setBounds (column.removeFromTop (72 + 3 * unit));
+            if (!routing)
+                devices.setBounds (column);
             const auto stack = [this, unit] (Section& section)
             {
                 auto body = section.body();
@@ -365,7 +474,7 @@ namespace ksh::ui
             website.setColour (juce::HyperlinkButton::textColourId, Palette::accent);
             website.setBounds (about.getLocalBounds().withSizeKeepingCentre (156, Layout::touchTarget)
                                    .withY (about.getHeight() / 2 + 80));
-            wordmark.setBounds (about.getLocalBounds().withBottom (website.getY() - 46));
+            wordmark.setBounds (about.getLocalBounds().withHeight (177).withBottomY (website.getY() - 69));
             const auto area = wordmark.getLocalBounds().toFloat();
             wordmark.setArtworkBounds (area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 288.0f), area.getHeight()));
             stack (window);
@@ -376,47 +485,40 @@ namespace ksh::ui
             {
                 // Keep the routing column independent of the two-row grid.
                 // Extra destinations scroll inside the list, leaving Thru in reach.
-                auto column = right->getBounds().withBottom (top + height).withTop (right->getBottom());
                 if (linkPanel.isVisible())
                 {
-                    linkPanel.setBounds (column.removeFromTop (54 + 2 * unit));
+                    linkPanel.setBounds (column.removeFromBottom (54 + 2 * unit));
+                    column.removeFromBottom (gap);
                     auto rowsArea = linkPanel.getLocalBounds().reduced (14, 0).withTrimmedTop (54);
                     linkEnabled.setBounds (rowsArea.removeFromTop (unit));
                     startStop.setBounds (rowsArea);
                 }
                 devices.setBounds (column);
                 auto body = devices.getLocalBounds().reduced (14, 0).withTrimmedTop (54);
-                auto actions = body.removeFromBottom (unit).reduced (8, 0);
-                midiThru.setBounds (body.removeFromBottom (unit));
-                ports.setBounds (body.withHeight (2 * unit));
+                ports.setBounds (body.removeFromTop (2 * unit));
+                midiThru.setBounds (body.removeFromTop (unit));
+                auto actions = body.withSizeKeepingCentre (body.getWidth() - 16, Layout::touchTarget);
                 const int listHeight = destinations.size() * unit;
                 portList.setSize (body.getWidth() - (listHeight > ports.getHeight() ? ports.getScrollBarThickness() : 0), listHeight);
                 for (int i = 0; i < destinations.size(); ++i)
                     destinations[i]->setBounds (0, i * unit, portList.getWidth(), unit);
-                const auto audioWidth = juce::jmin (218, actions.getWidth());
-                audio.setBounds (actions.removeFromRight (audioWidth).withSizeKeepingCentre (audioWidth, 46));
-                melodic.setBounds (actions.withSizeKeepingCentre (actions.getWidth() - 8, 46));
+                if (melodic.isVisible())
+                {
+                    const int melodicWidth = audio.isVisible() ? (actions.getWidth() - 6) * 2 / 5 : actions.getWidth();
+                    melodic.setBounds (actions.removeFromLeft (melodicWidth));
+                    actions.removeFromLeft (6);
+                }
+                audio.setBounds (actions);
             }
             auto body = recording.body();
             const int recordingLine = body.getHeight() / 4;
             body.removeFromTop (recordingLine);
-            auto buttons = body.removeFromTop (recordingLine).withSizeKeepingCentre (body.getWidth(), Layout::touchTarget);
-            for (int i = 0; i < 5; ++i)
-            {
-                const int x = buttons.getWidth() * i / 5;
-                const int end = buttons.getWidth() * (i + 1) / 5;
-                quantize[static_cast<size_t> (i)].setBounds (buttons.withTrimmedLeft (x).withWidth (end - x - (i == 4 ? 0 : 5)));
-            }
+            quantize.setBounds (body.removeFromTop (recordingLine).withHeight (Layout::touchTarget));
             body.removeFromTop (recordingLine);
-            body = body.withSizeKeepingCentre (body.getWidth(), Layout::touchTarget);
+            body = body.withHeight (Layout::touchTarget);
             earlier.setBounds (body.removeFromLeft (Layout::touchTarget));
             later.setBounds (body.removeFromRight (Layout::touchTarget));
             offset.setBounds (body.reduced (6, 0));
-            body = colors.body();
-            channelColors.setBounds (body.removeFromTop (unit).expanded (8, 0));
-            auto files = body.removeFromBottom (unit).withSizeKeepingCentre (body.getWidth(), Layout::touchTarget);
-            openColors.setBounds (files.removeFromLeft (files.getWidth() / 2).withTrimmedRight (5));
-            saveColors.setBounds (files.withTrimmedLeft (5));
         }
     };
 }

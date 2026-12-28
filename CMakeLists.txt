@@ -135,17 +135,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
         # Ask iPadOS to use its full-screen compatibility mode for the standalone app.
         list(APPEND KSH_IOS_PROJECT_OPTIONS REQUIRES_FULL_SCREEN TRUE)
     endif()
-    set(KSH_IOS_ICLOUD_PLIST_ENTRIES "")
-    if (KSH_IOS_ICLOUD_ENABLED)
-        set(KSH_IOS_ICLOUD_PLIST_ENTRIES [=[
-    <key>NSUbiquitousContainers</key>
-    <dict><key>iCloud.com.ofsound.ksh</key><dict>
-        <key>NSUbiquitousContainerIsDocumentScopePublic</key><true/>
-        <key>NSUbiquitousContainerName</key><string>KSH</string>
-        <key>NSUbiquitousContainerSupportedFolderLevels</key><string>Any</string>
-    </dict></dict>]=])
-    endif()
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/packaging/ios-projects.plist.in" "${CMAKE_CURRENT_BINARY_DIR}/ios-projects.plist" @ONLY)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/packaging/ios-projects.plist.in" "${CMAKE_CURRENT_BINARY_DIR}/ios-projects.plist" COPYONLY)
     file(READ "${CMAKE_CURRENT_BINARY_DIR}/ios-projects.plist" KSH_IOS_PROJECT_PLIST)
     list(APPEND KSH_IOS_PROJECT_OPTIONS PLIST_TO_MERGE "${KSH_IOS_PROJECT_PLIST}")
     list(APPEND KSH_IOS_PROJECT_OPTIONS ICLOUD_PERMISSIONS_ENABLED ${KSH_IOS_ICLOUD_ENABLED})
@@ -338,8 +328,10 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # the extension's bundle ID. JUCE's generated iCloud entitlements use that ID.
     if (KSH_IOS_ICLOUD_ENABLED)
         foreach (format KSH_Standalone ${ksh_extensions})
-            set_target_properties("${format}" PROPERTIES
-                XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ios-projects.entitlements")
+            if (TARGET "${format}")
+                set_target_properties("${format}" PROPERTIES
+                    XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ios-projects.entitlements")
+            endif()
         endforeach()
     endif()
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -383,6 +375,7 @@ target_compile_definitions(SharedCode
     # lets the app known if we're Debug or Release
     CMAKE_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
     VERSION="${PROJECT_VERSION}"
+    KSH_BUILD_NUMBER="${KSH_APPLE_BUILD_NUMBER}"
 
     # JucePlugin_Name is for some reason doesn't use the nicer PRODUCT_NAME
     PRODUCT_NAME_WITHOUT_VERSION="KSH"
@@ -431,6 +424,15 @@ endif()
 
 if (TARGET "${PROJECT_NAME}_Standalone")
     ksh_configure_standalone_link("${PROJECT_NAME}_Standalone")
+    # Publish the same Documents directory in Finder and Files. Only the
+    # containing app advertises the library, even when both AUv3s access it.
+    if (CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR (CMAKE_SYSTEM_NAME STREQUAL "iOS" AND KSH_IOS_ICLOUD_ENABLED))
+        get_target_property(ksh_standalone_plist "${PROJECT_NAME}_Standalone" MACOSX_BUNDLE_INFO_PLIST)
+        set(ksh_cloud_plist "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icloud-library.plist")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ksh_cloud_plist}")
+        execute_process(COMMAND /usr/libexec/PlistBuddy -c "Merge '${ksh_cloud_plist}'" "${ksh_standalone_plist}"
+                        COMMAND_ERROR_IS_FATAL ANY)
+    endif()
     # Record the reviewed export compliance answer for standard App Store builds.
     if ((CMAKE_SYSTEM_NAME STREQUAL "iOS")
         OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND KSH_MACOS_TESTFLIGHT AND NOT KSH_ABLETON_LINK_SOURCE_DIR))

@@ -103,7 +103,7 @@ def ksh_archive(target, team, version, number, revision)
     cmake_flags << "-DKSH_LINKKIT_SDK_DIR:PATH=#{linkkit}"
   end
   optional_flag = target == "ios" ? "KSH_IOS_ICLOUD_ENABLED" : "KSH_ABLETON_LINK_SOURCE_DIR"
-  optional_value = ENV[optional_flag]
+  optional_value = ENV.fetch(optional_flag, target == "ios" ? "ON" : "")
   cmake_flags << "-D#{optional_flag}=#{optional_value}" unless optional_value.to_s.empty?
   sh("cmake", "--preset", release[:preset], "-B", project_dir, *cmake_flags)
   sh("xcodebuild", "-project", File.join(project_dir, "KSH.xcodeproj"), "-scheme", "KSH_Standalone",

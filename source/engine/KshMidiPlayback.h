@@ -8,6 +8,7 @@
 #include <readerwriterqueue.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <memory>
@@ -210,6 +211,7 @@ private:
     double blockStartBeat = 0.0;
     double beatsPerSample = 0.0;
     double loopBeatOffset = 0.0;
+    bool renderedWrap = false;
     std::optional<int> lastEmittedGlobalStep;
     std::optional<int> lastScheduledGlobalStep;
     std::optional<int> anticipatedLoopStep;
@@ -298,8 +300,9 @@ private:
     void scheduleController (const PlaybackSnapshot&, const PlaybackMacros&, const Cell&, int part, int track, int source,
                              int globalStep, double stepBeat, double beatsPerStep, double beat, int earliestSample, int endSample);
     void renderControllers (const PlaybackSnapshot&, const PlaybackMacros&, const MidiPatternSelectionBlock&, int sourceAtStart,
-                            int numSamples, int endSample, juce::MidiBuffer&);
+                            int numSamples, int endSample, int wrapSample, juce::MidiBuffer&);
 
+    std::atomic<bool> bypassed { false };
     moodycamel::ReaderWriterQueue<MidiNoteEvent> pendingAuditions { 64 };
 };
 

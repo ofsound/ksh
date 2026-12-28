@@ -1,4 +1,5 @@
 #include "KshMelodicPreset.h"
+#include <BinaryData.h>
 #include "KshScalePresetLibrary.h"
 
 #if JUCE_IOS || JUCE_MAC
@@ -230,6 +231,53 @@ namespace ksh
 
 namespace ksh
 {
+    juce::Result MelodicPreset::installFactory (const juce::File& local)
+    {
+        // Keep the marker outside Factory so removing the entire bank also sticks.
+        const auto installed = local.getChildFile (".factory-v1");
+        const auto bank = local.getChildFile ("Factory");
+        if (bank.isSymbolicLink()) return juce::Result::fail ("Factory must be a local folder.");
+        if (installed.existsAsFile()) return juce::Result::ok();
+        if (auto result = bank.createDirectory(); result.failed()) return result;
+        int count = 0;
+        for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
+        {
+            const juce::String name (BinaryData::originalFilenames[i]);
+            if (!name.endsWithIgnoreCase (".kshmelodic")) continue;
+            ++count;
+            const auto file = bank.getChildFile (name);
+            if (file.exists() || file.isSymbolicLink()) continue;
+            int size = 0;
+            const auto* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], size);
+            if (!data || size <= 0 || size > maximumBytes)
+                return juce::Result::fail ("Unable to read the factory bank.");
+            // Exclusive publication protects user edits and concurrent plugin instances.
+            const auto result = publishPreset (file, std::string (data, static_cast<size_t> (size)), "Melodic");
+            if (result.failed() && !file.existsAsFile()) return result;
+        }
+        if (!count) return juce::Result::fail ("No factory sounds were bundled.");
+        const auto result = publishPreset (installed, "1", "Factory");
+        return installed.existsAsFile() ? juce::Result::ok() : result;
+    }
+
+    juce::Result MelodicPreset::removeFromFactory (const juce::File& local, const juce::File& file)
+    {
+        const auto bank = local.getChildFile ("Factory");
+        const auto removed = local.getChildFile ("Removed");
+        if (file.getParentDirectory() != bank || !file.hasFileExtension (".kshmelodic")
+            || bank.isSymbolicLink() || removed.isSymbolicLink() || file.isSymbolicLink() || !file.existsAsFile())
+            return juce::Result::fail ("Choose a local factory sound.");
+        if (auto result = removed.createDirectory(); result.failed()) return result;
+        const auto destination = removed.getNonexistentChildFile (file.getFileNameWithoutExtension(), ".kshmelodic");
+       #if JUCE_MAC || JUCE_IOS
+        if (::renamex_np (file.getFullPathName().toRawUTF8(), destination.getFullPathName().toRawUTF8(), RENAME_EXCL) == 0)
+       #else
+        if (file.moveFileTo (destination))
+       #endif
+            return juce::Result::ok();
+        return juce::Result::fail ("Could not move the sound to Removed.");
+    }
+
     juce::Array<juce::File> MelodicPreset::files (const juce::File& folder)
     {
         return presetFiles (folder, "*.kshmelodic");

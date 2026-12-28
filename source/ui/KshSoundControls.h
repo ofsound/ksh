@@ -98,6 +98,11 @@ namespace ksh::ui
         juce::String shortCaption;
         std::function<juce::String (double)> formatValue;
 
+        static constexpr int resetValue (int id)
+        {
+            return id == TrackSound::division ? 3 : id == TrackSound::decay ? 100 : id == TrackSound::volume ? 80 : 0;
+        }
+
         void configure (TrackSound::Control id, const juce::String& title)
         {
             control = id;
@@ -114,7 +119,7 @@ namespace ksh::ui
                 setRange (-100, 100, 0.1);
             if (id == TrackSound::division) setRange (0, TrackSound::lastDivision, 1);
             setMouseDragSensitivity (id == TrackSound::sample ? 135 : 160);
-            setDoubleClickReturnValue (true, id == TrackSound::division ? 3 : id == TrackSound::decay ? 100 : id == TrackSound::volume ? 80 : 0);
+            setDoubleClickReturnValue (true, resetValue (id));
             setMouseCursor (id == TrackSound::division ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::UpDownResizeCursor);
             if (id == TrackSound::division)
             {
@@ -395,11 +400,12 @@ namespace ksh::ui
             const bool reveal = !sample && control != TrackSound::division && moduleDial && !keepCaption && previewActive();
             g.setColour (reveal ? Palette::text : Palette::muted);
             g.setFont (font (compact ? 15 : narrow ? 16 : 17, true));
-            auto caption = area.removeFromTop (sample ? static_cast<float> (folderHeight()) : compact ? 16.0f : 21.0f);
+            const bool headerGlide = static_cast<bool> (getProperties()["headerGlide"]);
+            auto caption = area.removeFromTop (headerGlide ? 0.0f : sample ? static_cast<float> (folderHeight()) : compact ? 16.0f : 21.0f);
             const auto centre = area.getCentre();
             // Inset only the artwork so the entire dial still responds to gestures.
             const float availableRadius = std::min (area.getWidth(), area.getHeight()) * 0.5f - (compact ? 3 : 6);
-            const float radius = std::max (3.0f, availableRadius * (rackDial ? 0.73f : 0.85f));
+            const float radius = headerGlide ? area.getHeight() * 0.5f - 2.0f : std::max (3.0f, availableRadius * (rackDial ? 0.73f : 0.85f));
             if (rackDial)
             {
                 const float dialTop = centre.y - radius - 1.875f;
@@ -410,7 +416,7 @@ namespace ksh::ui
                 captionText = shortCaption;
             if (reveal) drawValue (g, captionText, caption);
             else if (!sample || shortCaption.isNotEmpty()) g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
-            if (control == TrackSound::glideTime && getHeight() <= 56)
+            if (!headerGlide && control == TrackSound::glideTime && getHeight() <= 56)
             {
                 g.setColour (accent);
                 g.setFont (font (15, true));
@@ -475,7 +481,18 @@ namespace ksh::ui
                 drawValue (g, label, number);
                 return;
             }
-            const float sweep = moduleDial ? juce::MathConstants<float>::twoPi : juce::MathConstants<float>::pi * 1.5f;
+            paintRing (g, area, radius, fraction, bipolar, accent, moduleDial, isMouseOver(), compact);
+            if (moduleDial) return;
+            g.setColour (Palette::text);
+            g.setFont (font (juce::jlimit (11.0f, 18.0f, availableRadius * 0.39f), true));
+            drawValue (g, label, area.withSizeKeepingCentre (2 * radius - 3, 2 * radius - 3).reduced (2, 0));
+        }
+
+        static void paintRing (juce::Graphics& g, juce::Rectangle<float> area, float radius, float fraction,
+                               bool bipolar, juce::Colour ink, bool moduleStyle, bool hover, bool compact)
+        {
+            const auto centre = area.getCentre();
+            const float sweep = moduleStyle ? juce::MathConstants<float>::twoPi : juce::MathConstants<float>::pi * 1.5f;
             const float angle = sweep * (fraction - 0.5f);
             const float origin = bipolar ? 0.0f : -sweep / 2;
             const auto [startAngle, endAngle] = std::minmax (origin, angle);
@@ -484,20 +501,20 @@ namespace ksh::ui
                 juce::Path path;
                 path.addCentredArc (centre.x, centre.y, radius, radius, 0, from, to, true);
                 g.setColour (colour);
-                g.strokePath (path, juce::PathStrokeType (moduleDial ? 3.75f : 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.strokePath (path, juce::PathStrokeType (moduleStyle ? 3.75f : 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             };
-            arc (-sweep / 2, sweep / 2, moduleDial ? Palette::text.withSaturation (0).withAlpha (0.14f) : Palette::border);
-            if (!moduleDial && startAngle < endAngle)
-                arc (startAngle, endAngle, accent);
-            const float diameter = 2 * radius - (moduleDial ? 3.5f : 3.0f);
+            arc (-sweep / 2, sweep / 2, moduleStyle ? Palette::text.withSaturation (0).withAlpha (0.14f) : Palette::border);
+            if (!moduleStyle && startAngle < endAngle)
+                arc (startAngle, endAngle, ink);
+            const float diameter = 2 * radius - (moduleStyle ? 3.5f : 3.0f);
             const auto face = area.withSizeKeepingCentre (diameter, diameter);
-            if (moduleDial)
-                g.setColour (juce::Colours::white.withAlpha (isMouseOver() ? 0.07f : 0.025f));
+            if (moduleStyle)
+                g.setColour (juce::Colours::white.withAlpha (hover ? 0.07f : 0.025f));
             else
-                g.setGradientFill (juce::ColourGradient (Palette::raised.brighter (isMouseOver() ? 0.32f : 0.17f), face.getTopLeft(),
+                g.setGradientFill (juce::ColourGradient (Palette::raised.brighter (hover ? 0.32f : 0.17f), face.getTopLeft(),
                                                         Palette::surface, face.getBottomRight(), false));
             g.fillEllipse (face);
-            if (moduleDial)
+            if (moduleStyle)
             {
                 // One continuous sector keeps the rim and the fill flush at both ends.
                 const float outer = radius + 1.875f;
@@ -506,7 +523,7 @@ namespace ksh::ui
                 {
                     juce::Path sector;
                     sector.addPieSegment (area.withSizeKeepingCentre (2 * outer, 2 * outer), startAngle, endAngle, inner / outer);
-                    g.setColour (accent);
+                    g.setColour (ink);
                     g.fillPath (sector);
 
                     // Clip two offset hairlines to the inside of the solid ring.
@@ -518,7 +535,7 @@ namespace ksh::ui
                     g.setColour (juce::Colours::black.withAlpha (0.18f));
                     g.strokePath (sector, bevel, juce::AffineTransform::translation (-0.35f, -0.55f));
                 }
-                g.setColour (accent);
+                g.setColour (ink);
                 const auto edge = [&] (float position, float thickness)
                 {
                     const auto tip = centre.getPointOnCircumference (outer, position);
@@ -540,12 +557,9 @@ namespace ksh::ui
                     g.drawLine ({ centre.getPointOnCircumference (radius + 3, tick), centre.getPointOnCircumference (radius + 5, tick) }, 1.4f);
                 }
             }
-            g.setColour (accent);
+            g.setColour (ink);
             g.drawLine ({ centre.getPointOnCircumference (radius * 0.68f, angle),
                           centre.getPointOnCircumference (radius - 2, angle) }, compact ? 2.0f : 3.5f);
-            g.setColour (Palette::text);
-            g.setFont (font (juce::jlimit (11.0f, 18.0f, availableRadius * 0.39f), true));
-            drawValue (g, label, face.reduced (2, 0));
         }
 
     private:

@@ -63,7 +63,10 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
     /** Reports whether the project was restored. Imported projects start with unsaved changes. */
     [[nodiscard]] bool loadStateFromData (const void* data, int sizeInBytes, bool imported = false);
-    [[nodiscard]] bool hasUnsupportedProjectVersion() const { return unsupportedProjectVersion.load (std::memory_order_acquire); }
+    enum class HostStateError { none, unsupportedVersion, invalidData };
+    [[nodiscard]] HostStateError hostStateError() const { return rejectedHostStateError.load (std::memory_order_acquire); }
+    [[nodiscard]] bool hasUnsupportedProjectVersion() const { return hostStateError() == HostStateError::unsupportedVersion; }
+    [[nodiscard]] bool hasRejectedHostState() const { return hostStateError() != HostStateError::none; }
     [[nodiscard]] bool canRestorePreviousProject() const;
     [[nodiscard]] bool restorePreviousProject();
 
@@ -84,6 +87,7 @@ public:
     struct UiState
     {
         ksh::PlaybackSnapshot playback;
+        ksh::PerformanceTrackMix trackMix; // Saved mutes and the independent live solo group.
         int refreshSteps = 16;
         uint64_t revision = 0, documentEpoch = 0;
     };
@@ -101,6 +105,7 @@ public:
     /** Message-thread recording changes only, consumed by the editor's undo history. */
     [[nodiscard]] PatternRecordingEdits takePatternRecordingEdits();
     [[nodiscard]] UiState nativeUiState();
+    void setTrackSolo (int source, ksh::PerformanceTrackMix::Mask, uint64_t documentEpoch);
     /** nativeUiState() written into existing storage, avoiding a second snapshot copy. */
     void copyNativeUiState (UiState& state);
     [[nodiscard]] bool applyNativeCellEdits (const std::vector<CellEdit>& edits, uint64_t epoch);
@@ -197,7 +202,14 @@ public:
     void setProjectUiScalePercent (int uiScalePercent);
     ksh::PlaybackPageLoop getPlaybackPageLoop() const noexcept { return playbackPageLoop.load (std::memory_order_relaxed); }
     void setPlaybackPageLoop (ksh::PlaybackPageLoop loop) noexcept { playbackPageLoop.store (loop, std::memory_order_relaxed); }
-    void setPerformanceStepMutes (const ksh::PerformanceStepMutes& mutes) { performanceStepMutes.publish (mutes); }
+    // Message-thread copy for editor recreation. The audio thread remains the
+    // sole consumer of the mailbox and ignores mutes from a replaced document.
+    const ksh::PerformanceStepMutes& performanceMutesForEditor() const { return editorPerformanceMutes; }
+    void setPerformanceStepMutes (const ksh::PerformanceStepMutes& mutes)
+    {
+        editorPerformanceMutes = mutes;
+        performanceStepMutes.publish (mutes);
+    }
     void setPatternRecordingEnabled (bool shouldRecord, int source);
     [[nodiscard]] bool isPatternRecordingEnabled() const;
     void setPatternRecordingQuantized (bool);
@@ -253,7 +265,7 @@ private:
     bool loadStateFromDataInternal (const void*, int, ProjectLoad, uint64_t recoveryEpoch = 0);
     nlohmann::json persistenceState (bool includeHostPlayback);
     nlohmann::json persistenceStateLocked (bool includeHostPlayback);
-    void clearUnsupportedProjectStateLocked();
+    void clearRejectedHostStateLocked();
    #if JUCE_MAC
     ksh::MacProjectFiles macProjectFiles;
    #endif
@@ -283,7 +295,7 @@ private:
         bool playing = false;
         ksh::HostLoopRange loop;
         uint64_t documentEpoch = 0, transportGeneration = 0;
-        double linkStartMs = 0.0;
+        double runStartMs = 0.0;
         bool containsTime (double timestampMs) const;
     };
     struct StandaloneRecordInput
@@ -319,6 +331,9 @@ private:
     void parameterGestureChanged (int, bool) override {}
     void publishPlaybackSnapshot();
     void publishPlaybackSnapshotLocked();
+    ksh::PerformanceTrackMix applyTrackSoloLocked (ksh::PlaybackSnapshot&) const;
+    ksh::PerformanceTrackMix::Mask trackSolo; // engineStateMutex, never part of a project
+    int trackSoloSource = -1;
     void applyPendingMacroParametersLocked();
     void publishPlaybackSnapshotIfChangedLocked();
     void addMacroParameterListeners();
@@ -341,7 +356,7 @@ private:
                            bool isPlaying,
                            ksh::MidiPatternSelectionBlock& selections, ksh::HostLoopRange loop);
     juce::MidiBuffer& reservedMidiOutputBuffer();
-    void publishPatternRecordTransportPosition (double ppqPosition, double bpm, bool isPlaying, ksh::HostLoopRange loop,
+    void publishPatternRecordTransportPosition (double callbackTimeMs, double ppqPosition, double bpm, bool isPlaying, ksh::HostLoopRange loop,
                                                juce::Optional<juce::uint64> presentationTimeNs, int firstPlaybackSample);
     void consumeStandaloneRecording (const ksh::PlaybackSnapshot&);
     void applyRecordingMonitors (double ppq, double bpm, ksh::HostLoopRange loop);
@@ -388,6 +403,7 @@ private:
     ksh::PlaybackMacros playbackMacrosForBlock (const ProcessorPlaybackSnapshot&) const;
     const std::unique_ptr<RealtimeMailbox<ProcessorPlaybackSnapshot>> playbackMailbox =
         std::make_unique<RealtimeMailbox<ProcessorPlaybackSnapshot>>();
+    ksh::PerformanceStepMutes editorPerformanceMutes;
     RealtimeMailbox<ksh::PerformanceStepMutes> performanceStepMutes;
     unsigned long lastPublishedSnapshotVersion = 0; // message-thread only
     uint64_t patternSelectionRevision = 0; // engineStateMutex
@@ -436,8 +452,8 @@ private:
     std::optional<int> restoredHostRate; // engineStateMutex
     std::atomic<bool> documentModified { false };
     std::string previousProject; // engineStateMutex
-    juce::MemoryBlock unsupportedProjectState; // engineStateMutex
-    std::atomic<bool> unsupportedProjectVersion { false };
+    juce::MemoryBlock rejectedHostState; // engineStateMutex
+    std::atomic<HostStateError> rejectedHostStateError { HostStateError::none };
     std::atomic<bool> standaloneMidiThru { false };
     std::array<std::bitset<128>, 16> standaloneMidiThruNotes;
     std::bitset<16> standaloneMidiThruSustain;
@@ -472,7 +488,7 @@ private:
     size_t recordingClockHistoryIndex = 0; // audio-thread only
     uint64_t recordingTransportGeneration = 0;
     double recordingExpectedNextPpq = 0.0;
-    double linkRecordingStartMs = 0.0;
+    double recordingRunStartMs = 0.0;
     bool recordingClockInitialized = false, recordingClockWasPlaying = false;
     double recordingSampleRate = 44100.0; // set in prepareToPlay, read by the audio thread
     std::atomic<bool> timestampedStandaloneMidiInput { false };

@@ -272,9 +272,6 @@ namespace ksh::ui
         int wheelTarget = 0, wheelSource = -1;
         bool applyingWheel = false;
         juce::TimedCallback wheelTimer { [this] { finishWheelEdit(); } };
-        std::array<bool, Constants::maxChannels> soloRestore {};
-        SoloChannels soloChannels;
-        int soloSource = -1;
         uint64_t epoch = 0;
         void pushHistory (Entry);
         void applyHistory (const Entry&, bool redoing);

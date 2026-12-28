@@ -67,9 +67,9 @@ public:
         }
     }
 
-    void paint (juce::Graphics& g) const
+    juce::Component::SafePointer<juce::Component> portrait;
+    void paint (juce::Graphics& g, juce::Rectangle<float> box) const
     {
-        auto box = view.waveformBounds().toFloat();
         g.setColour (juce::Colours::black.withAlpha (0.32f));
         g.fillRoundedRectangle (box.translated (0, 2), 7);
         g.setColour (Palette::surface);
@@ -111,6 +111,7 @@ private:
         if (isThreadRunning()) return;
         peaks = rendered;
         view.repaint (view.waveformBounds());
+        if (portrait && portrait->isShowing()) portrait->repaint();
         if (dirty) startRender();
         else stopTimer();
     }
@@ -260,7 +261,17 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
     undo.onClick = [this] { controller.undo(); sync(); };
     redo.onClick = [this] { controller.redo(); sync(); };
     back.onClick = [this] { setVisible (false); };
-    load.onClick = [this] { browse (false); };
+    for (auto* button : { &previousPreset, &nextPreset, &presetName })
+        addAndMakeVisible (*button);
+    previousPreset.setTitle ("Previous factory preset");
+    nextPreset.setTitle ("Next factory preset");
+    previousPreset.getProperties().set ("icon", "projectPrevious");
+    nextPreset.getProperties().set ("icon", "projectNext");
+    previousPreset.onClick = [this] { stepPreset (-1); };
+    nextPreset.onClick = [this] { stepPreset (1); };
+    presetName.setTitle ("Melodic preset name");
+    presetName.getProperties().set ("controlButtonFontSize", 16.0f);
+    presetName.onClick = load.onClick = [this] { browse (false); };
     save.onClick = [this] { browse (true); };
     static_assert (controls.size() == std::tuple_size_v<decltype (dials)>);
     for (size_t i = 0; i < dials.size(); ++i)
@@ -378,6 +389,7 @@ void MelodicView::sync()
         envelopeDrag.reset();
     }
     browser.refreshCurrentProject();
+    presetName.setButtonText (presetTitle());
     const auto& settings = controller.state.playback.melodic;
     if (!settings.enabled || settings.muted)
         controller.processor.setMelodicSolo (false);
@@ -420,20 +432,62 @@ void MelodicView::updatePlayback (bool force)
     repaint();
 }
 
+juce::File MelodicView::localPresets() const
+{
+   #if JUCE_IOS
+    return controller.processor.getIOSProjectLibrary()->localDirectory().getSiblingFile ("Melodic");
+   #elif JUCE_MAC
+    return MacProjectFiles::documentsDirectory().getChildFile ("ofsound/KSH/Melodic");
+   #else
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("ofsound/KSH/Melodic");
+   #endif
+}
+
+juce::String MelodicView::presetTitle() const
+{
+    if (current == juce::File() || epoch != controller.state.documentEpoch) return "Current Sound";
+    return selected.name + (selected.patch == controller.state.playback.melodic.patch ? "" : " *");
+}
+
+void MelodicView::stepPreset (int direction)
+{
+    if (browser.isVisible() || controller.editing()) return;
+    controller.poll();
+    sync();
+    const auto local = localPresets();
+    const auto status = MelodicPreset::installFactory (local);
+    const auto bank = local.getChildFile ("Factory");
+    const auto files = MelodicPreset::files (bank);
+    int index = files.indexOf (current);
+    if (index < 0 && direction < 0) index = 0;
+    for (int remaining = files.size(); remaining > 0; --remaining)
+    {
+        index = (index + direction + files.size()) % files.size();
+        MelodicPreset preset;
+        if (preset.read (files[index]).failed()) continue;
+        current = files[index];
+        selected = preset;
+        lastFolder = bank;
+        apply ({ true, preset.patch }, "Load Melodic preset");
+        return;
+    }
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Factory presets",
+        status.failed() ? status.getErrorMessage() : "No readable sounds in Local Presets / Factory.", {}, getTopLevelComponent());
+}
+
 void MelodicView::browse (bool saving)
 {
-    juce::File local, cloud;
+    const auto local = localPresets();
+    const auto bank = local.getChildFile ("Factory");
+    const auto installed = MelodicPreset::installFactory (local);
+    juce::File cloud;
    #if JUCE_IOS
     const auto library = controller.processor.getIOSProjectLibrary();
-    local = library->localDirectory().getSiblingFile ("Melodic");
     if (library->directory() != library->localDirectory())
         cloud = library->directory().getSiblingFile ("Melodic");
    #elif JUCE_MAC
-    local = MacProjectFiles::documentsDirectory().getChildFile ("ofsound/KSH/Melodic");
     if (auto colors = MacProjectFiles::iCloudColorsDirectory(); colors != juce::File())
         cloud = colors.getSiblingFile ("Melodic");
-   #else
-    local = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("ofsound/KSH/Melodic");
    #endif
     using Details = ProjectBrowser::Details;
     const auto patch = controller.state.playback.melodic.patch;
@@ -479,13 +533,14 @@ void MelodicView::browse (bool saving)
         });
     };
     browser.open (local, current, initial, MelodicPreset::files, submit, {}, false, preview,
-                  lastFolder == juce::File() ? local : lastFolder, { {}, cloud, {}, false });
+                  lastFolder.isDirectory() ? lastFolder : !saving && installed.wasOk() && bank.isDirectory() ? bank : local,
+                  { {}, cloud, {}, false });
 }
 
 void MelodicView::setPhoneHeader (bool phone)
 {
     const int height = phone ? Layout::compactHeaderHeight : 0;
-    for (auto* button : std::initializer_list<juce::Button*> { &power, &solo, &recordMod, &undo, &redo, &load, &save, &back, &voiceMenu })
+    for (auto* button : std::initializer_list<juce::Button*> { &power, &solo, &recordMod, &undo, &redo, &load, &save, &back, &voiceMenu, &previousPreset, &nextPreset, &presetName })
         button->getProperties().set ("toolbarArtworkHeight", height);
     for (auto& button : pitchButtons)
         button.getProperties().set ("toolbarArtworkHeight", height);
@@ -518,7 +573,9 @@ void MelodicView::resized()
     const int fileWidth = phone ? 58 : narrow ? 46 : compact ? 54 : 76;
     const int pitchWidth = 4 * side + 4 + 2 * groupGap;
     const int glideWidth = compact ? 76 : 96;
-    const bool wrap = header.getWidth() < pitchWidth + glideWidth + 90 + fileWidth * (back.isVisible() ? 3 : 2);
+    const int filesWidth = fileWidth * (back.isVisible() ? 3 : 2);
+    const int voiceWidth = compact ? 120 : 162;
+    const bool wrap = header.getWidth() < pitchWidth + glideWidth + voiceWidth + filesWidth + 2 * side + 134;
     auto presetRow = wrap ? area.removeFromTop (side + 4).withTrimmedTop (4) : juce::Rectangle<int>();
     header.removeFromLeft (groupGap);
     for (size_t i = 0; i < pitchButtons.size(); ++i)
@@ -527,13 +584,19 @@ void MelodicView::resized()
         pitchButtons[i].setBounds (header.removeFromLeft (side));
     }
     header.removeFromLeft (groupGap);
-    if (wrap) header = presetRow;
+    const bool wrapVoice = wrap && header.getWidth() < voiceWidth + glideWidth;
+    if (wrapVoice) header = presetRow;
     voiceMenu.getProperties().set ("controlButtonFontSize", compact ? 12.0f : 16.0f);
-    place (voiceMenu, compact ? std::min (120, header.getWidth() - glideWidth - fileWidth * (back.isVisible() ? 3 : 2)) : 162);
+    place (voiceMenu, voiceWidth);
+    dials.back().getProperties().set ("headerGlide", !compact);
     dials.back().setBounds (header.removeFromLeft (glideWidth));
+    if (wrap && !wrapVoice) header = presetRow;
     for (auto* button : { &back, &save, &load })
         if (button->isVisible()) button->setBounds (header.removeFromRight (fileWidth).reduced (2, 0));
-    presetName = header.withTrimmedLeft (std::max (0, header.getWidth() - 252)).reduced (8, 0);
+    auto navigator = header.withTrimmedLeft (std::max (0, header.getWidth() - 380));
+    previousPreset.setBounds (navigator.removeFromLeft (side));
+    nextPreset.setBounds (navigator.removeFromRight (side));
+    presetName.setBounds (navigator.reduced (2, 0));
     area.removeFromTop (10);
     const int dialHeight = std::clamp (area.getHeight() / 3, 64, 148);
     if (!compact)
@@ -676,6 +739,36 @@ juce::Rectangle<int> MelodicView::waveformBounds() const
     return wave.removeFromTop (std::min (72, inner.getHeight() / 2));
 }
 
+static juce::Path envelopePath (const EnvelopeGraph& graph)
+{
+    juce::Path line;
+    line.startNewSubPath (graph.nodes[0]);
+    for (size_t i = 0; i < 4; ++i)
+        for (int j = 1; j <= 64; ++j)
+            line.lineTo (graph.at (i, static_cast<float> (j) / 64));
+    return line;
+}
+
+void MelodicView::paintPortraitWave (juce::Graphics& g, juce::Rectangle<float> box, const MelodicPatch& patch, double tempo, juce::Component& owner)
+{
+    previewWave->portrait = &owner;
+    previewWave->request (patch, tempo);
+    previewWave->paint (g, box);
+}
+
+void MelodicView::paintEnvelopePreview (juce::Graphics& g, juce::Rectangle<float> box, const MelodicPatch& patch, juce::Colour ink, int active)
+{
+    const EnvelopeGraph graph (box.expanded (10, 4), patch);
+    g.setColour (ink);
+    g.strokePath (envelopePath (graph), juce::PathStrokeType (2.5f, juce::PathStrokeType::curved));
+    for (int i = 0; i < 4; ++i)
+    {
+        g.setColour (i == active ? Palette::text : ink);
+        const float size = i == active ? 9.0f : 5.0f;
+        g.fillEllipse (box.withSizeKeepingCentre (size, size).withCentre (graph.nodes[static_cast<size_t> (i + 1)]));
+    }
+}
+
 void MelodicView::paintEnvelope (juce::Graphics& g)
 {
     const EnvelopeGraph graph (envelope, displayedPatch);
@@ -685,7 +778,7 @@ void MelodicView::paintEnvelope (juce::Graphics& g)
     g.setColour (accent.withAlpha (0.35f));
     g.drawRoundedRectangle (envelope, 9, 1);
     // Keep the editable curve and handles above the inset even at high sustain.
-    previewWave->paint (g);
+    previewWave->paint (g, waveformBounds().toFloat());
     const auto wave = waveformBounds().toFloat();
     const float inset = std::min (12.0f, wave.getHeight() * 0.32f);
     const auto led = wave.getTopRight().translated (-inset, inset);
@@ -696,11 +789,7 @@ void MelodicView::paintEnvelope (juce::Graphics& g)
     g.fillEllipse (light.expanded (std::min (6.0f, inset - 4.0f)));
     g.setColour (Palette::border.interpolatedWith (accent.brighter (0.6f), notePulse.intensity));
     g.fillEllipse (light);
-    juce::Path line;
-    line.startNewSubPath (graph.nodes[0]);
-    for (size_t i = 0; i < 4; ++i)
-        for (int j = 1; j <= 64; ++j)
-            line.lineTo (graph.at (i, static_cast<float> (j) / 64));
+    const auto line = envelopePath (graph);
     g.setColour (Palette::app);
     g.strokePath (line, juce::PathStrokeType (5.5f, juce::PathStrokeType::curved));
     g.setColour (accent);
@@ -836,14 +925,12 @@ void MelodicView::paint (juce::Graphics& g)
         caption ("Power", power.getBounds());
         caption ("Solo", solo.getBounds());
         caption ("Undo", undo.getBounds().getUnion (redo.getBounds()));
-        caption ("Transpose", pitchButtons.front().getBounds().getUnion (pitchButtons.back().getBounds()));
-        caption ("Voice / Glide", voiceMenu.getBounds());
-        caption ("Preset", load.getBounds().getUnion (save.getBounds()));
-    }
-    if (current != juce::File())
-    {
-        const auto title = selected.name + (selected.patch == controller.state.playback.melodic.patch ? "" : " *");
-        text (g, title, presetName.toFloat(), 16, Palette::text, true, juce::Justification::centredRight);
+        const auto& tuning = controller.state.playback.melodic.patch.values;
+        const int offset = 12 * tuning[Patch::octaveShift] + tuning[Patch::semitones];
+        caption ("Transpose " + juce::String (offset > 0 ? "+" : "") + juce::String (offset) + " st", pitchButtons.front().getBounds().getUnion (pitchButtons.back().getBounds()));
+        caption ("Voice", voiceMenu.getBounds());
+        caption ("Glide", dials.back().getBounds().withSizeKeepingCentre (power.getHeight(), 18));
+        if (presetName.getY() == power.getY()) caption ("Preset", presetName.getBounds());
     }
     paintEnvelope (g);
     const auto& p = displayedPatch.values;

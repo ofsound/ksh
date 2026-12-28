@@ -206,7 +206,7 @@ namespace ksh::ui
     void AccentWordmark::paint (juce::Graphics& g)
     {
         const auto bounds = artworkBounds.value_or (getLocalBounds().toFloat());
-        paintBranding (g, bounds, artworkScale, displayVersion);
+        paintBranding (g, bounds, artworkScale, displayVersion, hideMaker);
         const auto guide = bounds.reduced (10.0f);
         if (!dragPosition || guide.isEmpty())
             return;
@@ -226,15 +226,15 @@ namespace ksh::ui
         g.strokePath (crosshair, juce::PathStrokeType (1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    void AccentWordmark::paintBranding (juce::Graphics& g, juce::Rectangle<float> bounds, float scale, bool showVersion)
+    void AccentWordmark::paintBranding (juce::Graphics& g, juce::Rectangle<float> bounds, float scale, bool showVersion, bool hideMaker)
     {
         const juce::Graphics::ScopedSaveState savedState (g);
         g.addTransform (wordmarkTransform (bounds, scale));
         // Outlined from the app icon so letter shapes and spacing never depend on UI fonts.
         static const auto artwork = juce::Drawable::createFromImageData (BinaryData::KshWordmark_svg, BinaryData::KshWordmark_svgSize);
         constexpr float makerFontHeight = 15.0f, versionFontHeight = 12.0f;
-        text (g, "OFSOUND", makerBounds, makerFontHeight, Palette::text, true, juce::Justification::centredLeft);
-        if (showVersion)
+        if (!hideMaker) text (g, "OFSOUND", makerBounds, makerFontHeight, Palette::text, true, juce::Justification::centredLeft);
+        if (showVersion && !hideMaker)
         {
             static const auto version = "v" + juce::String (VERSION);
             const auto makerWidth = juce::GlyphArrangement::getStringWidth (font (makerFontHeight, true), "OFSOUND");
@@ -1054,7 +1054,7 @@ namespace ksh::ui
             cycle.repaint();
         const auto selected = controller.selection (true);
         const bool active = !selected.empty();
-        const bool showCopy = !compactOnPhone && touchRhythm && stepInspectorVisible && active;
+        const bool showCopy = !controller.processor.hasStandaloneTransport() && !compactOnPhone && touchRhythm && stepInspectorVisible && active;
         if (copy.isVisible() != showCopy)
         {
             copy.setVisible (showCopy);

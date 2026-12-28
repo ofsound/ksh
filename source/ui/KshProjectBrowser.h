@@ -121,6 +121,7 @@ namespace ksh::ui
         void rebuildBreadcrumbs();
         void layoutBreadcrumbs();
         void showHiddenBreadcrumbs();
+        bool selectedFactorySound() const;
         void showEntryMenu (int, const juce::MouseEvent&);
         void goUp();
         void activate (int);
@@ -181,6 +182,7 @@ namespace ksh::ui
        #if JUCE_IOS
         juce::TextButton share { "SHARE" };
        #endif
+        juce::TextButton removeSound { "Remove from Factory" };
         juce::TextButton cancel { "CANCEL" }, primary { "OPEN" }, create { "CREATE" };
         juce::TimedCallback previewTimer { [this] { loadPreview(); } };
     };

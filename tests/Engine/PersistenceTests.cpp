@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <fstream>
 #include <string>
 
 using namespace ksh;
@@ -532,7 +533,13 @@ TEST_CASE ("Songs and independent sound locks round trip in v1 projects", "[engi
     CHECK (engine.sourceCellAt (15, 3, 63).soundLocks == cell.soundLocks);
     CHECK_FALSE (engine.sourceCellAt (15, 3, 63).enabled);
     const auto saved = engine.serializeForPersistence();
-    CHECK (saved["soundLocks"] == state["soundLocks"]);
+    REQUIRE (saved["soundLocks"].size() == 11);
+    CHECK (saved["extraSoundLocks"][0] == state["soundLocks"][11]);
+    auto combined = saved["soundLocks"];
+    combined.push_back (saved["extraSoundLocks"][0]);
+    CHECK (combined == state["soundLocks"]);
+    REQUIRE (engine.deserializeForPersistence (saved));
+    CHECK (engine.sourceCellAt (15, 3, 63).soundLocks == cell.soundLocks);
     CHECK (saved["melodicLocks"] == state["melodicLocks"]);
     CHECK (saved["song"] == state["song"]);
     state["song"]["blocks"][0][1] = 0;
@@ -582,6 +589,14 @@ TEST_CASE ("Fine dial values survive persistence and give way to Mod", "[engine]
     sound.applyLocks (locks);
     CHECK (std::abs (sound.precise (TrackSound::filter, sound.current().tone)) < 1e-6);
     CHECK (sound.resonanceTenths == 340);
+    REQUIRE (data["soundFine"][0].size() == 2);
+    REQUIRE (data["resonanceTenths"][0][1] == 637);
+    data["resonanceTenths"][0][1] = 1001;
+    CHECK_FALSE (engine.deserializeForPersistence (data));
+    data.erase ("resonanceTenths");
+    data["soundFine"][0][2] = 637;
+    REQUIRE (engine.deserializeForPersistence (data));
+    CHECK (engine.channelAt (0).sound.resonanceTenths == 637);
     data["soundFine"][0][2] = 1001;
     CHECK_FALSE (engine.deserializeForPersistence (data));
     data["soundFine"][0].erase (2);
@@ -602,6 +617,24 @@ TEST_CASE ("Tune scale snapping repeats on both sides of C", "[engine][mod]")
     CHECK (snapTune (-2.1f, minor) == -2);
     CHECK (snapTune (-11.8f, minor) == -12);
     CHECK (snapTune (23.8f, minor) == 24);
+}
+
+TEST_CASE ("A project saved by the pre-Glide 0.5.0 engine remains readable", "[engine][persistence][session]")
+{
+    // Actual output from 2da603d. Do not regenerate with the current writer.
+    const std::string path = __FILE__;
+    std::ifstream file (path.substr (0, path.find_last_of ("/\\") + 1) + "fixtures/v1-2da603d.kshproject");
+    REQUIRE (file.good());
+    const auto data = nlohmann::json::parse (file);
+    EngineFixture fixture;
+    REQUIRE (fixture.engine.deserializeForPersistence (data));
+    const auto snapshot = fixture.engine.makePlaybackSnapshot();
+    CHECK (snapshot.melodic.enabled);
+    CHECK (snapshot.melodic.patch.values[MelodicPatch::impact] == 42);
+    CHECK (snapshot.melodic.patch.fine[MelodicPatch::impact] == 4);
+    CHECK (snapshot.sources[0][1][3].enabled);
+    CHECK (snapshot.sources[0][1][3].velocity == 87);
+    CHECK (fixture.engine.serializeForPersistence() == data);
 }
 
 TEST_CASE ("Note slides and Glide Mod survive saves and legacy patches", "[engine][melodic][glide]")
@@ -631,16 +664,38 @@ TEST_CASE ("Note slides and Glide Mod survive saves and legacy patches", "[engin
     bad["noteGlides"][0][1] = -1;
     CHECK_FALSE (engine.deserializeForPersistence (bad));
     bad = saved;
-    bad["melodic"]["patch"][P::voiceMode] = 3;
+    REQUIRE (saved["melodic"]["patch"].size() == 27);
+    REQUIRE (saved["melodic"]["fine"].size() == 27);
+    CHECK (saved["melodicLocks"].size() == 1);
+    CHECK (saved["extraMelodicLocks"][0][2] == 18);
+    bad["melodic"]["voiceMode"] = 3;
     CHECK_FALSE (engine.deserializeForPersistence (bad));
-    for (auto key : { "patch", "fine" })
-    {
-        auto& data = saved["melodic"][key];
-        data.erase (data.begin() + 27, data.end());
-    }
+    bad = saved;
+    bad["melodic"]["glideTenths"] = 1001;
+    CHECK_FALSE (engine.deserializeForPersistence (bad));
+    bad = saved;
+    bad["extraMelodicLocks"][0][2] = 19;
+    CHECK_FALSE (engine.deserializeForPersistence (bad));
+
+    for (auto key : { "glideTenths", "voiceMode", "portamento" })
+        saved["melodic"].erase (key);
+    auto interim = saved;
+    interim["melodic"]["patch"] = settings.patch.values;
+    interim["melodic"]["fine"] = settings.patch.fine;
+    interim["melodicLocks"].push_back (interim["extraMelodicLocks"][0]);
+    interim.erase ("extraMelodicLocks");
+    REQUIRE (engine.deserializeForPersistence (interim));
+    auto restored = std::make_unique<PlaybackSnapshot>();
+    engine.fillPlaybackSnapshot (*restored);
+    CHECK (restored->melodic == settings);
+    CHECK (restored->sourceSettings[0].melodicLocks[3][18] == 81);
+    interim["melodic"]["patch"][P::voiceMode] = 3;
+    CHECK_FALSE (engine.deserializeForPersistence (interim));
+    saved.erase ("extraMelodicLocks");
     saved.erase ("noteGlides");
     REQUIRE (engine.deserializeForPersistence (saved));
-    const auto legacy = engine.makePlaybackSnapshot();
+    engine.fillPlaybackSnapshot (*restored);
+    const auto& legacy = *restored;
     CHECK_FALSE (legacy.sources[0][1][3].noteGlide);
     CHECK (legacy.melodic.patch.values[P::voiceMode] == P::poly);
     CHECK (legacy.melodic.patch.values[P::glide] == 0);

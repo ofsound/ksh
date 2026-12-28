@@ -444,7 +444,8 @@ namespace ksh::ui
         visitSettings (current.settings, redoing ? entry.before : entry.after, redoing ? entry.after : entry.before, mergeField);
         for (const auto& change : entry.cells)
             visitCell (cellAt (current, change.index), redoing ? change.before : change.after, redoing ? change.after : change.before, mergeField);
-        applyDocument (current);
+        if (!entry.mix || entry.before != entry.after || !entry.cells.empty())
+            applyDocument (current);
         if (entry.mix)
             restoreSolo (entry.mix->source, redoing ? entry.mix->after : entry.mix->before);
         if (std::abs (current.settings.tempo - previousTempo) > 0.01)
@@ -466,7 +467,8 @@ namespace ksh::ui
             auto& current = documents->scratch;
             processor.copyEditorDocument (current);
             visitDocument (current, documents->lastOwn, documents->before, mergeField);
-            applyDocument (current);
+            if (!moduleMixChange || documents->lastOwn != documents->before)
+                applyDocument (current);
             if (moduleMixChange)
                 restoreSolo (moduleMixChange->source, moduleMixChange->before);
         }
@@ -490,7 +492,6 @@ namespace ksh::ui
         selected.reset();
         clearSplitCycleSelection();
         copySource = -1;
-        soloChannels.reset();
     }
     void EditorController::reloadState()
     {
@@ -790,7 +791,7 @@ namespace ksh::ui
             processor.setStandaloneTransportPlaying (true);
             processor.copyEditorDocument (documents->lastOwn);
             selected.reset();
-            soloChannels.reset();
+            processor.setTrackSolo (source, {}, documentEpoch);
         }
         refresh();
         commit();
@@ -801,41 +802,29 @@ namespace ksh::ui
         const int pattern = source();
         if (pattern < 0)
             return;
-        soloChannels.reset();
-        command ("source_channel_mute", { pattern + 1, ch + 1, !state.playback.sourceChannelMutes[static_cast<size_t> (pattern)][static_cast<size_t> (ch)] }, "Mute channel");
+        if (!juce::isPositiveAndBelow (ch, state.playback.channelCount))
+            return;
+        begin ("Mute channel");
+        auto mix = trackMix();
+        mix.muted.flip (static_cast<size_t> (ch));
+        applyModuleMix (mix);
+        commit();
     }
 
     EditorController::SoloChannels EditorController::soloedChannels() const
     {
-        if (soloChannels.none() || soloSource != source())
-            return {};
-        const auto& mutes = state.playback.sourceChannelMutes[static_cast<size_t> (soloSource)];
-        for (int i = 0; i < state.playback.channelCount; ++i)
-            if (mutes[static_cast<size_t> (i)] == soloChannels.test (static_cast<size_t> (i)))
-                return {};
-        if ((soloChannels >> static_cast<size_t> (state.playback.channelCount)).any())
-            return {};
-        return soloChannels;
+        return state.trackMix.solo;
     }
 
     PerformanceTrackMix EditorController::trackMix() const
     {
-        PerformanceTrackMix mix;
-        if (source() < 0)
-            return mix;
-        mix.solo = soloedChannels();
-        const auto& mutes = mix.solo.any() ? soloRestore : state.playback.sourceChannelMutes[static_cast<size_t> (source())];
-        for (size_t i = 0; i < mutes.size(); ++i)
-            mix.muted[i] = mutes[i];
-        return mix;
+        return state.trackMix;
     }
 
     void EditorController::restoreSolo (int pattern, const PerformanceTrackMix& mix)
     {
-        soloSource = pattern;
-        soloChannels = mix.solo;
-        for (size_t i = 0; i < soloRestore.size(); ++i)
-            soloRestore[i] = mix.muted[i];
+        processor.setTrackSolo (pattern, mix.solo, epoch);
+        reloadState();
     }
 
     void EditorController::applyModuleMix (const PerformanceTrackMix& mix)
@@ -846,14 +835,14 @@ namespace ksh::ui
         if (!moduleMixChange)
             moduleMixChange = MixChange { pattern, trackMix(), mix };
         moduleMixChange->after = mix;
-        // Only write changed outputs. While solo is active, mute edits affect its restore state.
+        // Only explicit mute edits belong to the document. Solo affects playback snapshots.
         for (int ch = 0; ch < state.playback.channelCount; ++ch)
         {
             const auto i = static_cast<size_t> (ch);
             if (!transaction || pattern != source() || epoch != processor.getUiBridge().getDocumentEpoch())
                 return;
-            if (state.playback.sourceChannelMutes[static_cast<size_t> (pattern)][i] != mix.suppressed (i))
-                command ("source_channel_mute", { pattern + 1, ch + 1, mix.suppressed (i) });
+            if (state.trackMix.muted[i] != mix.muted[i])
+                command ("source_channel_mute", { pattern + 1, ch + 1, mix.muted.test (i) });
         }
         if (transaction && pattern == source())
             restoreSolo (pattern, mix);
@@ -864,13 +853,7 @@ namespace ksh::ui
     {
         if (soloedChannels().none())
             return false;
-        const int pattern = soloSource;
-        soloChannels.reset();
-        begin ("Exit solo");
-        for (int i = 0; i < state.playback.channelCount; ++i)
-            command ("source_channel_mute", { pattern + 1, i + 1, soloRestore[static_cast<size_t> (i)] });
-        commit();
-        notify();
+        setSoloChannels ({});
         return true;
     }
 
@@ -894,23 +877,13 @@ namespace ksh::ui
         const int pattern = source();
         if (pattern < 0)
             return;
-        const auto previous = soloedChannels();
-        if (next == previous)
+        if (next == soloedChannels() || (next >> static_cast<size_t> (state.playback.channelCount)).any())
             return;
-        if (next.none())
-        {
-            exitSolo();
-            return;
-        }
-        if (previous.none())
-            soloRestore = state.playback.sourceChannelMutes[static_cast<size_t> (pattern)];
-        begin ("Solo channel");
-        for (int i = 0; i < state.playback.channelCount; ++i)
-            command ("source_channel_mute", { pattern + 1, i + 1, !next.test (static_cast<size_t> (i)) });
-        soloSource = pattern;
-        soloChannels = next;
+        begin (next.any() ? "Solo channel" : "Exit solo");
+        auto mix = trackMix();
+        mix.solo = next;
+        applyModuleMix (mix);
         commit();
-        notify();
     }
     void EditorController::selectSplitCycle (Location location, int index)
     {

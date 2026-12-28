@@ -149,9 +149,9 @@ PluginEditor::PluginEditor (PluginProcessor& p, bool fitStandaloneToViewport, st
             }
             safe->updateNativeSize();
         };
-        if ((action == 2 || action == 5 || action == 6) && processorRef.hasUnsupportedProjectVersion())
+        if ((action == 2 || action == 5 || action == 6) && processorRef.hasRejectedHostState())
         {
-            completed (projectOperationResult (false, "Open this project in a compatible version of KSH before saving it."));
+            completed (projectOperationResult (false, "KSH could not restore this session. Choose New or Load before saving another project."));
             return;
         }
        #if JUCE_IOS
@@ -983,7 +983,12 @@ ksh::ui::ProjectBrowser::StorageLocations PluginEditor::projectStorageLocations(
             done ({});
             return;
         }
-        const auto start = cloud.isDirectory() ? cloud : ksh::MacProjectFiles::documentsDirectory();
+        auto start = cloud.isDirectory() ? cloud : ksh::MacProjectFiles::documentsDirectory();
+        if (const auto library = ksh::MacProjectFiles::iCloudLibraryDirectory(); library != juce::File())
+        {
+            const auto projects = library.getChildFile ("Projects");
+            start = projects.isDirectory() ? projects : library;
+        }
         safe->projectFileChooser = std::make_unique<juce::FileChooser> ("Choose a project folder in iCloud Drive", start, juce::String(), true);
         safe->projectFileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
             [safe, complete = std::move (done)] (const juce::FileChooser& chooser)
@@ -1177,9 +1182,9 @@ void PluginEditor::saveProject (std::function<void (juce::var)> complete)
 void PluginEditor::saveProjectTo (const juce::File& file, const ksh::ui::ProjectBrowser::Details& details,
                                   bool createOnly, std::function<void (juce::var)> complete)
 {
-    if (processorRef.hasUnsupportedProjectVersion())
+    if (processorRef.hasRejectedHostState())
     {
-        complete (projectOperationResult (false, "Open this project in a compatible version of KSH before saving it."));
+        complete (projectOperationResult (false, "KSH could not restore this session. Choose New or Load before saving another project."));
         return;
     }
    #if JUCE_IOS

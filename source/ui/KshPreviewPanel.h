@@ -15,7 +15,8 @@ namespace ksh::ui
         void paint (juce::Graphics&) override;
         void resized() override;
         void setArtworkBounds (juce::Rectangle<float>);
-        static void paintBranding (juce::Graphics&, juce::Rectangle<float>, float artworkScale = 1.0f, bool showVersion = true);
+        bool hideMaker = false;
+        static void paintBranding (juce::Graphics&, juce::Rectangle<float>, float artworkScale = 1.0f, bool showVersion = true, bool hideMaker = false);
 
     private:
         class LogoButton : public GestureButton

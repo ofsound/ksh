@@ -59,8 +59,6 @@ namespace ksh::ui
             showPanel (Panel::none);
         };
         addChildComponent (midiMenuViewport);
-        addChildComponent (colorPresets);
-        colorPresets.onClick = [this] { showColorPresets(); };
         midiMenuViewport.setTitle ("MIDI options");
         midiMenuViewport.setViewedComponent (&midiMenuContents, false);
         midiMenuViewport.setScrollBarsShown (true, false);
@@ -476,7 +474,28 @@ namespace ksh::ui
 
     void NativeEditor::resetPhoneTrackLayout()
     {
-        if (!layout.compactOnPhone) return;
+        controller.poll();
+        gridToggle.onClick();
+        if (layout.compact) showPanel (Panel::none);
+        grid.finishVelocityDrawing();
+        gridViewport.resetZoom();
+        grid.setMuteMode (false);
+        controller.cancelSelect();
+        controller.selected.reset();
+        controller.layer = Layer::velocity;
+        controller.chanceHeld = false;
+        grid.copySelection = false;
+        loopedStepPages.reset();
+        layout.firstStep = 0;
+        layout.firstTrack = layout.reverseTracks ? layout.maxFirstTrack() : 0;
+        generate.setToggleState (false, juce::dontSendNotification);
+        showPads.setToggleState (false, juce::dontSendNotification);
+        heldPads.reset();
+        if (!layout.compactOnPhone)
+        {
+            sync();
+            return;
+        }
         preferredCompactZoom = 6;
         uiPreferences->setValue ("iphoneVisibleTracks", preferredCompactZoom);
         layout.firstTrack = layout.reverseTracks ? Constants::maxChannels - preferredCompactZoom : 0;
@@ -589,7 +608,6 @@ namespace ksh::ui
         for (auto& button : railCounts) button.getProperties().set ("phoneMenuSurface", usePhoneLayout);
         styleMenuButton (showSwing, phoneMenu::eye, "Show swing on grid");
         styleMenuButton (dc, phoneMenu::palette, "Track colors");
-        styleMenuButton (colorPresets, phoneMenu::folder, "Color presets");
         styleMenuButton (cellDisplay, phoneMenu::values, "Show values");
         styleMenuButton (trackOrder, phoneMenu::tracks);
         styleMenuButton (compactMutes, phoneMenu::grid);
@@ -657,7 +675,7 @@ namespace ksh::ui
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
                 &compactMutes, &compactPads, &compactLink, &gridMenu, &moduleButton, &melodicButton, &songMenu, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
-                &closePanel, &deselect, &page, &duplicate, &channelNote, &trackPlayback, &loopStart, &loopLength, &colorPresets,
+                &closePanel, &deselect, &page, &duplicate, &channelNote, &trackPlayback, &loopStart, &loopLength,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
             for (auto* control : compactOnly)
@@ -1282,7 +1300,7 @@ namespace ksh::ui
                 visible.push_back (trackColourPopup.get());
             // Anchored panels and dropdowns manage their own visibility.
             for (auto* child : getChildren())
-                if (child != &fineTouch && child != &controlPreview && child != &grid.choicePanel && dynamic_cast<ChoiceList*> (child) == nullptr)
+                if (child != &colorSchemes && child != &fineTouch && child != &controlPreview && child != &grid.choicePanel && dynamic_cast<ChoiceList*> (child) == nullptr)
                     child->setVisible (std::find (visible.begin(), visible.end(), child) != visible.end());
             syncNoteChooserGrid();
             if (tempoOpen)
@@ -1689,7 +1707,6 @@ namespace ksh::ui
                 place (trackZoom, 418, 224, 150, 44);
                 place (compactMutes, 28, 180, 208, 42);
                 place (recordOptions, 580, 292, 206, 44);
-                place (colorPresets, 28, 342, 208, 44);
                 place (songMenu, 255, 342, 98, 44);
                 if (controller.processor.hasSoundOutput())
                 {
@@ -1833,8 +1850,11 @@ namespace ksh::ui
                 }
                 place (compactPads, leftControls.withHeight (buttonHeight));
                 place (trackZoom, rightControls.removeFromTop (lineStride).withHeight (buttonHeight));
-                placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &dc, &cellDisplay });
-                placeLine (rightControls.removeFromTop (lineStride).withHeight (buttonHeight), { &trackOrder, &colorPresets });
+                place (cellDisplay, rightControls.removeFromTop (lineStride).withHeight (buttonHeight));
+                const int halfWidth = (rightControls.getWidth() - 8) / 2;
+                auto row = rightControls.withHeight (buttonHeight);
+                place (trackOrder, row.removeFromLeft (halfWidth));
+                place (dc, row.removeFromRight (halfWidth));
                 break;
             }
             case Panel::midi:

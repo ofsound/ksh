@@ -4,6 +4,7 @@
 namespace ksh::ui
 {
 class NativeEditor;
+class ValueControl;
 
 // Standalone phone only. The landscape editor owns the controller, transport,
 // Jam session, browsers and undo stack for the lifetime of both presentations.
@@ -30,16 +31,17 @@ private:
     enum class Page { grid, play, sounds, song };
     enum class Action
     {
-        none, tab, menu, undo, redo, record, transport, tempo, pattern, track, bank, page,
-        step, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
-        sample, sound, synth, synthPower, audition, note, kit,
+        none, tab, menu, undo, redo, record, transport, tempo, pattern, track, page,
+        step, presets, preset, beat, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
+        sample, sound, synth, synthPower, factoryPreset, xy, scaleMenu, audition, note, kit,
         append, block, songPower, earlier, later, duration, remove, scroll,
-        project, metronome, quantize, clickLevel, length, swing, rate, values, follow, velocity
+        project, quantize, length, swing, humanize, rate, values, follow
     };
     struct Target
     {
         Action action = Action::none;
         int index = 0, value = 0, minimum = 0, maximum = 0;
+        Rect stepBounds {};
         bool operator== (const Target&) const = default;
     };
     struct Touch
@@ -52,28 +54,57 @@ private:
         Cell initial, expected;
         bool dragged = false, editing = false, horizontal = false;
         int last = 0;
+        int rowStart = 0, rowCount = 0;
+        std::array<Cell, 8> rowCells {};
+        std::bitset<8> visited {};
     };
     NativeEditor& host;
     EditorController& c;
     const PlaybackSnapshot& p;
     Page page = Page::grid;
     bool attached = false, settings = false, overview = false, fixed = true, follow = false, values = false;
+    int previewRows = 6;
     int track = 0, firstTrack = 0, firstPattern = 0, firstStep = 0, inspected = -1;
     int overviewColumns() const { return getWidth() >= 426 ? 8 : getWidth() >= 345 ? 6 : 5; }
-    int overviewStart = 0;
-    int firstRow = 0, firstBlock = 0, block = 0, velocity = 100;
+    int overviewStart = 0, miniStart = 0;
+    bool presetsOpen = false;
+    struct Slide
+    {
+        float position = 0;
+        bool advance (int destination)
+        {
+            const float delta = static_cast<float> (destination) - position;
+            if (juce::approximatelyEqual (delta, 0.0f)) return false;
+            position += std::abs (delta) < 0.025f ? delta : 0.58f * delta;
+            return true;
+        }
+    };
+    Slide patternsSlide, tracksSlide;
+    bool filterActive() const;
+    int firstRow = 0, firstBlock = 0, block = 0;
+    Rect songArea;
+    int songRows = 1, lastSongBlock = -1, lastSongStep = -1;
+    SongTimeline::Position songPosition() const;
+    Song songAtPress;
+    Point songPointer;
+    double nextSongScroll = 0;
+    int songDestination (Point) const;
+    int lastSongStart() const { return std::max (0, (p.song.count + 1) / 2 - songRows) * 2; }
     int lastSource = -2, lastStep = -1, lastTempo = 0;
     uint64_t epoch = 0, revision = 0;
     bool flashing = false, lastPlaying = false, lastRecording = false, capturing = false;
     std::array<double, Constants::maxChannels> flashes {};
     std::optional<Touch> touch;
+    Target lastDialTap {};
+    double lastDialTime = 0;
     void timerCallback() override;
     void reconcile();
     void cancelTouch();
-    void inspect (int);
+    bool hold (Target);
     bool current() const;
     void tap (Target);
     void adjust (Target, int);
+    void drawSteps (float x);
     void selectTrack (int);
     void editSong (Target);
     int length() const;
@@ -85,9 +116,12 @@ private:
     void render (juce::Graphics*, Point, Target&);
     struct Canvas;
     void grid (Canvas&, Rect);
+    Rect sequenceBounds;
+    void sequencePreview (Canvas&, Rect, const PerformanceTrackMix&);
     void pads (Canvas&, Rect);
     void sounds (Canvas&, Rect);
     void song (Canvas&, Rect);
+    ValueControl& humanizeControl (int index);
     void options (Canvas&, Rect);
 };
 }
