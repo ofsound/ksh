@@ -289,6 +289,16 @@ void PluginEditor::timerCallback()
         const auto safeArea = ksh::iosSafeArea (*this);
         if (safeArea != lastSafeArea)
             updateViewport (safeArea);
+
+        auto* field = dynamic_cast<juce::TextEditor*> (getCurrentlyFocusedComponent());
+        if (field && (!isParentOf (field) || field->isReadOnly() || !field->isShowing()))
+            field = nullptr;
+        // Keep touch targets stationary between press and release, e.g. Save
+        // takes keyboard focus on press but runs its action on release.
+        if ((field || shiftedView || typingBrowser) && !juce::ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown())
+            layoutForKeyboard (field, safeArea, field ? ksh::iosKeyboardFrame (*this) : juce::Rectangle<float>());
+        const int interval = field ? 33 : 100;
+        if (getTimerInterval() != interval) startTimer (interval);
     }
    #else
     if (zenWindow == nullptr)
@@ -816,6 +826,51 @@ void PluginEditor::parentSizeChanged()
 }
 #endif
 
+void PluginEditor::layoutForKeyboard (juce::TextEditor* field, juce::Rectangle<float> safe, juce::Rectangle<float> keyboard)
+{
+    keyboard = safe.getIntersection (keyboard);
+    if (keyboard.isEmpty()) field = nullptr;
+    auto* browser = field ? field->findParentComponentOfClass<ksh::ui::ProjectBrowser>() : nullptr;
+    if (typingBrowser != nullptr && typingBrowser != browser)
+        typingBrowser->setKeyboardArea ({}, nullptr);
+    typingBrowser = browser;
+
+    // Keep each editor at its original scale. Moving its top-level content
+    // keeps the field, its framing and all JUCE hit tests in the same space.
+    juce::Component* view = browser ? nullptr : field;
+    while (view && view->getParentComponent() != this)
+        view = view->getParentComponent();
+    if (shiftedView != view)
+    {
+        if (shiftedView != nullptr) shiftedView->setTransform (restingTransform);
+        shiftedView = view;
+        keyboardShift = 0;
+        if (view) restingTransform = view->getTransform();
+    }
+    if (browser)
+    {
+        browser->setKeyboardArea (browser->getLocalArea (this, keyboard).getSmallestIntegerContainer(), field);
+        return;
+    }
+    if (!view) return;
+
+    const auto original = getLocalArea (field, field->getLocalBounds().toFloat()).translated (0, -keyboardShift);
+    float shift = 0;
+    if (original.expanded (0, 8).intersects (keyboard))
+    {
+        const float up = keyboard.getY() - 12 - original.getBottom();
+        const float down = keyboard.getBottom() + 12 - original.getY();
+        const bool fitsBelow = original.getBottom() + down <= safe.getBottom();
+        shift = fitsBelow && (down < -up || original.getY() + up < safe.getY())
+                  ? down : std::max (up, safe.getY() - original.getY());
+    }
+    if (std::abs (shift - keyboardShift) > 0.01f)
+    {
+        keyboardShift = shift;
+        view->setTransform (restingTransform.translated (0, shift));
+    }
+}
+
 void PluginEditor::updateViewport (juce::Rectangle<float> available)
 {
     if (!nativeView)
@@ -836,6 +891,9 @@ void PluginEditor::updateViewport (juce::Rectangle<float> available)
 
 void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPhone)
 {
+   #if JUCE_IOS
+    layoutForKeyboard (nullptr, {}, {});
+   #endif
     if (onPhone && fitViewport && available.getHeight() > available.getWidth())
     {
         // Use the same compact starter bank even on a cold portrait launch.

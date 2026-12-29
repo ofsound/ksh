@@ -24,6 +24,10 @@ public:
     static bool load (PluginEditor& editor, const juce::File& file, juce::String& error) { return editor.loadProjectFile (file, error); }
     static bool loadData (PluginEditor& editor, const juce::File& file, const juce::MemoryBlock& data, juce::String& error) { return editor.loadProjectData (file, data, error); }
     static void layoutMobileViewport (PluginEditor& editor, juce::Rectangle<float> available, bool phone) { editor.layoutNativeView (available, phone); }
+    static void keyboard (PluginEditor& editor, juce::TextEditor* field, juce::Rectangle<float> safe, juce::Rectangle<float> keys)
+    {
+        editor.layoutForKeyboard (field, safe, keys);
+    }
     static ksh::ui::NativeEditor& view (PluginEditor& editor) { return *editor.nativeView; }
 };
 
@@ -1078,6 +1082,121 @@ TEST_CASE ("The project browser remembers favorites and protects unsaved changes
     CHECK_FALSE (browser.isVisible());
 }
 
+TEST_CASE ("Mobile keyboard keeps existing text controls clear at the host scale", "[keyboard]")
+{
+    PluginProcessor processor;
+    PluginEditor editor (processor);
+    juce::Component panel;
+    juce::TextEditor field;
+    editor.addAndMakeVisible (panel);
+    panel.setBounds (0, 0, 800, 700);
+    panel.setTransform (juce::AffineTransform::scale (0.75f).translated (14, 20));
+    const auto original = panel.getTransform();
+    panel.addAndMakeVisible (field);
+    field.setBounds (200, 520, 180, 48);
+    const juce::Rectangle<float> safe (14, 20, 600, 525);
+    const auto place = [&] (juce::Rectangle<float> keys)
+    {
+        PluginEditorTestPeer::keyboard (editor, &field, safe, keys);
+        const auto bounds = editor.getLocalArea (&field, field.getLocalBounds().toFloat());
+        CHECK (safe.contains (bounds));
+        CHECK_FALSE (keys.intersects (bounds));
+        CHECK (bounds.getHeight() == 36.0f);
+    };
+    place ({ 14, 250, 600, 295 });
+    const auto shifted = panel.getTransform();
+    place ({ 14, 250, 600, 295 });
+    CHECK (shifted == panel.getTransform());
+    place ({ 350, 300, 220, 190 });
+    CHECK (original == panel.getTransform());
+    place ({ 125, 265, 240, 180 });
+    place ({});
+    CHECK (original == panel.getTransform());
+}
+
+TEST_CASE ("Mobile browser keeps metadata and actions available while typing", "[keyboard][project-browser]")
+{
+    using ksh::ui::ProjectBrowser;
+    juce::TemporaryFile temporary (".settings");
+    juce::PropertiesFile preferences (temporary.getFile(), juce::PropertiesFile::Options {});
+    PluginProcessor processor;
+    const bool presets = GENERATE (false, true);
+    ProjectBrowser browser (preferences, processor, presets);
+    const auto root = temporary.getFile().getParentDirectory();
+    browser.setSize (430, 839);
+    browser.open (root, {}, ProjectBrowser::Details { "Sequence", "Author", "Notes" }, {}, {});
+    juce::TextEditor *name = nullptr, *author = nullptr, *description = nullptr, *folder = nullptr;
+    juce::Button *done = nullptr, *save = nullptr, *add = nullptr, *create = nullptr;
+    for (auto* child : browser.getChildren())
+    {
+        if (auto* field = dynamic_cast<juce::TextEditor*> (child); field && !field->isReadOnly())
+        {
+            if (field->getTitle() == "Folder name") folder = field;
+            else if (field->getTitle().endsWith ("name")) name = field;
+            else if (field->getTitle().endsWith ("author")) author = field;
+            else if (field->getTitle().endsWith ("description")) description = field;
+        }
+        if (auto* button = dynamic_cast<juce::Button*> (child))
+        {
+            if (button->getButtonText() == "DONE") done = button;
+            if (button->getButtonText() == "SAVE") save = button;
+            if (button->getButtonText() == "New Folder") add = button;
+            if (button->getButtonText() == "CREATE") create = button;
+        }
+    }
+    REQUIRE ((name && author && description && folder));
+    REQUIRE ((done && save && add && create));
+    const auto check = [&] (int w, int h, juce::Rectangle<int> keys)
+    {
+        browser.portraitPhone = w < 500;
+        browser.setSize (w, h);
+        browser.resized();
+        const auto original = description->getBounds();
+        description->setHighlightedRegion ({ 1, 4 });
+        for (auto* active : { name, author, description })
+        {
+            browser.setKeyboardArea (keys, active);
+            for (auto* item : std::initializer_list<juce::Component*> { name, author, description, done, save })
+            {
+                CHECK (item->isVisible());
+                CHECK (item->getHeight() >= 40);
+                CHECK (browser.getLocalBounds().contains (item->getBounds()));
+                CHECK_FALSE (keys.intersects (item->getBounds()));
+            }
+            CHECK_FALSE (description->getBounds().intersects (author->getBounds()));
+            CHECK_FALSE (description->getBounds().intersects (done->getBounds()));
+            CHECK (description->getHighlightedRegion() == juce::Range<int> (1, 4));
+        }
+        const auto dir = juce::SystemStats::getEnvironmentVariable ("KSH_NATIVE_CAPTURE_DIR", "");
+        if (!presets && dir.isNotEmpty())
+        {
+            const auto file = juce::File (dir).getChildFile ("keyboard-" + juce::String (w) + "-" + juce::String (keys.getX()) + ".png");
+            juce::FileOutputStream output (file);
+            REQUIRE (output.setPosition (0));
+            REQUIRE (output.truncate().wasOk());
+            REQUIRE (juce::PNGImageFormat().writeImageToStream (browser.createComponentSnapshot (browser.getLocalBounds()), output));
+        }
+        browser.setKeyboardArea ({}, nullptr);
+        CHECK_FALSE (done->isVisible());
+        CHECK (description->getBounds() == original);
+        CHECK (description->getText() == "Notes");
+    };
+    check (430, 839, { 0, 552, 430, 287 });
+    check (375, 647, { 0, 346, 375, 301 });
+    check (814, 390, { 0, 106, 814, 284 });
+    check (814, 390, { 0, 146, 814, 244 });
+    check (1366, 900, { 0, 480, 1366, 420 });
+    check (1366, 900, { 880, 430, 405, 350 });
+    check (1366, 900, { 360, 0, 600, 425 });
+    add->onClick();
+    const juce::Rectangle<int> keys (0, 152, 1366, 748);
+    browser.setKeyboardArea (keys, folder);
+    CHECK_FALSE (keys.intersects (folder->getBounds()));
+    CHECK (folder->getHeight() >= 40);
+    CHECK (create->getWidth() >= 80);
+    CHECK_FALSE (keys.intersects (create->getBounds()));
+}
+
 TEST_CASE ("The project browser supports Save As and Open through a cloud folder picker", "[plugin][persistence][project-browser]")
 {
     using ksh::ui::ProjectBrowser;
@@ -1665,11 +1784,11 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     CHECK_FALSE (host.isVisible());
     CHECK (portrait->getBounds() == juce::Rectangle<int> (0, 59, 430, 839));
     const auto epoch = controller.state.documentEpoch;
-    const auto event = [&] (float x, float y, int heldMs = 0)
+    const auto event = [&] (float x, float y, int heldMs = 0, bool fineMode = false)
     {
         const auto time = juce::Time::getCurrentTime();
         return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, y },
-            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0, portrait, portrait,
+            juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | (fineMode ? juce::ModifierKeys::shiftModifier : 0)), 1, 0, 0, 0, 0, portrait, portrait,
             time, { x, y }, time - juce::RelativeTime::milliseconds (heldMs), 1, false);
     };
     const auto tap = [&] (float x, float y)
@@ -1689,6 +1808,150 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         REQUIRE (output.truncate().wasOk());
         REQUIRE (juce::PNGImageFormat().writeImageToStream (image, output));
     };
+    const auto tapPads = [&] { tap (55, 806); };
+    const auto tapGrid = [&] { tap (160, 806); };
+    SECTION ("Rack sweeps apply immediately, retrace and undo as a single gesture")
+    {
+        host.layout.reverseTracks = false;
+        tap (268, 806);
+        tap (382, 185);
+        const auto before = controller.trackMix();
+        portrait->mouseDown (event (330, 280));
+        CHECK (controller.trackMix().muted[0]);
+        portrait->mouseDrag (event (388, 460));
+        CHECK (controller.trackMix().muted.count() == 3);
+        CHECK (controller.trackMix().solo.none());
+        portrait->mouseDrag (event (330, 370));
+        CHECK (controller.trackMix().muted.count() == 2);
+        portrait->mouseUp (event (330, 370));
+        controller.undo();
+        CHECK (controller.trackMix() == before);
+        portrait->mouseDown (event (390, 460));
+        portrait->mouseDrag (event (390, 185));
+        CHECK (controller.trackMix().solo[8]);
+        CHECK (controller.trackMix().solo[0]);
+        CHECK (controller.trackMix().solo[2]);
+        portrait->mouseUp (event (390, 185));
+        portrait->mouseDown (event (390, 185));
+        portrait->mouseDrag (event (390, 460));
+        portrait->mouseUp (event (390, 460));
+        CHECK (controller.trackMix() == before);
+        portrait->mouseDown (event (330, 280));
+        portrait->mouseDrag (event (330, 460));
+        rotate (false);
+        CHECK (controller.trackMix() == before);
+    }
+    SECTION ("Tempo opens a horizontal popup with one BPM steps and no vertical scrub")
+    {
+        processor.setStandaloneTempoBpm (120);
+        const auto bpm = [&] { return juce::roundToInt (processor.getStandaloneTempoBpm()); };
+        portrait->mouseDown (event (240, 28));
+        portrait->mouseDrag (event (240, 150));
+        portrait->mouseUp (event (240, 150));
+        CHECK (bpm() == 120);
+        tap (240, 28);
+        capture ("portrait-tempo");
+        tap (375, 98);
+        CHECK (bpm() == 121);
+        tap (54, 98);
+        CHECK (bpm() == 120);
+        portrait->mouseDown (event (215, 150));
+        CHECK (bpm() == 160);
+        portrait->mouseDrag (event (395, 150));
+        CHECK (bpm() == 300);
+        portrait->mouseUp (event (395, 150));
+        controller.undo();
+        CHECK (bpm() == 120);
+        tap (60, 300);
+        CHECK_FALSE (controller.cell ({ 0, 4 }).enabled);
+        tap (60, 300);
+        CHECK (controller.cell ({ 0, 4 }).enabled);
+    }
+    SECTION ("Fine tuning changes sensitivity without losing the previous drag")
+    {
+        tap (268, 806);
+        const auto& sound = controller.state.playback.channels[0].sound;
+        const auto tuning = [&] { return sound.precise (TrackSound::tune, sound.current().semitones); };
+        const auto fine = [&] (float y)
+        {
+            return event (210, y, 0, true);
+        };
+        portrait->mouseDown (event (210, 265));
+        portrait->mouseDrag (event (210, 235));
+        CHECK (juce::approximatelyEqual (tuning(), 10.0));
+        portrait->mouseDrag (fine (229));
+        CHECK (juce::approximatelyEqual (tuning(), 10.1));
+        capture ("portrait-fine");
+        portrait->mouseDrag (event (210, 229));
+        CHECK (juce::approximatelyEqual (tuning(), 10.1));
+        portrait->mouseUp (event (210, 229));
+        controller.undo();
+        CHECK (juce::approximatelyEqual (tuning(), 0.0));
+    }
+    SECTION ("Holding a Sounds tab returns to the corresponding focused track")
+    {
+        tap (268, 806);
+        portrait->mouseDown (event (112, 125));
+        portrait->mouseUp (event (112, 125, 430));
+        tap (60, 200);
+        CHECK (controller.cell ({ 1, 0 }).enabled);
+        CHECK_FALSE (controller.cell ({ 0, 0 }).enabled);
+    }
+    SECTION ("Portrait Rack groups Note tracks and shares solo, levels and transpose with Sounds")
+    {
+        host.layout.reverseTracks = false;
+        const auto& playback = controller.state.playback;
+        const auto& patch = playback.melodic.patch;
+        tap (268, 806);
+        tap (382, 185);
+        capture ("portrait-rack");
+        tap (334, 250);
+        CHECK (controller.trackMix().muted[0]);
+        tap (334, 250);
+        CHECK_FALSE (controller.trackMix().muted[0]);
+        const int level = playback.channels[0].sound.level;
+        portrait->mouseDown (event (210, 250));
+        portrait->mouseDrag (event (155, 250));
+        portrait->mouseUp (event (155, 250));
+        CHECK (playback.channels[0].sound.level < level);
+        controller.undo();
+        CHECK (playback.channels[0].sound.level == level);
+        tap (390, 250);
+        REQUIRE (controller.trackMix().solo[0]);
+        tap (390, 185);
+        REQUIRE (controller.trackMix().solo[0]);
+        REQUIRE (controller.trackMix().solo[8]);
+        tap (60, 185);
+        tap (230, 185);
+        CHECK_FALSE (controller.trackMix().solo[0]);
+        CHECK (controller.trackMix().solo[8]);
+        CHECK (playback.melodic.enabled);
+        tap (230, 185);
+        CHECK (controller.trackMix().solo.none());
+        const auto original = patch;
+        tap (380, 750);
+        CHECK (patch.values[MelodicPatch::octaveShift] == 1);
+        tap (110, 750);
+        CHECK (patch.values[MelodicPatch::semitones] == -1);
+        controller.undo();
+        CHECK (patch.values[MelodicPatch::semitones] == 0);
+        tap (44, 750);
+        CHECK (patch == original);
+        PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 20, 375, 647 }, true);
+        tap (330, 160);
+        capture ("portrait-se-rack");
+        tap (293, 165);
+        CHECK (playback.melodic.muted);
+        tap (340, 165);
+        CHECK_FALSE (playback.melodic.muted);
+        CHECK (controller.trackMix().solo[8]);
+        tap (293, 165);
+        CHECK (playback.melodic.muted);
+        CHECK (controller.trackMix().solo.none());
+        controller.undo();
+        CHECK_FALSE (playback.melodic.muted);
+        CHECK (controller.trackMix().solo[8]);
+    }
     SECTION ("Portrait synth exposes XY, Drive and continuous recording strength")
     {
         controller.command ("channel_cc", { 1, 0, 0, 1 }, "Note track");
@@ -1769,7 +2032,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     SECTION ("Holding a pad opens its sound and decay preview")
     {
         host.layout.reverseTracks = false;
-        tap (160, 806);
+        tapPads();
         portrait->mouseDown (event (155, 300));
         portrait->mouseUp (event (155, 300, 420));
         const auto& channel = controller.state.playback.channels[1];
@@ -1797,6 +2060,12 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         tap (365, 750);
         tap (268, 806);
         capture ("portrait-sounds");
+        tap (238, 185);
+        REQUIRE (controller.trackMix().solo[0]);
+        tap (308, 185); // Test leaves Solo engaged.
+        CHECK (controller.trackMix().solo[0]);
+        tap (238, 185);
+        CHECK (controller.trackMix().solo.none());
         portrait->mouseDown (event (210, 265));
         portrait->mouseDrag (event (210, 218));
         portrait->mouseUp (event (210, 218));
@@ -1806,7 +2075,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         REQUIRE (controller.state.playback.song.count == 1);
         CHECK (controller.state.playback.song.blocks[0].source == 1);
         capture ("portrait-song");
-        tap (160, 806);
+        tapPads();
         capture ("portrait-play");
         tap (80, 745);
         tap (64, 620);
@@ -1948,7 +2217,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         processor.prepareToPlay (48000, 512);
         controller.command ("source_steps", { 1, 64 }, "Length");
         controller.command ("cell", { 1, controller.state.playback.channelCount, 64, 1, 100 }, "Last hit");
-        tap (160, 806);
+        tap (268, 806);
         tap (336, 28);
         REQUIRE (processor.isPatternRecordingEnabled());
         REQUIRE_FALSE (controller.cell ({ 0, 0 }).enabled);
@@ -1965,6 +2234,11 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         CHECK (after.getPixelAt (22, 237).getRed() > after.getPixelAt (22, 237).getGreen());
         CHECK (after.getPixelAt (22, 237) != before.getPixelAt (22, 237));
         capture ("portrait-recording");
+        tapGrid();
+        tap (336, 28);
+        REQUIRE_FALSE (processor.isPatternRecordingEnabled());
+        tap (160, 200);
+        CHECK (controller.cell ({ 0, 1 }).enabled);
     }
     SECTION ("Overview follows the actual number of visible steps and wraps with playback")
     {
@@ -2128,7 +2402,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         portrait->mouseUp (event (210, 218));
         CHECK (controller.state.playback.channels[1].sound.current().semitones > 0);
         CHECK (controller.state.playback.channels[0].sound.current().semitones == 0);
-        tap (55, 806);
+        tapGrid();
         tap (60, 200);
         CHECK (controller.cell ({ 1, 0 }).enabled);
     }
@@ -2149,35 +2423,33 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         tap (85, reverse ? 690 : 140);
         CHECK (controller.cell ({ 0, 0 }).enabled);
     }
-    SECTION ("mini grid scrolls in the landscape track direction without moving focus")
+    SECTION ("Preview scrubs the focused track at a fixed scale in either track order")
     {
         const bool reverse = GENERATE (false, true);
         host.layout.reverseTracks = reverse;
-        tap (60, 200);
-        const auto original = portrait->createComponentSnapshot (portrait->getLocalBounds());
-        const float start = reverse ? 630.0f : 750.0f;
-        const float end = reverse ? 750.0f : 630.0f;
-        const auto swipe = [&] (float from, float to)
+        const float start = reverse ? 750.0f : 630.0f;
+        const float direction = reverse ? -1.0f : 1.0f;
+        const auto drag = [&] (float x, float from, float travel)
         {
-            portrait->mouseDown (event (190, from));
-            portrait->mouseDrag (event (190, to));
-            portrait->mouseUp (event (190, to));
+            portrait->mouseDown (event (x, from));
+            portrait->mouseDrag (event (x, from + travel));
+            portrait->mouseUp (event (x, from + travel));
         };
-        portrait->mouseDown (event (35, start));
-        const float partial = start + (reverse ? 12.0f : -12.0f);
-        portrait->mouseDrag (event (35, partial));
-        const auto during = portrait->createComponentSnapshot (portrait->getLocalBounds());
-        CHECK (original.getPixelAt (82, reverse ? 757 : 634) != during.getPixelAt (82, reverse ? 757 : 634));
-        portrait->mouseDrag (event (35, end));
-        portrait->mouseUp (event (35, end));
-        const auto scrolled = portrait->createComponentSnapshot (portrait->getLocalBounds());
-        const int row = reverse ? 761 : 628;
-        CHECK (original.getPixelAt (82, row) != scrolled.getPixelAt (82, row));
-        swipe (end, start);
-        const auto restored = portrait->createComponentSnapshot (portrait->getLocalBounds());
-        CHECK (original.getPixelAt (82, row) == restored.getPixelAt (82, row));
+        drag (35, start, direction * 12);
+        tap (60, 200);
+        CHECK (controller.cell ({ 0, 0 }).enabled);
+        drag (35, start, direction * 30);
         tap (160, 200);
-        CHECK (controller.cell ({ 0, 1 }).enabled);
+        CHECK (controller.cell ({ 1, 1 }).enabled);
+        portrait->mouseDown (event (190, start));
+        portrait->mouseDrag (event (190, start + direction * 120));
+        capture ("portrait-scrub");
+        portrait->mouseUp (event (190, start + direction * 120));
+        tap (160, 200);
+        CHECK (controller.cell ({ 5, 1 }).enabled);
+        drag (190, start + direction * 120, -direction * 90);
+        tap (160, 200);
+        CHECK (controller.cell ({ 2, 1 }).enabled);
     }
     SECTION ("cycle phases and rhythm shortcuts edit the held step")
     {
@@ -2204,7 +2476,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     {
         const bool header = GENERATE (false, true);
         processor.prepareToPlay (48000, 512);
-        tap (160, 806);
+        tapPads();
         tap (80, 745);
         REQUIRE (processor.triggerTrackFromUi (0, 115));
         REQUIRE (processor.pollJamCapture());

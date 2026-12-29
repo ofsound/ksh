@@ -34,6 +34,7 @@ namespace ksh::ui
         bool portraitPhone = false;
         void setTrackArea (juce::Rectangle<int>, bool compactLayout = false);
         void refreshCurrentProject();
+        void setKeyboardArea (juce::Rectangle<int> keyboard, juce::TextEditor*);
         std::function<void (const juce::File&)> onDismiss;
        #if JUCE_IOS
         std::function<void()> onShare;
@@ -165,13 +166,27 @@ namespace ksh::ui
         uint64_t previewRequest = 0, documentEpoch = 0;
         std::optional<bool> saveFavorite;
         int targetSize() const;
+        juce::Rectangle<int> keyboardArea;
+        juce::TextEditor* typingField = nullptr;
+        bool shortForm = false;
+        void layoutShortForm();
+        juce::TextButton keyboardDone { "DONE" };
+        struct DescriptionEditor : juce::TextEditor
+        {
+            void resized() override
+            {
+                juce::TextEditor::resized();
+                if (hasKeyboardFocus (true)) scrollToMakeSureCursorIsVisible();
+            }
+        };
         bool compactViewport = false;
         bool editingCurrent = false;
         bool formOnly() const { return editingCurrent && compactViewport; }
         bool saving = false, confirmOpen = false, addingFolder = false, busy = false;
         bool showingFavorites() const { return location.place == Place::favorites; }
         ProjectList list { *this };
-        juce::TextEditor name, author, description, folderName, previewDescription;
+        juce::TextEditor name, author, folderName, previewDescription;
+        DescriptionEditor description;
         juce::Label status;
         FavoriteButton favorite;
         BrowserButton back { {}, Glyph::back }, forward { {}, Glyph::forward };

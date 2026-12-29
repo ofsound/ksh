@@ -4,5 +4,6 @@
 
 namespace ksh
 {
+    juce::Rectangle<float> iosKeyboardFrame (const juce::Component&);
     juce::Rectangle<float> iosSafeArea (const juce::Component&);
 }

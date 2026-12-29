@@ -200,6 +200,10 @@ namespace ksh::ui
         setWantsKeyboardFocus (true);
         setFocusContainerType (FocusContainerType::keyboardFocusContainer);
         addChildComponent (discardChanges);
+        addChildComponent (keyboardDone);
+        keyboardDone.getProperties().set ("insetProjectArtwork", true);
+        keyboardDone.setTitle ("Dismiss keyboard");
+        keyboardDone.onClick = [this] { grabKeyboardFocus(); };
         discardChanges.onClose = [this] { if (list.isShowing()) list.grabKeyboardFocus(); };
         addAndMakeVisible (list);
         list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
@@ -215,7 +219,7 @@ namespace ksh::ui
             onShare();
         };
        #endif
-        for (auto* field : { &name, &author, &description, &folderName })
+        for (auto* field : std::initializer_list<juce::TextEditor*> { &name, &author, &description, &folderName })
         {
             addChildComponent (*field);
             field->setIndents (10, 8);
@@ -230,7 +234,7 @@ namespace ksh::ui
         folderName.setTitle ("Folder name");
         folderName.setIndents (10, 0);
         folderName.setJustification (juce::Justification::centredLeft);
-        for (auto* field : { &name, &author, &description, &folderName })
+        for (auto* field : std::initializer_list<juce::TextEditor*> { &name, &author, &description, &folderName })
             field->setTextToShowWhenEmpty (field->getTitle(), Palette::faint);
         name.onTextChange = [this] { if (saving && isVisible()) updateActions(); };
         name.onReturnKey = [this] { primary.onClick(); };
@@ -440,6 +444,7 @@ namespace ksh::ui
         if (busy || !isVisible()) return;
         if (discardChanges.isVisible()) discardChanges.dismiss();
         setVisible (false);
+        setKeyboardArea ({}, nullptr);
         onSubmit = {};
         listProjects = {};
         readDetails = {};
@@ -472,16 +477,17 @@ namespace ksh::ui
     {
         paintProjectPane (g, panelBounds().toFloat());
         g.setColour (Palette::text.withAlpha (0.035f));
-        if (!formOnly())
+        if (!shortForm && !formOnly())
             g.fillRoundedRectangle (locationGroupBounds.toFloat().reduced (0.5f, 4.0f), 7.0f);
-        if (!presets)
+        if (!shortForm && !presets)
         {
-            const auto title = formOnly() || portraitPhone ? locationGroupBounds : panelBounds().reduced (targetSize() == browserTarget ? 14 : 28, 0)
+            const auto panel = keyboardArea.isEmpty() ? panelBounds() : keyboardArea;
+            const auto title = formOnly() || portraitPhone ? locationGroupBounds : panel.reduced (targetSize() == browserTarget ? 14 : 28, 0)
                 .withLeft (locationGroupBounds.getRight() + 12).withY (locationGroupBounds.getY()).withHeight (locationGroupBounds.getHeight());
             text (g, getTitle(), title.toFloat(), targetSize() == browserTarget ? 18.0f : 25.0f,
                   Palette::text, true, juce::Justification::centredRight);
         }
-        if (!formOnly())
+        if (!shortForm && !formOnly())
         {
             const auto paintSeparator = [&] (const BrowserButton& crumb)
             {
@@ -512,11 +518,18 @@ namespace ksh::ui
                     text (g, presets ? "Favorite a preset to find it here." : "Favorite a project to find it here.", message, 13, Palette::muted);
             }
         }
-        if (saving)
+        if (shortForm && typingField == &folderName)
+        {
+            const auto heading = folderName.getBounds().translated (0, -metadataLabelHeight - metadataLabelGap);
+            text (g, "Folder name", heading.withHeight (metadataLabelHeight).toFloat(), labelFontSize,
+                  Palette::muted, true, juce::Justification::centredLeft);
+        }
+        else if (saving)
         {
             const auto label = [&g] (const char* value, const juce::TextEditor& field)
             {
                 const auto bounds = field.getBounds();
+                if (bounds.isEmpty()) return;
                 text (g, value, bounds.withY (bounds.getY() - metadataLabelHeight - metadataLabelGap).withHeight (metadataLabelHeight).toFloat(),
                       labelFontSize, Palette::muted, true, juce::Justification::centredLeft);
             };
@@ -524,7 +537,7 @@ namespace ksh::ui
             label ("Author", author);
             label ("Description", description);
         }
-        else if (previewFile != juce::File())
+        else if (!shortForm && previewFile != juce::File())
         {
             paintBrowserField (g, previewIdentityBounds.toFloat());
             auto identity = previewIdentityBounds.reduced (previewPadding, 0).toFloat();
@@ -571,12 +584,95 @@ namespace ksh::ui
 
     int ProjectBrowser::targetSize() const
     {
-        return getWidth() < 900 || getHeight() <= 500 || panelBounds().getHeight() < 404 ? browserTarget : 64;
+        return !keyboardArea.isEmpty() || getWidth() < 900 || getHeight() <= 500 || panelBounds().getHeight() < 404 ? browserTarget : 64;
+    }
+
+    void ProjectBrowser::setKeyboardArea (juce::Rectangle<int> keyboard, juce::TextEditor* field)
+    {
+        auto area = panelBounds();
+        if (!field || !area.intersects (keyboard))
+            area = {};
+        else
+        {
+            // Docked keyboards leave room above. A floating iPad keyboard
+            // may leave more usable space below or alongside it.
+            const auto overlap = area.getIntersection (keyboard);
+            const auto panel = area;
+            area = panel.withBottom (overlap.getY());
+            const auto score = [] (juce::Rectangle<int> r)
+            {
+                return std::min (r.getWidth(), 800) * std::min (r.getHeight(), 600);
+            };
+            for (auto candidate : { panel.withTop (overlap.getBottom()), panel.withRight (overlap.getX()), panel.withLeft (overlap.getRight()) })
+                if (candidate.getWidth() >= 320 && candidate.getHeight() >= 120 && score (candidate) > score (area))
+                    area = candidate;
+        }
+        if (area.isEmpty()) field = nullptr;
+        if (area == keyboardArea && typingField == field) return;
+        keyboardArea = area;
+        typingField = field;
+        resized();
+        repaint();
+    }
+
+    void ProjectBrowser::layoutShortForm()
+    {
+        // In landscape the keyboard can leave only one row. Keep the real
+        // editors in place in the component tree so selection and IME survive.
+        auto area = keyboardArea.reduced (10, 6);
+        const bool folder = typingField == &folderName;
+        const bool singleRow = area.getHeight() < 220;
+        const bool focusedOnly = singleRow && area.getWidth() < 560;
+        for (auto* child : getChildren())
+            if (child != &discardChanges && child != &keyboardDone && child != &status && child != typingField
+                && child != &primary && child != &cancel && child != &create
+                && (folder || focusedOnly || (child != &name && child != &author && child != &description)))
+                child->setBounds ({});
+
+        auto& submitButton = folder ? create : primary;
+        (folder ? primary : create).setBounds ({});
+        if (area.getHeight() < 120)
+        {
+            auto buttons = area.removeFromRight (100);
+            area.removeFromRight (8);
+            keyboardDone.setBounds (buttons.removeFromTop (browserTarget));
+            submitButton.setBounds (buttons.removeFromBottom (browserTarget));
+            cancel.setBounds ({});
+        }
+        else
+        {
+            auto buttons = area.removeFromBottom (browserTarget);
+            keyboardDone.setBounds (buttons.removeFromLeft (82));
+            submitButton.setBounds (buttons.removeFromRight (100));
+            cancel.setBounds (buttons.removeFromRight (94));
+            area.removeFromBottom (6);
+        }
+        status.setBounds (area.getHeight() >= 96 ? area.removeFromBottom (24) : juce::Rectangle<int>());
+        area.removeFromTop (std::min (metadataLabelHeight + metadataLabelGap, std::max (0, area.getHeight() - browserTarget)));
+        if (folder || focusedOnly)
+        {
+            typingField->setBounds (typingField == &description ? area : area.removeFromTop (browserTarget));
+            return;
+        }
+        auto row = singleRow ? area.removeFromLeft (area.getWidth() * 55 / 100).withTrimmedRight (8)
+                             : area.removeFromTop (browserTarget);
+        row = row.withHeight (std::min (browserTarget, row.getHeight()));
+        name.setBounds (row.removeFromLeft (row.getWidth() * 3 / 5).withTrimmedRight (8));
+        author.setBounds (row);
+        if (!singleRow) area.removeFromTop (8 + metadataLabelHeight + metadataLabelGap);
+        description.setBounds (area);
     }
 
     void ProjectBrowser::resized()
     {
         discardChanges.setBounds (getLocalBounds());
+        const bool typing = !keyboardArea.isEmpty();
+        keyboardDone.setVisible (typing);
+        shortForm = typing && (keyboardArea.getHeight() < (portraitPhone ? 452 : 334)
+                              || (!portraitPhone && keyboardArea.getWidth() < 700));
+        const auto padding = typing ? juce::BorderSize<int> (6, 10, 6, 10) : juce::BorderSize<int> (16, 18, 16, 18);
+        if (description.getBorder() != padding) description.setBorder (padding);
+        if (shortForm) return layoutShortForm();
         const int target = targetSize();
         const bool compact = target == browserTarget;
         const int gap = compact ? 8 : 16;
@@ -585,7 +681,7 @@ namespace ksh::ui
         {
             return juce::jmax (minimum, juce::GlyphArrangement::getStringWidthInt (actionFont, label) + 2 * footerArtworkInset + 16);
         };
-        auto content = panelBounds().reduced (compact ? 14 : 28, compact ? 10 : 22);
+        auto content = (typing ? keyboardArea : panelBounds()).reduced (compact ? 14 : 28, compact ? 10 : 22);
         const bool showBrowser = !formOnly();
         for (auto* button : { &back, &forward, &home, &favorites, &newFolder })
             button->setVisible (showBrowser);
@@ -621,9 +717,12 @@ namespace ksh::ui
         const int cancelWidth = buttonWidth (cancel.getButtonText(), 94);
         primary.setBounds (actions.removeFromRight (saving ? 104 : buttonWidth (primary.getButtonText(), cancelWidth)));
         cancel.setBounds (actions.removeFromRight (cancelWidth));
-        removeSound.setBounds (actions.removeFromLeft (buttonWidth (removeSound.getButtonText(), 166)));
+        if (typing) keyboardDone.setBounds (actions.removeFromLeft (buttonWidth ("DONE", 76)));
+        // Remove and Share are mutually exclusive. Neither should reserve space for the other.
+        removeSound.setBounds (typing ? juce::Rectangle<int>() : actions.withWidth (buttonWidth (removeSound.getButtonText(), 166)));
        #if JUCE_IOS
-        if (saving && share.isVisible()) share.setBounds (actions.removeFromLeft (buttonWidth (share.getButtonText(), 76)));
+        if (saving && share.isVisible())
+            share.setBounds (typing ? juce::Rectangle<int>() : actions.removeFromLeft (buttonWidth (share.getButtonText(), 76)));
        #endif
         const auto statusRow = content.removeFromBottom (compact ? 24 : 28);
         status.setBounds (statusRow);
@@ -692,6 +791,7 @@ namespace ksh::ui
 
     void ProjectBrowser::layoutPreview()
     {
+        if (shortForm) return;
         auto area = previewBounds;
         const bool compact = targetSize() == browserTarget;
         const int gap = compact ? 8 : 14;
@@ -1263,7 +1363,7 @@ namespace ksh::ui
        #endif
         primary.setEnabled (!busy && (saving ? !showingFavorites() : entry != nullptr));
         cancel.setEnabled (!busy);
-        for (auto* field : { &name, &author, &description })
+        for (auto* field : std::initializer_list<juce::TextEditor*> { &name, &author, &description })
         {
             field->setVisible (saving);
             field->setEnabled (!busy);

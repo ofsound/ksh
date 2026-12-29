@@ -2,24 +2,44 @@
 
 #import <UIKit/UIKit.h>
 
-juce::Rectangle<float> ksh::iosSafeArea (const juce::Component& editor)
+static juce::Rectangle<float> layoutFrame (const juce::Component& editor, bool keyboard)
 {
     const auto localBounds = editor.getLocalBounds().toFloat();
     auto* peer = editor.getPeer();
     if (peer == nullptr)
-        return localBounds;
+        return keyboard ? juce::Rectangle<float>() : localBounds;
 
     UIView* view = (__bridge UIView*) peer->getNativeHandle();
     if (view.window == nil)
-        return localBounds;
+        return keyboard ? juce::Rectangle<float>() : localBounds;
 
-    const auto safe = view.safeAreaLayoutGuide.layoutFrame;
+    UILayoutGuide* guide = view.safeAreaLayoutGuide;
+    if (keyboard)
+    {
+        UIKeyboardLayoutGuide* keys = view.keyboardLayoutGuide;
+        if (!keys.followsUndockedKeyboard)
+            keys.followsUndockedKeyboard = YES;
+        guide = keys;
+    }
+    // A hidden keyboard guide still includes the bottom safe-area inset.
+    const auto frame = CGRectIntersection (guide.layoutFrame, view.safeAreaLayoutGuide.layoutFrame);
+    if (CGRectIsEmpty (frame)) return {};
     const auto origin = view.bounds.origin;
-    const juce::Rectangle<float> peerSafeArea (static_cast<float> (safe.origin.x - origin.x),
-                                              static_cast<float> (safe.origin.y - origin.y),
-                                              static_cast<float> (safe.size.width),
-                                              static_cast<float> (safe.size.height));
+    const juce::Rectangle<float> peerFrame (static_cast<float> (frame.origin.x - origin.x),
+                                           static_cast<float> (frame.origin.y - origin.y),
+                                           static_cast<float> (frame.size.width),
+                                           static_cast<float> (frame.size.height));
     const auto& peerComponent = peer->getComponent();
-    const auto editorSafeArea = editor.getLocalArea (&peerComponent, peerSafeArea / peerComponent.getDesktopScaleFactor());
-    return localBounds.getIntersection (editorSafeArea);
+    const auto editorFrame = editor.getLocalArea (&peerComponent, peerFrame / peerComponent.getDesktopScaleFactor());
+    return localBounds.getIntersection (editorFrame);
+}
+
+juce::Rectangle<float> ksh::iosSafeArea (const juce::Component& editor)
+{
+    return layoutFrame (editor, false);
+}
+
+juce::Rectangle<float> ksh::iosKeyboardFrame (const juce::Component& editor)
+{
+    return layoutFrame (editor, true);
 }

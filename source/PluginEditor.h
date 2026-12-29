@@ -96,6 +96,11 @@ private:
     juce::Rectangle<int> sampleDropBounds;
     bool usesHostedTabletViewport() const;
     void updateViewport (juce::Rectangle<float>);
+    void layoutForKeyboard (juce::TextEditor*, juce::Rectangle<float> safe, juce::Rectangle<float> keyboard);
+    juce::Component::SafePointer<ksh::ui::ProjectBrowser> typingBrowser;
+    juce::Component::SafePointer<juce::Component> shiftedView;
+    juce::AffineTransform restingTransform;
+    float keyboardShift = 0;
     void layoutNativeView (juce::Rectangle<float>, bool onPhone);
     void updateNativeSize();
     std::unique_ptr<juce::FileChooser> projectFileChooser;

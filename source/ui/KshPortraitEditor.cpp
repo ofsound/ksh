@@ -133,6 +133,7 @@ void PortraitEditor::deactivate()
     stopTimer();
     cancelTouch();
     copyPattern = replacePattern = -1;
+    tempoOpen = false;
     attached = false;
     overviewLocked = false;
     c.processor.setPlaybackPageLoop ({});
@@ -171,7 +172,7 @@ int PortraitEditor::slots() const { return getWidth() >= 370 ? 6 : 5; }
 void PortraitEditor::selectTrack (int index)
 {
     track = juce::jlimit (0, juce::jmax (0, p.channelCount - 1), index);
-    miniStart = std::min (track / previewRows * previewRows, std::max (0, p.channelCount - previewRows));
+    miniStart = juce::jlimit (0, std::max (0, p.channelCount - previewRows), track - previewRows / 2);
     if (track < firstTrack || track >= firstTrack + slots())
         firstTrack = juce::jlimit (0, juce::jmax (0, p.channelCount - slots()), (track / slots()) * slots());
     inspected = -1;
@@ -198,7 +199,8 @@ void PortraitEditor::reconcile()
         firstRow = firstBlock = block = firstTrack = miniStart = 0;
         flashes.fill (0);
         landingBlock = -1;
-        settings = overview = overviewLocked = false;
+        rackStart = 0;
+        tempoOpen = rackOpen = settings = overview = overviewLocked = false;
         copyPattern = replacePattern = -1;
         page = Page::grid;
     }
@@ -306,6 +308,11 @@ void PortraitEditor::timerCallback()
         flashing = lit || cycleLit;
     }
     else flashing = lit;
+    if (touch && touch->target.action == Action::tempoStep && touch->repeatAt > 0 && now() >= touch->repeatAt)
+    {
+        touch->repeatAt = now() + 100;
+        changeTempo (touch->last + touch->target.index);
+    }
     if (touch && !touch->dragged && now() - touch->started >= holdMs && hold (touch->target))
     {
         touch.reset();
@@ -325,12 +332,21 @@ bool PortraitEditor::hold (Target t)
         replacePattern = -1;
         return true;
     }
+    if (t.action == Action::track && page == Page::sounds && !rackOpen && t.index < p.channelCount)
+    {
+        selectTrack (t.index);
+        copyPattern = replacePattern = -1;
+        overview = presetsOpen = false;
+        page = Page::grid;
+        return true;
+    }
     if (((t.action == Action::track && page == Page::grid && !overview)
          || (t.action == Action::pad && page == Page::play && !host.jamTarget)) && t.index < p.channelCount)
     {
         selectTrack (t.index);
         copyPattern = replacePattern = -1;
         presetsOpen = false;
+        rackOpen = false;
         page = Page::sounds;
         return true;
     }
@@ -385,13 +401,66 @@ void PortraitEditor::paint (juce::Graphics& g)
     g.fillAll (P::app);
     Target unused;
     render (&g, {}, unused);
+    if (tempoOpen)
+    {
+        Canvas v { &g, {}, unused };
+        tempoPopup (v);
+    }
 }
 
 PortraitEditor::Target PortraitEditor::targetAt (Point point)
 {
     Target result;
-    render (nullptr, point, result);
+    if (tempoOpen)
+    {
+        if (point.y < (getHeight() < 700 ? 50 : 58))
+        {
+            render (nullptr, point, result);
+            return result.action == Action::record ? result : Target { Action::tempo };
+        }
+        Canvas v { nullptr, point, result };
+        tempoPopup (v);
+    }
+    else render (nullptr, point, result);
     return result;
+}
+
+void PortraitEditor::tempoPopup (Canvas& v)
+{
+    auto bounds = getLocalBounds().toFloat();
+    bounds.removeFromTop (getHeight() < 700 ? 50 : 58);
+    v.hit (bounds, { Action::tempo });
+    v.fill (bounds, juce::Colours::black.withAlpha (0.48f), 0);
+    auto card = bounds.reduced (12, 6).withHeight (178);
+    v.hit (card, {});
+    v.fill (card, P::raised);
+    v.ring (card, P::border);
+    card.reduce (10, 8);
+    const int bpm = juce::roundToInt (c.processor.getStandaloneTempoBpm());
+    constexpr int low = NativeEditor::minimumTempoBpm, high = NativeEditor::maximumTempoBpm;
+    auto line = card.removeFromTop (54);
+    v.button (line.removeFromLeft (60), bpm > low ? Target { Action::tempoStep, -1, bpm } : Target {}, String::fromUTF8 ("−"));
+    v.button (line.removeFromRight (60), bpm < high ? Target { Action::tempoStep, 1, bpm } : Target {}, "+");
+    v.label (line, String (bpm) + " BPM", 24);
+    auto slider = card.removeFromTop (54);
+    const auto rail = slider.reduced (14, 0).withSizeKeepingCentre (slider.getWidth() - 28, 7);
+    v.hit (slider, { Action::tempoSlide, 0, bpm, low, high, rail });
+    v.fill (rail, P::border, 3);
+    const auto fill = rail.withWidth (rail.getWidth() * static_cast<float> (bpm - low) / (high - low));
+    v.fill (fill, P::accent, 3);
+    v.fill (rail.withSizeKeepingCentre (22, 22).withCentre ({ fill.getRight(), rail.getCentreY() }), P::white, 11);
+    v.button (card.removeFromRight (88), { Action::tempo }, "Done", true);
+    v.button (card, { Action::tempoTap }, "Tap Tempo");
+}
+
+void PortraitEditor::changeTempo (int bpm)
+{
+    bpm = std::clamp (bpm, NativeEditor::minimumTempoBpm, NativeEditor::maximumTempoBpm);
+    if (bpm == touch->last) return;
+    host.tempoTaps = {};
+    touch->last = bpm;
+    c.command ("standalone_tempo", { bpm });
+    repaint();
 }
 
 void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& result)
@@ -401,7 +470,8 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
     auto header = area.removeFromTop (getHeight() < 700 ? 46.0f : 54.0f);
     const bool jam = host.jamTarget.has_value();
     const bool running = c.processor.isStandaloneTransportPlaying() || c.processor.isStandaloneLaunchPending();
-    const auto menu = header.removeFromLeft (52);
+    const float buttonWidth = juce::jlimit (42.0f, 60.0f, std::floor ((header.getWidth() - 52) / 5));
+    const auto menu = header.removeFromLeft (buttonWidth);
     v.button (menu, { Action::menu }, "");
     if (graphics)
     {
@@ -409,7 +479,6 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
         for (float dy : { -5.0f, 0.0f, 5.0f })
             graphics->fillRoundedRectangle (menu.getCentreX() - 8, menu.getCentreY() + dy - 1, 16, 2, 1);
     }
-    const float buttonWidth = juce::jlimit (42.0f, 60.0f, std::floor ((header.getWidth() - 58) / 4));
     for (bool redo : { false, true })
     {
         const auto r = header.removeFromLeft (buttonWidth);
@@ -440,10 +509,10 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
     v.fill (rec.reduced (3), c.processor.isPatternRecordingEnabled() ? P::recording : P::surface);
     v.fill (rec.withSizeKeepingCentre (18, 18), c.processor.isPatternRecordingEnabled() ? P::white : P::recording, 9);
     const int bpm = juce::roundToInt (c.processor.getStandaloneTempoBpm());
-    v.button (header, { Action::tempo, 0, bpm, NativeEditor::minimumTempoBpm, NativeEditor::maximumTempoBpm }, String (bpm) + (header.getWidth() >= 83 ? " BPM" : ""));
+    v.button (header, { Action::tempo }, String (bpm) + (header.getWidth() >= 78 ? " BPM" : ""), tempoOpen);
     auto nav = area.removeFromBottom (getHeight() < 700 ? 48.0f : 59.0f);
-    constexpr std::array tabs { "Grid", "Pads", "Sounds", "Song" };
-    constexpr std::array icons { phoneMenu::grid, phoneMenu::keyboard, phoneMenu::tracks, phoneMenu::twoNotes };
+    constexpr std::array tabs { "Pads", "Grid", "Sounds", "Song" };
+    constexpr std::array icons { phoneMenu::keyboard, phoneMenu::grid, phoneMenu::tracks, phoneMenu::twoNotes };
     for (int i = 0; i < 4; ++i)
     {
         auto r = tile (nav, i, 4);
@@ -502,6 +571,7 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
         v.label (area, "Choose a pattern to edit");
         return;
     }
+    if (page == Page::sounds && rackOpen) return rack (v, area);
     if (!overview || page == Page::sounds)
     {
         auto tracks = area.removeFromTop (getHeight() < 700 ? 46.0f : 54.0f);
@@ -683,7 +753,7 @@ void PortraitEditor::grid (Canvas& v, Rect area)
     const float cellWidth = std::max (1.0f, (area.getWidth() - 68) / static_cast<float> (count));
     previewRows = std::min (p.channelCount, juce::jlimit (5, 10, juce::roundToInt ((area.getHeight() - 10) / cellWidth)));
     const int rows = previewRows;
-    miniStart = std::min (miniStart, p.channelCount - rows);
+    miniStart = juce::jlimit (0, p.channelCount - rows, track - rows / 2);
     if (!v.g || rows <= 0) return;
     const auto viewport = area.reduced (8, 5);
     juce::Graphics::ScopedSaveState clip (*v.g);
@@ -696,6 +766,7 @@ void PortraitEditor::grid (Canvas& v, Rect area)
         const float relative = static_cast<float> (ch) - offset;
         const float top = host.layout.reverseTracks ? static_cast<float> (rows - 1) - relative : relative;
         auto row = viewport.withHeight (height).translated (0, top * height);
+        if (ch == track) v.fill (row, ink.withAlpha (0.2f), 4);
         v.label (row.removeFromLeft (52), name (ch), 13, ch == track ? ink : P::muted);
         for (int i = 0; i < count; ++i)
         {
@@ -791,8 +862,79 @@ void PortraitEditor::pads (Canvas& v, Rect area)
         v.fill (r.reduced (4), lit ? ink : P::surface.interpolatedWith (ink, 0.18f), 12);
         v.label (r.reduced (6), name (i), 18, lit ? ink.contrasting() : P::white);
         v.label (r.withHeight (30), mix.suppressed (index) ? "Mute" : String (i + 1), 14, lit ? ink.contrasting() : ink);
-        v.fill (r.reduced (15).withHeight (4).withY (r.getBottom() - 17), ink, 2);
+        v.fill (r.withSizeKeepingCentre ((r.getWidth() - 30) * 0.85f, 6).withY (r.getBottom() - 18), ink, 3);
     }
+}
+
+PerformanceTrackMix::Mask PortraitEditor::noteTracks() const
+{
+    PerformanceTrackMix::Mask notes;
+    for (size_t i = 0; i < static_cast<size_t> (p.channelCount); ++i)
+        if (!p.channels[i].controller && !p.channels[i].sound.enabled) notes.set (i);
+    return notes;
+}
+
+void PortraitEditor::rack (Canvas& v, Rect area)
+{
+    const auto mix = c.trackMix();
+    const auto notes = noteTracks();
+    std::array<int, Constants::maxChannels> drums {};
+    int count = 0, note = -1;
+    for (int i = 0; i < p.channelCount; ++i)
+    {
+        const auto index = static_cast<size_t> (i);
+        if (notes[index] && (note < 0 || i == track)) note = i;
+        if (p.channels[index].sound.enabled && !p.channels[index].controller)
+            drums[static_cast<size_t> (count++)] = i;
+    }
+    if (host.layout.reverseTracks) std::reverse (drums.begin(), drums.begin() + count);
+    auto header = area.removeFromTop (48);
+    v.button (header.removeFromRight (88), { Action::rack }, "Focus", true);
+    const int capacity = std::max (1, static_cast<int> (area.getHeight() / 46) - (note >= 0 ? 1 : 0));
+    if (rackStart >= count || count <= capacity) rackStart = 0;
+    const int shown = std::min (count - rackStart, capacity);
+    if (count > capacity)
+        v.button (header.removeFromRight (110), { Action::rackPage, rackStart + shown < count ? rackStart + shown : 0 },
+                  String (rackStart + 1) + "-" + String (rackStart + shown) + " / " + String (count));
+    v.label (header, "Rack", 19);
+    if (count == 0 && note < 0) return v.label (area, "No sound or note tracks", 16, P::muted);
+
+    // Keep the shared instrument in the same position on every bank.
+    const float height = std::min (90.0f, area.getHeight() / static_cast<float> (std::min (capacity, count) + (note >= 0 ? 1 : 0)));
+    const auto strip = [&] (int channel, bool synth)
+    {
+        const auto index = static_cast<size_t> (channel);
+        const auto& ch = p.channels[index];
+        const auto ink = synth ? P::accent : colour (channel);
+        const bool muted = synth ? p.melodic.muted : mix.muted[index];
+        const bool solo = synth ? (mix.solo & notes) == notes : mix.solo[index];
+        auto row = area.removeFromTop (height);
+        const float side = std::clamp (row.getWidth() * 0.14f, 46.0f, 60.0f);
+        const auto soloBox = row.removeFromRight (side);
+        const auto muteBox = row.removeFromRight (side);
+        const int id = synth ? -1 : channel;
+        v.button (soloBox, { .action = Action::rackSolo, .index = id, .stepBounds = soloBox }, "S", solo, ink);
+        v.button (muteBox, { .action = Action::rackMute, .index = id, .stepBounds = muteBox }, "M", muted, P::recording);
+        const auto title = row.removeFromLeft (row.getWidth() * 0.43f);
+        v.hit (title, { Action::rackTrack, channel });
+        v.fill (title.reduced (3), P::surface.interpolatedWith (ink, 0.14f));
+        auto label = title.reduced (9, 5);
+        v.fill (label.removeFromLeft (4).reduced (0, 6), ink, 2);
+        label.removeFromLeft (4);
+        v.label (label, synth ? (p.melodic.enabled ? "Synth" : "Synth off") : name (channel), 15, ink);
+        const int level = synth ? p.melodic.patch.values[MelodicPatch::level] : ch.sound.level;
+        v.hit (row, { Action::rackLevel, synth ? -1 : channel, level, 0, 100, row });
+        v.fill (row.reduced (3), P::surface);
+        auto inner = row.reduced (10, 8);
+        auto bar = inner.removeFromBottom (6);
+        v.fill (bar, P::border, 3);
+        v.fill (bar.withWidth (bar.getWidth() * static_cast<float> (level) / 100), ink, 3);
+        v.label (inner.removeFromRight (34), String (level), 16);
+        v.label (inner, "Level", 14, P::muted);
+    };
+    if (note >= 0) strip (note, true);
+    for (int i = 0; i < shown; ++i)
+        strip (drums[static_cast<size_t> (rackStart + i)], false);
 }
 
 void PortraitEditor::sounds (Canvas& v, Rect area)
@@ -810,10 +952,18 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
         {
             activeTitle = title;
             activeValue = value;
+            const bool fine = touch->fine;
+            const double precise = dialValue (t);
+            if (fine) activeTitle += "  Fine";
+            if (t.action == Action::synth && synthKeys[static_cast<size_t> (t.index)] == MelodicPatch::glide)
+                activeValue = String (MelodicPatch::glideMs (precise), 1) + " ms";
+            else if ((t.action == Action::synth || (t.index != TrackSound::sample && t.index != TrackSound::division))
+                     && (fine || !juce::approximatelyEqual (precise, static_cast<double> (t.value))))
+                activeValue = String (precise, 1);
         }
     };
     auto controls = area.removeFromTop (54);
-    v.button (controls.removeFromRight (92), { Action::audition }, "Test", true, ink);
+    v.button (controls.removeFromRight (76), { Action::rack }, "Rack");
     if (ch.controller)
     {
         v.label (area, "Rotate for MIDI CC routing", 18);
@@ -821,6 +971,9 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
     }
     if (sound.enabled)
     {
+        const float buttonWidth = std::min (70.0f, controls.getWidth() * 0.25f);
+        v.button (controls.removeFromRight (buttonWidth), { Action::audition }, "Test", true, ink);
+        v.button (controls.removeFromRight (buttonWidth), { Action::rackSolo, track }, "Solo", c.trackMix().solo[static_cast<size_t> (track)], ink);
         v.button (controls, { Action::sample }, ch.userSample.matches (sound) ? String (ch.userSample.name) : "Browse samples");
         auto kits = area.removeFromBottom (50);
         const auto first = std::find_if (p.channels.begin(), p.channels.begin() + p.channelCount,
@@ -849,8 +1002,8 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
     }
     else
     {
-        v.button (controls.removeFromRight (72), { Action::scaleMenu }, "Scale");
         v.fader (controls.removeFromRight (78), { Action::note, 0, ch.note, 0, 127 }, "Note", juce::MidiMessage::getMidiNoteName (ch.note, true, true, 4), ink);
+        v.button (controls.removeFromRight (64), { Action::synthSolo }, "Solo", c.trackMix().solo == noteTracks(), ink);
         v.button (controls, { Action::synthPower }, p.melodic.enabled ? "Synth on" : "Synth off", p.melodic.enabled, ink);
         auto presets = area.removeFromTop (44);
         for (int direction : { -1, 1 })
@@ -860,6 +1013,22 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
             if (v.g) phoneMenu::drawIcon (*v.g, direction < 0 ? phoneMenu::previous : phoneMenu::next, button.withSizeKeepingCentre (24, 24), P::text);
         }
         v.label (presets, host.melodicView.presetTitle(), 16);
+        auto pitch = area.removeFromBottom (46);
+        const float stepWidth = std::min (66.0f, pitch.getWidth() * 0.18f);
+        const auto& tuning = p.melodic.patch.values;
+        for (const int delta : { -12, 12, -1, 1 })
+        {
+            const auto button = delta < 0 ? pitch.removeFromLeft (stepWidth) : pitch.removeFromRight (stepWidth);
+            const bool octave = std::abs (delta) == 12;
+            const int value = tuning[octave ? MelodicPatch::octaveShift : MelodicPatch::semitones];
+            const int limit = octave ? 3 : 12;
+            const bool enabled = delta < 0 ? value > -limit : value < limit;
+            v.button (button, enabled ? Target { Action::transpose, delta } : Target {},
+                      (delta < 0 ? String::fromUTF8 ("−") : String ("+")) + String (std::abs (delta)));
+        }
+        const int total = 12 * tuning[MelodicPatch::octaveShift] + tuning[MelodicPatch::semitones];
+        v.label (pitch.removeFromTop (19), "Transpose", 13, P::muted);
+        v.label (pitch, (total > 0 ? "+" : "") + String (total) + " st", 16, ink);
         auto display = area.removeFromTop (juce::jlimit (68.0f, 134.0f, area.getHeight() * 0.24f));
         const auto xy = display.removeFromLeft (std::min (display.getHeight(), display.getWidth() * 0.35f)).reduced (3);
         v.fill (xy, P::shell);
@@ -1088,13 +1257,15 @@ void PortraitEditor::options (Canvas& v, Rect area)
 {
     auto& processor = c.processor;
     auto title = area.removeFromTop (42);
-    if (processor.showLinkSettings)
-        v.button (title.removeFromRight (110), { Action::linkSettings }, "Ableton Link");
     v.label (title, host.projectTitle() + (processor.isDocumentModified() ? " *" : ""), 19);
     auto projects = area.removeFromTop (50);
     constexpr std::array names { "New", "Load", "Save", "Save As" };
     for (int i = 0; i < 4; ++i)
         v.button (tile (projects, i, 4), { Action::project, i == 3 ? 5 : i }, names[static_cast<size_t> (i)]);
+    auto tools = area.removeFromTop (46);
+    if (processor.showLinkSettings)
+        v.button (tools.removeFromRight (tools.getWidth() / 2), { Action::linkSettings }, "Ableton Link");
+    v.button (tools, { Action::scaleMenu }, "Scale");
     constexpr float barHeight = 10;
     const auto row = [area] (int i) { return tile (area, 0, 1, i, 3); };
     v.fader (tile (row (0), 0, 2), { Action::length, 0, length(), 1, Constants::maxSteps }, "Grid Length",
@@ -1120,6 +1291,7 @@ void PortraitEditor::options (Canvas& v, Rect area)
 
 void PortraitEditor::cancelTouch()
 {
+    sweep.reset();
     landingBlock = -1;
     lastDialTap = {};
     const auto old = std::exchange (touch, std::nullopt);
@@ -1147,6 +1319,13 @@ void PortraitEditor::mouseDown (const juce::MouseEvent& e)
     if (!attached || host.isProjectDialogOpen()) return;
     if (landingBlock >= 0) { landingBlock = -1; repaint(); }
     if (touch && touch->finger == e.source.getIndex()) cancelTouch();
+    if (touch && (touch->target.action == Action::sound || touch->target.action == Action::synth))
+    {
+        if (touch->fineFinger < 0) touch->fineFinger = e.source.getIndex();
+        touch->setFine (true);
+        repaint();
+        return;
+    }
     c.poll();
     reconcile();
     const auto t = targetAt (e.position);
@@ -1181,7 +1360,37 @@ void PortraitEditor::mouseDown (const juce::MouseEvent& e)
     if (t.action == Action::sound || t.action == Action::synth) repaint();
     touch = Touch { t, e.position, e.source.getIndex(), c.source(), epoch, now(), cell, cell };
     touch->last = t.value;
-    if (t.action == Action::preview) previewAtPress = previewSlide.position;
+    if (t.action == Action::sound || t.action == Action::synth)
+    {
+        touch->lastY = 0;
+        touch->dialStart = touch->dialValue = dialValue (t);
+    }
+    if (t.action == Action::tempoStep || t.action == Action::tempoSlide)
+    {
+        c.begin ("Change tempo");
+        touch->editing = true;
+        if (t.action == Action::tempoStep)
+        {
+            touch->repeatAt = now() + 400;
+            changeTempo (t.value + t.index);
+        }
+        else mouseDrag (e);
+        return;
+    }
+    if (rackOpen && (t.action == Action::rackMute || t.action == Action::rackSolo))
+    {
+        const auto mix = c.trackMix();
+        const bool solo = t.action == Action::rackSolo;
+        const auto notes = noteTracks();
+        const bool active = t.index < 0 ? (solo ? (mix.solo & notes) == notes : p.melodic.muted)
+                                        : (solo ? mix.solo : mix.muted)[static_cast<size_t> (t.index)];
+        sweep = Sweep { mix, p.melodic.enabled, p.melodic.muted, !active, Constants::maxChannels + 1 };
+        c.begin (solo ? "Solo modules" : "Mute modules");
+        touch->editing = true;
+        sweepTo (e.position.y);
+        return;
+    }
+    if (t.action == Action::preview) scrubTrack = static_cast<float> (track);
     if (t.action == Action::block)
     {
         songAtPress = p.song;
@@ -1236,10 +1445,128 @@ void PortraitEditor::drawSteps (float x)
     repaint();
 }
 
+void PortraitEditor::sweepTo (float y)
+{
+    const auto t = touch->target;
+    const auto box = t.stepBounds;
+    const int row = std::clamp (static_cast<int> (std::floor ((y - box.getY()) / box.getHeight())),
+                                -Constants::maxChannels, Constants::maxChannels);
+    if (row == sweep->lastRow) return;
+    sweep->lastRow = row;
+    const bool solo = t.action == Action::rackSolo;
+    auto mix = sweep->mix;
+    auto synth = p.melodic;
+    synth.enabled = sweep->enabled;
+    synth.muted = sweep->muted;
+    // Rebuild the range from the press snapshot so reversing restores each row.
+    for (int i = 0; ; i += row < 0 ? -1 : 1)
+    {
+        const auto hit = targetAt (box.getCentre().translated (0, static_cast<float> (i) * box.getHeight()));
+        if (hit.action != t.action) break;
+        if (hit.index >= 0)
+            (solo ? mix.solo : mix.muted).set (static_cast<size_t> (hit.index), sweep->turnOn);
+        else
+        {
+            const auto notes = noteTracks();
+            if (solo && sweep->turnOn)
+            {
+                synth.enabled = true;
+                synth.muted = false;
+                mix.solo |= notes;
+            }
+            else
+            {
+                if (!solo) synth.muted = sweep->turnOn;
+                if (solo || synth.muted) mix.solo &= ~notes;
+            }
+        }
+        if (i == row) break;
+    }
+    if (synth != p.melodic) c.command ("melodic", synth.json());
+    if (mix != c.trackMix()) c.applyModuleMix (mix);
+    repaint();
+}
+
+double PortraitEditor::dialValue (Target t) const
+{
+    if (t.action == Action::synth)
+        return p.melodic.patch.precise (synthKeys[static_cast<size_t> (t.index)]);
+    const auto& sound = p.channels[static_cast<size_t> (track)].sound;
+    return t.index == TrackSound::resonance ? sound.resonancePercent() : sound.precise (t.index, t.value);
+}
+
+void PortraitEditor::dragDial (const juce::MouseEvent& e)
+{
+    auto& gesture = *touch;
+    const auto t = gesture.target;
+    const bool fine = gesture.fineFinger >= 0 || e.mods.isShiftDown();
+    const bool tune = t.action == Action::sound && t.index == TrackSound::tune;
+    const bool discrete = t.action == Action::sound && (t.index == TrackSound::sample || t.index == TrackSound::division);
+    if (gesture.fine != fine)
+    {
+        gesture.setFine (fine);
+        repaint();
+    }
+    gesture.lastY = gesture.start.y - e.position.y;
+    const double scale = std::clamp (144.0 / std::max (1, t.maximum - t.minimum), 0.5, 20.0);
+    const double sensitivity = fine ? (tune ? 0.05 : 0.2) : 1.0;
+    const double resolution = fine && !discrete ? 10.0 : 1.0;
+    const double change = std::round (gesture.lastY * sensitivity * resolution / scale) / resolution;
+    const double value = std::clamp (gesture.dialStart + change, static_cast<double> (t.minimum), static_cast<double> (t.maximum));
+    if (juce::approximatelyEqual (value, gesture.dialValue)) return;
+    gesture.dialValue = value;
+    if (!gesture.editing)
+    {
+        c.begin ("Adjust sound");
+        gesture.editing = true;
+        if (!current()) return cancelTouch();
+    }
+    if (t.action == Action::sound)
+        c.command ("channel_sound", { track + 1, t.index, value });
+    else
+    {
+        auto next = p.melodic;
+        next.patch.set (synthKeys[static_cast<size_t> (t.index)], value);
+        c.command ("melodic", next.json());
+    }
+    repaint();
+}
+
+void PortraitEditor::scrubPreview (float y)
+{
+    // Relative travel stays consistent across pattern lengths and screen sizes.
+    // Integrate from the previous event so hitting an end never adds dead travel.
+    constexpr float pointsPerTrack = 30.0f;
+    const float travel = y - touch->start.y;
+    touch->start.y = y;
+    scrubTrack = juce::jlimit (0.0f, static_cast<float> (std::max (0, p.channelCount - 1)),
+                              scrubTrack + (host.layout.reverseTracks ? -travel : travel) / pointsPerTrack);
+    if (std::abs (scrubTrack - static_cast<float> (track)) >= 0.56f)
+    {
+        selectTrack (juce::roundToInt (scrubTrack));
+        firstTrack = juce::jlimit (0, std::max (0, p.channelCount - slots()), track - slots() / 2);
+    }
+    previewSlide.position = juce::jlimit (0.0f, static_cast<float> (std::max (0, p.channelCount - previewRows)),
+                                          scrubTrack - static_cast<float> (previewRows / 2));
+    repaint();
+}
+
 void PortraitEditor::mouseDrag (const juce::MouseEvent& e)
 {
     if (!touch || touch->finger != e.source.getIndex()) return;
     if (!current()) return cancelTouch();
+    if (sweep) return sweepTo (e.position.y);
+    const auto target = touch->target;
+    if (target.action == Action::tempoSlide)
+    {
+        const float fraction = (e.position.x - target.stepBounds.getX()) / target.stepBounds.getWidth();
+        return changeTempo (target.minimum + juce::roundToInt (fraction * static_cast<float> (target.maximum - target.minimum)));
+    }
+    if (target.action == Action::tempoStep)
+    {
+        if (targetAt (e.position).index != target.index) touch->repeatAt = 0;
+        return;
+    }
     const auto delta = e.position - touch->start;
     if (!touch->dragged)
     {
@@ -1250,12 +1577,10 @@ void PortraitEditor::mouseDrag (const juce::MouseEvent& e)
         touch->horizontal = std::abs (delta.x) > std::abs (delta.y);
     }
     auto t = touch->target;
+    if (t.action == Action::sound || t.action == Action::synth) return dragDial (e);
     if (t.action == Action::preview && !touch->horizontal)
     {
-        const float height = t.stepBounds.getHeight() / static_cast<float> (std::max (1, previewRows));
-        const float distance = (host.layout.reverseTracks ? delta.y : -delta.y) / std::max (1.0f, height);
-        previewSlide.position = juce::jlimit (0.0f, static_cast<float> (std::max (0, p.channelCount - previewRows)), previewAtPress + distance);
-        repaint (t.stepBounds.getSmallestIntegerContainer());
+        scrubPreview (e.position.y);
         return;
     }
     if (t.action == Action::block)
@@ -1289,7 +1614,9 @@ void PortraitEditor::mouseDrag (const juce::MouseEvent& e)
     }
     if (t.maximum <= t.minimum) return;
     const auto scale = juce::jlimit (0.5f, 20.0f, 144.0f / static_cast<float> (t.maximum - t.minimum));
-    const int value = juce::jlimit (t.minimum, t.maximum, t.value + juce::roundToInt (-delta.y / scale));
+    const float change = t.action == Action::rackLevel && touch->horizontal
+        ? 100 * delta.x / std::max (1.0f, t.stepBounds.getWidth() - 20) : -delta.y / scale;
+    const int value = juce::jlimit (t.minimum, t.maximum, t.value + juce::roundToInt (change));
     if (value == touch->last || (!touch->editing && value == t.value)) return;
     touch->last = value;
     if (t.action == Action::quantize)
@@ -1302,7 +1629,7 @@ void PortraitEditor::mouseDrag (const juce::MouseEvent& e)
     {
         if (t.action == Action::humanize) humanizeControl (t.index).onBegin();
         else if (t.action == Action::swing) c.begin ("Swing", "swing");
-        else c.begin ("Adjust " + String (t.action == Action::tempo ? "tempo" : t.action == Action::step || t.action == Action::parameter ? "step" : "sound"));
+        else c.begin ("Adjust " + String (t.action == Action::step || t.action == Action::parameter ? "step" : "sound"));
         touch->editing = true;
         if (!current()) return cancelTouch();
     }
@@ -1332,6 +1659,16 @@ void PortraitEditor::adjust (Target t, int value)
         c.editCell (loc, next);
         c.flush();
     }
+    else if (t.action == Action::rackLevel)
+    {
+        if (t.index >= 0) c.command ("channel_sound", { t.index + 1, TrackSound::volume, value });
+        else
+        {
+            auto next = p.melodic;
+            next.patch.set (MelodicPatch::level, value);
+            c.command ("melodic", next.json());
+        }
+    }
     else if (t.action == Action::sound) c.command ("channel_sound", { track + 1, t.index, value });
     else if (t.action == Action::synth)
     {
@@ -1342,15 +1679,17 @@ void PortraitEditor::adjust (Target t, int value)
     else if (t.action == Action::note) c.command ("channel_note", { track + 1, value });
     else if (t.action == Action::humanize) humanizeControl (t.index).onChange (value);
     else if (t.action == Action::swing) c.command ("swing", { value });
-    else if (t.action == Action::tempo)
-    {
-        host.tempoTaps = {};
-        c.command ("standalone_tempo", { value });
-    }
 }
 
 void PortraitEditor::mouseUp (const juce::MouseEvent& e)
 {
+    if (touch && touch->fineFinger == e.source.getIndex())
+    {
+        touch->fineFinger = -1;
+        touch->setFine (e.mods.isShiftDown());
+        repaint();
+        return;
+    }
     if (!touch || touch->finger != e.source.getIndex()) return;
     if (!current()) return cancelTouch();
     if (touch->target.action == Action::block)
@@ -1363,6 +1702,13 @@ void PortraitEditor::mouseUp (const juce::MouseEvent& e)
         drawSteps (e.position.x);
         if (!touch) return;
     }
+    if (sweep)
+    {
+        sweepTo (e.position.y);
+        sweep.reset();
+    }
+    if (touch->target.action == Action::preview && touch->dragged && !touch->horizontal)
+        scrubPreview (e.position.y);
     const auto old = *std::exchange (touch, std::nullopt);
     const auto t = old.target;
     if (old.editing) c.commit();
@@ -1398,8 +1744,6 @@ void PortraitEditor::mouseUp (const juce::MouseEvent& e)
         }
         else if (t.action == Action::length && old.last != t.value && c.source() >= 0)
             c.command ("source_steps", { c.source() + 1, old.last }, "Pattern length");
-        else if (t.action == Action::preview && !old.horizontal)
-            miniStart = juce::roundToInt (previewSlide.position);
         else if (old.horizontal && std::abs (dx) > 32)
         {
             if (t.action == Action::track) firstTrack = juce::jlimit (0, std::max (0, p.channelCount - slots()), firstTrack + dir * slots());
@@ -1442,6 +1786,12 @@ void PortraitEditor::mouseUp (const juce::MouseEvent& e)
                 lastDialTime = old.started;
             }
         }
+        else if (t.action == Action::preview && e.position.x < t.stepBounds.getX() + 52 && previewRows > 0)
+        {
+            const float row = (e.position.y - t.stepBounds.getY()) * static_cast<float> (previewRows) / t.stepBounds.getHeight();
+            const float offset = host.layout.reverseTracks ? static_cast<float> (previewRows) - row : row;
+            selectTrack (static_cast<int> (std::floor (previewSlide.position + offset)));
+        }
         else if (t.action == Action::beat && e.getNumberOfClicks() > 1)
         {
             c.begin ("Reset cycle");
@@ -1475,7 +1825,19 @@ void PortraitEditor::tap (Target t)
             else if (processor.isStandaloneTransportPlaying() || processor.isStandaloneLaunchPending()) host.stop.onClick();
             else host.play.onClick();
             break;
-        case Action::record: if (c.source() >= 0) host.record.onClick(); break;
+        case Action::record:
+            tempoOpen = false;
+            if (c.source() >= 0)
+            {
+                const bool armed = processor.isPatternRecordingEnabled();
+                host.record.onClick();
+                if (!armed && processor.isPatternRecordingEnabled())
+                {
+                    settings = false;
+                    page = Page::play;
+                }
+            }
+            break;
         case Action::jam: host.toggleJam(); break;
         case Action::fixed: prefs.setValue ("portraitFixed", fixed = !fixed); break;
         case Action::lock: overviewLocked = !overviewLocked; break;
@@ -1580,6 +1942,63 @@ void PortraitEditor::tap (Target t)
         }
         case Action::mute: c.toggleMute (track); break;
         case Action::solo: c.toggleSolo (track); break;
+        case Action::rack: rackOpen = !rackOpen; rackStart = 0; break;
+        case Action::rackPage: rackStart = t.index; break;
+        case Action::rackTrack: selectTrack (t.index); rackOpen = false; break;
+        case Action::rackLevel: break;
+        case Action::rackMute: c.toggleMute (t.index); break;
+        case Action::rackSolo: c.toggleSolo (t.index, true); break;
+        case Action::synthPower:
+        {
+            auto next = p.melodic;
+            next.enabled = !next.enabled;
+            next.muted = false;
+            c.begin ("Toggle synth");
+            c.command ("melodic", next.json());
+            if (!next.enabled || next.muted)
+            {
+                auto mix = c.trackMix();
+                const auto notes = noteTracks();
+                if ((mix.solo & notes).any())
+                {
+                    mix.solo &= ~notes;
+                    c.applyModuleMix (mix);
+                }
+            }
+            c.commit();
+            break;
+        }
+        case Action::synthSolo:
+        {
+            const auto notes = noteTracks();
+            if (notes.none()) break;
+            auto mix = c.trackMix();
+            const bool remove = mix.solo == notes;
+            c.begin ("Solo synth");
+            if (remove) mix.solo &= ~notes;
+            else
+            {
+                if (!p.melodic.enabled || p.melodic.muted)
+                {
+                    auto next = p.melodic;
+                    next.enabled = true;
+                    next.muted = false;
+                    c.command ("melodic", next.json());
+                }
+                mix.solo = notes;
+            }
+            c.applyModuleMix (mix);
+            c.commit();
+            break;
+        }
+        case Action::transpose:
+        {
+            auto next = p.melodic;
+            const auto key = std::abs (t.index) == 12 ? MelodicPatch::octaveShift : MelodicPatch::semitones;
+            next.patch.set (key, next.patch.values[key] + (t.index < 0 ? -1 : 1));
+            c.command ("melodic", next.json(), "Transpose synth");
+            break;
+        }
         case Action::kitMenu:
         {
             juce::PopupMenu menu;
@@ -1632,13 +2051,6 @@ void PortraitEditor::tap (Target t)
         }
         case Action::factoryPreset: host.melodicView.stepPreset (t.index); break;
         case Action::xy: break;
-        case Action::synthPower:
-        {
-            auto next = p.melodic;
-            next.enabled = !next.enabled;
-            c.command ("melodic", next.json(), "Toggle synth");
-            break;
-        }
         case Action::block: block = t.index; break;
         case Action::scroll:
             firstBlock = juce::jlimit (0, lastSongStart(), firstBlock + t.index);
@@ -1661,7 +2073,10 @@ void PortraitEditor::tap (Target t)
                 c.commit();
             }
             break;
-        case Action::tempo: host.registerTempoTap(); break;
+        case Action::tempo: tempoOpen = !tempoOpen; host.tempoTaps = {}; break;
+        case Action::tempoTap: host.registerTempoTap(); break;
+        case Action::tempoStep:
+        case Action::tempoSlide: break;
         case Action::humanize:
         case Action::swing:
         case Action::none:

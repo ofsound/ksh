@@ -29,11 +29,12 @@ private:
     using Point = juce::Point<float>;
     using Colour = juce::Colour;
     using String = juce::String;
-    enum class Page { grid, play, sounds, song };
+    enum class Page { play, grid, sounds, song };
     enum class Action
     {
-        none, tab, menu, undo, redo, record, transport, tempo, pattern, track, page,
+        none, tab, menu, undo, redo, record, transport, tempo, tempoSlide, tempoStep, tempoTap, pattern, track, page,
         step, presets, preset, beat, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
+        rack, rackPage, rackTrack, rackLevel, rackMute, rackSolo, synthSolo, transpose,
         sample, sound, synth, synthPower, factoryPreset, xy, scaleMenu, audition, note, kit,
         append, block, songPower, earlier, later, duration, remove, scroll,
         project, linkSettings, quantize, length, swing, humanize, rate, lock, kitMenu
@@ -55,6 +56,22 @@ private:
         Cell initial, expected;
         bool dragged = false, editing = false, horizontal = false;
         int last = 0;
+        int fineFinger = -1;
+        float lastY = 0;
+        double dialStart = 0, dialValue = 0;
+        bool fine = false;
+
+        void setFine (bool active)
+        {
+            if (fine == active) return;
+            fine = active;
+            // Anchor the new sensitivity at the last primary finger position.
+            dialStart = dialValue;
+            start.y -= lastY;
+            lastY = 0;
+        }
+
+        double repeatAt = 0;
         int rowStart = 0, rowCount = 0;
         std::array<Cell, 8> rowCells {};
         std::bitset<8> visited {};
@@ -65,6 +82,21 @@ private:
     Page page = Page::grid;
     bool attached = false, settings = false, overview = false, fixed = true, overviewLocked = false;
     int copyPattern = -1, replacePattern = -1;
+    bool tempoOpen = false;
+    void changeTempo (int);
+    void dragDial (const juce::MouseEvent&);
+    double dialValue (Target) const;
+    struct Sweep
+    {
+        PerformanceTrackMix mix;
+        bool enabled, muted, turnOn;
+        int lastRow;
+    };
+    std::optional<Sweep> sweep;
+    void sweepTo (float y);
+    bool rackOpen = false;
+    int rackStart = 0;
+    PerformanceTrackMix::Mask noteTracks() const;
     DecayWaveform decayWave;
     int previewRows = 6;
     int track = 0, firstTrack = 0, firstPattern = 0, firstStep = 0, inspected = -1;
@@ -83,7 +115,8 @@ private:
         }
     };
     Slide patternsSlide, tracksSlide, previewSlide;
-    float previewAtPress = 0;
+    float scrubTrack = 0;
+    void scrubPreview (float y);
     void syncOverviewLoop();
     bool filterActive() const;
     int firstRow = 0, firstBlock = 0, block = 0;
@@ -128,6 +161,8 @@ private:
     Rect sequenceBounds;
     void sequencePreview (Canvas&, Rect, const PerformanceTrackMix&);
     void pads (Canvas&, Rect);
+    void tempoPopup (Canvas&);
+    void rack (Canvas&, Rect);
     void sounds (Canvas&, Rect);
     void song (Canvas&, Rect);
     ValueControl& humanizeControl (int index);
