@@ -933,46 +933,56 @@ void MelodicView::paint (juce::Graphics& g)
         if (presetName.getY() == power.getY()) caption ("Preset", presetName.getBounds());
     }
     paintEnvelope (g);
-    const auto& p = displayedPatch.values;
+    paintSpectrum (g, spectrum, displayedPatch, false);
+}
+
+void MelodicView::paintSpectrum (juce::Graphics& g, juce::Rectangle<float> bounds, const MelodicPatch& patch, bool portrait)
+{
+    const auto& p = patch.values;
     const auto accent = Palette::accent;
-    const auto point = spectrum.getRelativePoint (static_cast<float> (p[Patch::tilt]) / 100, 1 - static_cast<float> (p[Patch::focus]) / 100);
+    const auto point = bounds.getRelativePoint (static_cast<float> (p[Patch::tilt]) / 100, 1 - static_cast<float> (p[Patch::focus]) / 100);
     constexpr float glowScale = 0.30f;
     g.setGradientFill (juce::ColourGradient (Palette::app.interpolatedWith (accent, 0.32f * glowScale), point, Palette::app,
-                                              point.translated (spectrum.getWidth() * 0.62f, 0), true));
-    g.fillRoundedRectangle (spectrum, 10);
+                                              point.translated (bounds.getWidth() * 0.62f, 0), true));
+    g.fillRoundedRectangle (bounds, 10);
     g.setColour (accent.withAlpha (0.35f));
-    g.drawRoundedRectangle (spectrum, 10, 1);
+    g.drawRoundedRectangle (bounds, 10, 1);
     for (int i = 1; i < 8; ++i)
     {
         const float t = static_cast<float> (i) / 8;
         g.setColour (accent.withAlpha (i == 4 ? 0.26f : 0.1f));
-        g.drawVerticalLine (juce::roundToInt (spectrum.getRelativePoint (t, 0.0f).x), spectrum.getY(), spectrum.getBottom());
-        g.drawHorizontalLine (juce::roundToInt (spectrum.getRelativePoint (0.0f, t).y), spectrum.getX(), spectrum.getRight());
+        g.drawVerticalLine (juce::roundToInt (bounds.getRelativePoint (t, 0.0f).x), bounds.getY(), bounds.getBottom());
+        g.drawHorizontalLine (juce::roundToInt (bounds.getRelativePoint (0.0f, t).y), bounds.getX(), bounds.getRight());
     }
     juce::Path curve;
     for (int i = 0; i <= 128; ++i)
     {
         const float t = static_cast<float> (i) / 128;
         const float octave = t * 10 - 5;
-        const float db = static_cast<float> (displayedPatch.spectrumDb (octave));
-        const auto pos = spectrum.getRelativePoint (t, 0.5f - db / 84);
+        const float db = static_cast<float> (patch.spectrumDb (octave));
+        const auto pos = bounds.getRelativePoint (t, 0.5f - db / 84);
         if (i == 0) curve.startNewSubPath (pos);
         else curve.lineTo (pos);
     }
     g.setColour (accent.withAlpha (0.75f));
     g.strokePath (curve, juce::PathStrokeType (2));
-    curve.lineTo (spectrum.getBottomRight());
-    curve.lineTo (spectrum.getBottomLeft());
+    curve.lineTo (bounds.getBottomRight());
+    curve.lineTo (bounds.getBottomLeft());
     curve.closeSubPath();
     g.setColour (accent.withAlpha (0.09f));
     g.fillPath (curve);
-    text (g, "Noise Spectrum", spectrum.reduced (12, 5).withHeight (22), 17, Palette::text, true, juce::Justification::centredLeft);
+    if (portrait)
+        text (g, "Noise", bounds.withHeight (22), 13, Palette::text, true);
+    else
+        text (g, "Noise Spectrum", bounds.reduced (12, 5).withHeight (22), 17, Palette::text, true, juce::Justification::centredLeft);
     g.setColour (accent.withAlpha (0.25f * glowScale));
-    g.fillEllipse (spectrum.withSizeKeepingCentre (32, 32).withCentre (point));
+    const float glow = portrait ? 22.0f : 32.0f;
+    const float dot = portrait ? 12.0f : 18.0f;
+    g.fillEllipse (bounds.withSizeKeepingCentre (glow, glow).withCentre (point));
     g.setColour (accent);
-    g.fillEllipse (spectrum.withSizeKeepingCentre (18, 18).withCentre (point));
+    g.fillEllipse (bounds.withSizeKeepingCentre (dot, dot).withCentre (point));
     g.setColour (juce::Colours::white);
-    g.drawEllipse (spectrum.withSizeKeepingCentre (18, 18).withCentre (point), 1.5f);
+    g.drawEllipse (bounds.withSizeKeepingCentre (dot, dot).withCentre (point), 1.5f);
 }
 
 void MelodicView::mouseMove (const juce::MouseEvent& e)

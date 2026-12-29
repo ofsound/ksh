@@ -96,9 +96,10 @@ struct HostLoopRange
 /** Transient audition range for the pattern shown in the editor. */
 struct PlaybackPageLoop
 {
-    int16_t source = -1;
+    int8_t source = -1;
     uint8_t firstStep = 0;
     uint8_t stepCount = 0;
+    bool isolatePattern = false; // Keep the four-byte atomic while auditioning a page over a song.
 
     bool appliesTo (int pattern) const { return stepCount > 0 && source == pattern; }
     bool operator== (const PlaybackPageLoop&) const = default;

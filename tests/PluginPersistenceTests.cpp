@@ -1744,6 +1744,46 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         CHECK (controller.cell ({ 1, 4 }) == before);
         CHECK (controller.state.documentEpoch == epoch);
     }
+    SECTION ("Holding a pattern copies once, with confirmation before overwriting")
+    {
+        tap (60, 200);
+        REQUIRE (controller.cell ({ 0, 0 }).enabled);
+        const auto arm = [&]
+        {
+            portrait->mouseDown (event (40, 80));
+            portrait->mouseUp (event (40, 80, 420));
+        };
+        arm();
+        tap (114, 80);
+        REQUIRE (controller.source() == 1);
+        REQUIRE (controller.cell ({ 0, 0 }).enabled);
+        tap (160, 200);
+        arm();
+        tap (114, 80);
+        CHECK (controller.cell ({ 0, 1 }).enabled);
+        tap (114, 80);
+        CHECK_FALSE (controller.cell ({ 0, 1 }).enabled);
+        controller.undo();
+        CHECK (controller.cell ({ 0, 1 }).enabled);
+    }
+    SECTION ("Holding a pad opens its sound and decay preview")
+    {
+        host.layout.reverseTracks = false;
+        tap (160, 806);
+        portrait->mouseDown (event (155, 300));
+        portrait->mouseUp (event (155, 300, 420));
+        const auto& channel = controller.state.playback.channels[1];
+        const int before = channel.sound.current().decayAmount;
+        portrait->mouseDown (event (350, 265));
+        portrait->mouseDrag (event (350, 305));
+        capture ("portrait-decay");
+        portrait->mouseUp (event (350, 305));
+        CHECK (channel.sound.current().decayAmount < before);
+        controller.undo();
+        CHECK (channel.sound.current().decayAmount == before);
+        tap (390, 750);
+        CHECK (channel.sound.current().sampleIndex == ksh::TrackSound::kitSample (1, 1));
+    }
     SECTION ("pattern, pages, overview, sounds, song and pads")
     {
         tap (114, 80);
@@ -1893,6 +1933,8 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         CHECK (live.blocks[2] == song.blocks[1]);
         portrait->mouseDown (event (150, 185));
         portrait->mouseDrag (event (150, 250));
+        portrait->mouseDrag (event (150, 810));
+        capture ("portrait-song-cancel");
         portrait->mouseUp (event (150, 810));
         CHECK (live.blocks[0] == song.blocks[2]);
         portrait->mouseDown (event (150, 185));
@@ -1935,8 +1977,6 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         const auto buttonX = static_cast<float> (width) - 55;
         tap (32, 28);
         CHECK (portrait->findChildWithID ("colorSchemes") == nullptr);
-        tap (buttonX, 515);
-        REQUIRE (prefs->getBoolValue ("portraitFollow", false));
         tap (32, 28);
         tap (buttonX, 740); // Mini grid opens Overview.
         processor.prepareToPlay (48000, 512);
@@ -1974,14 +2014,48 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         CHECK_FALSE (controller.cell ({ 0, 0 }).enabled);
         CHECK (controller.cell ({ 0, columns }).enabled);
 
-        tap (32, 28);
-        tap (buttonX, 515);
-        REQUIRE_FALSE (prefs->getBoolValue ("portraitFollow", true));
-        tap (32, 28);
-        advanceTo (columns + 1);
+        const auto lockX = static_cast<float> (width) - 125;
+        tap (lockX, 750);
+        REQUIRE (processor.getPlaybackPageLoop().stepCount == columns);
+        advanceTo (columns);
+        advanceTo (1);
         tap (80, 140);
         CHECK (controller.cell ({ 0, 0 }).enabled);
         CHECK (controller.cell ({ 0, columns }).enabled);
+        tap (lockX, 750);
+        REQUIRE (processor.getPlaybackPageLoop().stepCount == 0);
+        advanceTo (columns + 1);
+        tap (80, 140);
+        CHECK_FALSE (controller.cell ({ 0, columns }).enabled);
+        CHECK (controller.cell ({ 0, 0 }).enabled);
+    }
+    SECTION ("Overview loops only the visible tail and releases it on rotation")
+    {
+        controller.command ("source_steps", { 1, 11 }, "Length");
+        tap (360, 590);
+        tap (285, 750);
+        tap (175, 750);
+        const auto loop = processor.getPlaybackPageLoop();
+        REQUIRE (loop.firstStep == 8);
+        REQUIRE (loop.stepCount == 3);
+        processor.prepareToPlay (48000, 512);
+        processor.setStandaloneTempoBpm (120);
+        processor.setStandaloneTransportPlaying (true);
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::MidiBuffer midi;
+        std::bitset<3> heard;
+        for (int i = 0; i < 90; ++i)
+        {
+            midi.clear();
+            processor.processBlock (audio, midi);
+            const int step = processor.getCurrentStepForUi();
+            REQUIRE (step >= 9);
+            REQUIRE (step <= 11);
+            heard.set (static_cast<size_t> (step - 9));
+        }
+        CHECK (heard.all());
+        rotate (false);
+        CHECK (processor.getPlaybackPageLoop().stepCount == 0);
     }
     SECTION ("portrait humanize controls share values and undo with landscape")
     {
@@ -2058,6 +2132,23 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         tap (60, 200);
         CHECK (controller.cell ({ 1, 0 }).enabled);
     }
+    SECTION ("Overview track paging reveals the indicated bank in either track order")
+    {
+        const bool reverse = GENERATE (false, true);
+        host.layout.reverseTracks = reverse;
+        tap (360, 590);
+        tap (60, 750);
+        juce::Thread::sleep (260);
+        capture (reverse ? "portrait-upper-reversed" : "portrait-upper");
+        const auto last = controller.state.playback.channelCount - 1;
+        REQUIRE (last >= 8);
+        tap (85, reverse ? 140 : 690);
+        CHECK (controller.cell ({ last, 0 }).enabled);
+        tap (60, 750);
+        juce::Thread::sleep (260);
+        tap (85, reverse ? 690 : 140);
+        CHECK (controller.cell ({ 0, 0 }).enabled);
+    }
     SECTION ("mini grid scrolls in the landscape track direction without moving focus")
     {
         const bool reverse = GENERATE (false, true);
@@ -2072,7 +2163,13 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
             portrait->mouseDrag (event (190, to));
             portrait->mouseUp (event (190, to));
         };
-        swipe (start, end);
+        portrait->mouseDown (event (35, start));
+        const float partial = start + (reverse ? 12.0f : -12.0f);
+        portrait->mouseDrag (event (35, partial));
+        const auto during = portrait->createComponentSnapshot (portrait->getLocalBounds());
+        CHECK (original.getPixelAt (82, reverse ? 757 : 634) != during.getPixelAt (82, reverse ? 757 : 634));
+        portrait->mouseDrag (event (35, end));
+        portrait->mouseUp (event (35, end));
         const auto scrolled = portrait->createComponentSnapshot (portrait->getLocalBounds());
         const int row = reverse ? 761 : 628;
         CHECK (original.getPixelAt (82, row) != scrolled.getPixelAt (82, row));

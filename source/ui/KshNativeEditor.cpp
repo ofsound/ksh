@@ -1580,6 +1580,60 @@ namespace ksh::ui
         sync();
     }
 
+    void SettingsView::paintReflection (juce::Graphics& g)
+    {
+        const std::array colours { Palette::accentColour (false), Palette::white, Palette::accentColour (true) };
+        // Mirror the actual artwork once per palette. Each ripple samples a
+        // narrow strip of the letters so custom colours and spacing stay intact.
+        if (reflection.isNull() || colours != reflectedColours)
+        {
+            reflectedColours = colours;
+            reflection = juce::Image (juce::Image::ARGB, 576, 354, true);
+            juce::Graphics mirror (reflection);
+            mirror.addTransform (juce::AffineTransform::scale (2, -2).translated (0, 354));
+            AccentWordmark::paintBranding (mirror, { 0, 0, 288, 177 }, 1, false, true);
+        }
+        const int width = std::min (288, about.getWidth());
+        const int centre = about.getWidth() / 2;
+        const int surface = wordmark.getBottom() - 23;
+        const int depth = website.getY() - 88 - surface;
+        if (depth < 1 || width < 1) return;
+        juce::Graphics::ScopedSaveState state (g);
+        const auto horizon = [&] (int y, int half, float alpha)
+        {
+            juce::ColourGradient wash (colours[0].withAlpha (0.0f), static_cast<float> (centre - half), 0,
+                                       colours[2].withAlpha (0.0f), static_cast<float> (centre + half), 0, false);
+            wash.addColour (0.28, colours[0].withAlpha (alpha));
+            wash.addColour (0.50, colours[1].withAlpha (alpha * 0.65f));
+            wash.addColour (0.72, colours[2].withAlpha (alpha));
+            g.setGradientFill (wash);
+            g.fillRect (centre - half, y, 2 * half, 1);
+        };
+        horizon (surface - 4, std::min (centre, width * 2 / 3), 0.42f);
+        juce::Random water (4721);
+        for (int y = 0; y < depth;)
+        {
+            const float t = static_cast<float> (y) / static_cast<float> (depth);
+            const float fade = (1 - t) * (1 - t);
+            const int thickness = 1 + water.nextInt (2 + juce::roundToInt (3 * t));
+            const int drift = juce::roundToInt ((3 + 26 * t) * (std::sin (t * 42) * 0.52f + water.nextFloat() - 0.5f));
+            const int span = width + juce::roundToInt (t * 72);
+            const int sample = 70 + juce::roundToInt (174 * std::pow (t, 0.76f));
+            g.setOpacity ((0.27f + water.nextFloat() * 0.31f) * fade);
+            g.drawImage (reflection, centre - span / 2 + drift, surface + y, span, thickness,
+                         0, sample, reflection.getWidth(), thickness * 2);
+            horizon (surface + y, std::min (centre, width / 2 + water.nextInt (55)), fade * 0.13f);
+            for (int band = 0; band < 3; ++band)
+            {
+                const int x = centre + (band - 1) * width / 4 + drift + water.nextInt (80) - 40;
+                const int length = 3 + water.nextInt (32);
+                g.setColour (colours[static_cast<size_t> (band)].withAlpha ((0.08f + water.nextFloat() * 0.35f) * (1 - t)));
+                g.fillRect (x - length / 2, surface + y, length, 1);
+            }
+            y += thickness + 1 + water.nextInt (2);
+        }
+    }
+
     void NativeEditor::toggleStepPageLoop()
     {
         const int source = controller.source();
@@ -1724,7 +1778,7 @@ namespace ksh::ui
         const bool showPager = (!layout.compact || layout.phoneTrackControls) && layout.stepPageCount() > 1;
         if (!showPager)
             setStepPagerOpen (false);
-        if (loopedStepPages)
+        if (loopedStepPages && !portraitOwnsPageLoop)
         {
             if (!showPager || *loopedStepPages != std::pair { controller.source(), controller.state.documentEpoch })
             {
@@ -1733,7 +1787,7 @@ namespace ksh::ui
             }
             else
             {
-                controller.processor.setPlaybackPageLoop ({ static_cast<int16_t> (controller.source()), static_cast<uint8_t> (layout.firstStep),
+                controller.processor.setPlaybackPageLoop ({ static_cast<int8_t> (controller.source()), static_cast<uint8_t> (layout.firstStep),
                                                             static_cast<uint8_t> (layout.visibleSteps()) });
             }
         }

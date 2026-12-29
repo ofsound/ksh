@@ -117,6 +117,7 @@ namespace ksh::ui
         StepPager stepPager { controller };
         bool fullTabletPlugin = false, followStepPages = false;
         std::optional<std::pair<int, uint64_t>> loopedStepPages;
+        bool portraitOwnsPageLoop = false;
         int manualPlaybackPage = -1;
         void setStepPageRange (int firstPage, int pageSpan);
         void toggleStepFollow();

@@ -62,6 +62,64 @@ namespace ksh::ui
         }
     };
 
+    struct DecayWaveform
+    {
+        std::shared_ptr<const UserSample::Audio> userWaveform;
+        void setDecaySample (const TrackSound& sound, const UserSample& user)
+        {
+            userWaveform = user.matches (sound) ? user.audio : nullptr;
+            waveform = userWaveform ? userWaveform.get() : &SoundEngine::waveform (sound.factorySampleIndex());
+            sampleTune = juce::roundToInt (sound.precise (TrackSound::tune, sound.current().semitones) * 100) + sound.current().cents;
+        }
+
+        const SoundEngine::Waveform* waveform = nullptr;
+        int sampleTune = 0;
+        struct DecayPreview
+        {
+            const SoundEngine::Waveform* source;
+            int tune, decayTenths, slope, columns;
+            bool operator== (const DecayPreview&) const = default;
+        };
+        std::optional<DecayPreview> rendered;
+        std::vector<juce::Range<float>> peaks;
+
+        void paint (juce::Graphics& g, juce::Rectangle<float> plot, double amount, int effectType, juce::Colour accent)
+        {
+            if (waveform == nullptr || waveform->samples.empty()) return;
+            const int columns = std::max (1, juce::roundToInt (plot.getWidth() * 2));
+            const DecayPreview next { waveform, sampleTune, juce::roundToInt (amount * 10), effectType, columns };
+            if (rendered != next)
+            {
+                // Apply the playback ramp before finding extrema. A single gain
+                // per pixel would hide transients inside short decays.
+                const auto& data = waveform->samples;
+                const double step = amount >= 100 ? 0.0 : 1.0 / (waveform->sampleRate * SoundEngine::playbackSpeed (sampleTune * 0.01) * TrackSound::Patch::decaySeconds (amount));
+                peaks.assign (static_cast<size_t> (columns), juce::Range<float> {});
+                for (size_t i = 0; i < data.size(); ++i)
+                {
+                    const double remaining = 1.0 - static_cast<double> (i) * step;
+                    if (remaining <= 0) break;
+                    const float sample = data[i] * static_cast<float> (SoundEngine::decayGain (remaining, effectType));
+                    auto& peak = peaks[i * peaks.size() / data.size()];
+                    peak = peak.getUnionWith (sample);
+                }
+                rendered = next;
+            }
+
+            const float mid = plot.getCentreY(), amplitude = plot.getHeight() / 2;
+            const float width = plot.getWidth() / static_cast<float> (columns);
+            g.setColour (Palette::muted.withAlpha (0.28f));
+            g.drawLine (plot.getX(), mid, plot.getRight(), mid);
+            g.setColour (accent);
+            for (size_t i = 0; i < peaks.size(); ++i)
+            {
+                const auto peak = peaks[i];
+                if (peak.getLength() > 0)
+                    g.fillRect (plot.getX() + static_cast<float> (i) * width, mid - peak.getEnd() * amplitude, width, peak.getLength() * amplitude);
+            }
+        }
+    };
+
     class SoundDial final : public juce::Slider, private juce::Timer
     {
     public:
@@ -338,13 +396,7 @@ namespace ksh::ui
         bool previewActive() const { return pressed || wheelReadout.isTimerRunning(); }
         int releaseSlope = 0;
 
-        std::shared_ptr<const UserSample::Audio> userWaveform;
-        void setDecaySample (const TrackSound& sound, const UserSample& user)
-        {
-            userWaveform = user.matches (sound) ? user.audio : nullptr;
-            waveform = userWaveform ? userWaveform.get() : &SoundEngine::waveform (sound.factorySampleIndex());
-            sampleTune = juce::roundToInt (sound.precise (TrackSound::tune, sound.current().semitones) * 100) + sound.current().cents;
-        }
+        DecayWaveform decayWave;
 
         juce::Rectangle<float> artworkBounds() const
         {
@@ -460,7 +512,9 @@ namespace ksh::ui
             }
             if (control == TrackSound::decay)
             {
-                paintDecay (g, getValue());
+                const auto plot = decayBounds();
+                decayWave.paint (g, plot, getValue(), effectType, accent);
+                drawDragArrow (g, plot.getRight() - 4, plot.getBottom() - 7, pressed);
                 return;
             }
             if (sample)
@@ -575,55 +629,6 @@ namespace ksh::ui
             p.set (MelodicPatch::release, amount);
             const auto seconds = p.seconds (MelodicPatch::release);
             return seconds < 1 ? juce::String (seconds * 1000, 1) + " ms" : juce::String (seconds, 2) + " s";
-        }
-
-        const SoundEngine::Waveform* waveform = nullptr;
-        int sampleTune = 0;
-        struct DecayPreview
-        {
-            const SoundEngine::Waveform* source;
-            int tune, decayTenths, slope, columns;
-            bool operator== (const DecayPreview&) const = default;
-        };
-        std::optional<DecayPreview> rendered;
-        std::vector<juce::Range<float>> peaks;
-
-        void paintDecay (juce::Graphics& g, double amount)
-        {
-            if (waveform == nullptr || waveform->samples.empty()) return;
-            const auto plot = decayBounds();
-            const int columns = std::max (1, juce::roundToInt (plot.getWidth() * 2));
-            const DecayPreview next { waveform, sampleTune, juce::roundToInt (amount * 10), effectType, columns };
-            if (rendered != next)
-            {
-                // Apply the playback ramp before finding extrema. A single gain
-                // per pixel would hide transients inside short decays.
-                const auto& data = waveform->samples;
-                const double step = amount >= 100 ? 0.0 : 1.0 / (waveform->sampleRate * SoundEngine::playbackSpeed (sampleTune * 0.01) * TrackSound::Patch::decaySeconds (amount));
-                peaks.assign (static_cast<size_t> (columns), juce::Range<float> {});
-                for (size_t i = 0; i < data.size(); ++i)
-                {
-                    const double remaining = 1.0 - static_cast<double> (i) * step;
-                    if (remaining <= 0) break;
-                    const float sample = data[i] * static_cast<float> (SoundEngine::decayGain (remaining, effectType));
-                    auto& peak = peaks[i * peaks.size() / data.size()];
-                    peak = peak.getUnionWith (sample);
-                }
-                rendered = next;
-            }
-
-            const float mid = plot.getCentreY(), amplitude = plot.getHeight() / 2;
-            const float width = plot.getWidth() / static_cast<float> (columns);
-            g.setColour (Palette::muted.withAlpha (0.28f));
-            g.drawLine (plot.getX(), mid, plot.getRight(), mid);
-            g.setColour (accent);
-            for (size_t i = 0; i < peaks.size(); ++i)
-            {
-                const auto peak = peaks[i];
-                if (peak.getLength() > 0)
-                    g.fillRect (plot.getX() + static_cast<float> (i) * width, mid - peak.getEnd() * amplitude, width, peak.getLength() * amplitude);
-            }
-            drawDragArrow (g, plot.getRight() - 4, plot.getBottom() - 7, pressed);
         }
 
         bool pressed = false;
@@ -869,7 +874,7 @@ namespace ksh::ui
             dials[1].setColour (juce::PopupMenu::highlightedTextColourId, colour);
             dials[1].coarsePitch = sound.precise (TrackSound::tune, p.semitones);
             dials[1].finePitch = p.cents;
-            dials[2].setDecaySample (sound, userSample);
+            dials[2].decayWave.setDecaySample (sound, userSample);
             previousSample.accent = nextSample.accent = colour;
             previousSample.setEnabled (p.sampleIndex > 0);
             nextSample.setEnabled (p.sampleIndex < dials.front().getMaximum());

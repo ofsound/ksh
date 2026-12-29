@@ -1,5 +1,6 @@
 #pragma once
 #include "KshEditorController.h"
+#include "KshSoundControls.h"
 
 namespace ksh::ui
 {
@@ -35,7 +36,7 @@ private:
         step, presets, preset, beat, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
         sample, sound, synth, synthPower, factoryPreset, xy, scaleMenu, audition, note, kit,
         append, block, songPower, earlier, later, duration, remove, scroll,
-        project, linkSettings, quantize, length, swing, humanize, rate, values, follow
+        project, linkSettings, quantize, length, swing, humanize, rate, lock, kitMenu
     };
     struct Target
     {
@@ -62,7 +63,9 @@ private:
     EditorController& c;
     const PlaybackSnapshot& p;
     Page page = Page::grid;
-    bool attached = false, settings = false, overview = false, fixed = true, follow = false, values = false;
+    bool attached = false, settings = false, overview = false, fixed = true, overviewLocked = false;
+    int copyPattern = -1, replacePattern = -1;
+    DecayWaveform decayWave;
     int previewRows = 6;
     int track = 0, firstTrack = 0, firstPattern = 0, firstStep = 0, inspected = -1;
     int overviewColumns() const { return getWidth() >= 426 ? 8 : getWidth() >= 345 ? 6 : 5; }
@@ -79,15 +82,21 @@ private:
             return true;
         }
     };
-    Slide patternsSlide, tracksSlide;
+    Slide patternsSlide, tracksSlide, previewSlide;
+    float previewAtPress = 0;
+    void syncOverviewLoop();
     bool filterActive() const;
     int firstRow = 0, firstBlock = 0, block = 0;
+    int previousRow = 0;
+    double rowSlideStarted = 0;
     Rect songArea;
     int songRows = 1, lastSongBlock = -1, lastSongStep = -1;
     SongTimeline::Position songPosition() const;
     Song songAtPress;
     Point songPointer;
-    double nextSongScroll = 0;
+    double nextSongScroll = 0, liftStarted = 0, landingStarted = 0;
+    int landingBlock = -1;
+    Rect songGhost (Point) const;
     int songDestination (Point) const;
     int lastSongStart() const { return std::max (0, (p.song.count + 1) / 2 - songRows) * 2; }
     int lastSource = -2, lastStep = -1, lastTempo = 0;

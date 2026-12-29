@@ -223,7 +223,8 @@ namespace ksh::ui
                 if (paintDetails) paintDetails (g);
             }
 
-            juce::Rectangle<int> body() const { return getLocalBounds().reduced (22, 0).withTrimmedTop (60).withTrimmedBottom (12); }
+            static constexpr int header = 44, bottom = 6, padding = header + bottom;
+            juce::Rectangle<int> body() const { return getLocalBounds().reduced (22, 0).withTrimmedTop (header).withTrimmedBottom (bottom); }
             std::function<void (juce::Graphics&)> paintDetails;
         };
 
@@ -238,6 +239,10 @@ namespace ksh::ui
         std::optional<LinkControls::Status> displayedLink;
         juce::String linkStatus;
         juce::HyperlinkButton website { "ofsound.example", juce::URL ("https://ofsound.example") };
+
+        juce::Image reflection;
+        std::array<juce::Colour, 3> reflectedColours {};
+        void paintReflection (juce::Graphics& g);
 
     public:
         AccentWordmark wordmark;
@@ -286,9 +291,10 @@ namespace ksh::ui
             website.setTooltip ("Placeholder website");
             about.paintDetails = [this] (juce::Graphics& g)
             {
-                auto credits = about.getLocalBounds().withTop (wordmark.getBottom()).withBottom (website.getY()).toFloat();
+                paintReflection (g);
+                auto credits = about.getLocalBounds().withBottom (website.getY()).removeFromBottom (69).toFloat();
                 const auto build = juce::String (KSH_BUILD_NUMBER);
-                const auto version = "v" + juce::String (VERSION) + (build.isEmpty() ? "" : " (" + build + ")") + "  ·  " + __DATE__;
+                const auto version = "v" + juce::String (VERSION) + (build.isEmpty() ? "" : " (" + build + ")") + juce::String::fromUTF8 ("  ·  ") + __DATE__;
                 text (g, version, credits.removeFromTop (23), 16, Palette::muted, true);
                 text (g, juce::String::fromUTF8 ("© 2026 ofsound"), credits.removeFromTop (23), 16, Palette::text, true);
                 text (g, "Built with JUCE and Ableton Link", credits, 15, Palette::muted);
@@ -343,11 +349,13 @@ namespace ksh::ui
             offset.setTooltip ("Drag to adjust or double-click to type");
             recording.paintDetails = [this] (juce::Graphics& g)
             {
-                auto body = recording.body();
-                const int h = body.getHeight() / 4;
-                text (g, "Quantize", body.removeFromTop (h).withTrimmedTop (std::max (0, h - 32)).toFloat(), 20, Palette::text, true, juce::Justification::centredLeft);
-                body.removeFromTop (h);
-                text (g, "Offset", body.removeFromTop (h).withTrimmedTop (std::max (0, h - 32)).toFloat(), 20, Palette::text, true, juce::Justification::centredLeft);
+                const auto caption = [this, &g] (const char* label, int top)
+                {
+                    const auto bounds = recording.body().withY (top - 32).withHeight (32);
+                    text (g, label, bounds.toFloat(), 20, Palette::text, true, juce::Justification::centredLeft);
+                };
+                caption ("Quantize", quantize.getY());
+                caption ("Offset", offset.getY());
             };
         }
 
@@ -438,25 +446,30 @@ namespace ksh::ui
             devices.setVisible (routing || link.isVisible() || midi.isVisible() || audio.isVisible() || melodic.isVisible());
             const bool sidebar = window.isVisible() || devices.isVisible();
             const int columns = sidebar ? 3 : 2;
-            constexpr int gap = 20;
+            constexpr int gap = 28, outer = 36, verticalInset = 24;
             const bool withLink = routing && linkPanel.isVisible();
-            const int lines = withLink ? 10 : 9;
-            const int overhead = withLink ? 72 + 2 * 54 + 10 : 2 * 72 + gap;
-            const int unit = juce::jlimit (Layout::touchTarget, 84, (viewport.getHeight() - overhead) / lines);
-            const int height = overhead + lines * unit;
+            // Window, two destinations, Thru, audio settings and Link need nine full touch rows.
+            const int sections = withLink ? 3 : 2;
+            const int overhead = sections * Section::padding + (sections - 1) * gap;
+            const int unit = juce::jlimit (Layout::touchTarget, 74, (viewport.getHeight() - 2 * verticalInset - overhead) / 9);
+            const int height = overhead + 9 * unit;
             const int width = viewport.getWidth() - (height > viewport.getHeight() ? viewport.getScrollBarThickness() : 0);
             content.setSize (width, juce::jmax (height, viewport.getHeight()));
             const int top = (content.getHeight() - height) / 2;
-            const int w = juce::jmin (500, (width - gap * (columns + 1)) / columns);
-            const int leftEdge = (width - columns * w - (columns - 1) * gap) / 2;
-            const int appearanceHeight = 72 + (4 + tips.isVisible()) * unit;
+            const int w = juce::jmin (500, (width - 2 * outer - gap * (columns - 1)) / columns);
+            const int middleWidth = w - w / 14;
+            const int leftEdge = (width - middleWidth - (columns - 1) * (w + gap)) / 2;
+            const int appearanceHeight = Section::padding + (4 + tips.isVisible()) * unit;
             about.setBounds (leftEdge, top, w, height);
-            auto middle = about.getBounds().translated (w + gap, 0);
+            auto middle = about.getBounds().withX (about.getRight() + gap).withWidth (middleWidth);
             appearance.setBounds (middle.removeFromTop (appearanceHeight));
             recording.setBounds (middle.withTrimmedTop (gap));
-            auto column = about.getBounds().translated (2 * (w + gap), 0);
+            auto column = about.getBounds().withX (middle.getRight() + gap);
             if (window.isVisible())
-                window.setBounds (column.removeFromTop (72 + 3 * unit));
+            {
+                window.setBounds (column.removeFromTop (Section::padding + 3 * unit));
+                column.removeFromTop (gap);
+            }
             if (!routing)
                 devices.setBounds (column);
             const auto stack = [this, unit] (Section& section)
@@ -474,8 +487,8 @@ namespace ksh::ui
             };
             website.setColour (juce::HyperlinkButton::textColourId, Palette::accent);
             website.setBounds (about.getLocalBounds().withSizeKeepingCentre (156, Layout::touchTarget)
-                                   .withY (about.getHeight() / 2 + 80));
-            wordmark.setBounds (about.getLocalBounds().withHeight (177).withBottomY (website.getY() - 69));
+                                   .withY (about.getHeight() * 7 / 10 + 60));
+            wordmark.setBounds (about.getLocalBounds().withHeight (177).withY (about.getHeight() / 4 - 51));
             const auto area = wordmark.getLocalBounds().toFloat();
             wordmark.setArtworkBounds (area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 288.0f), area.getHeight()));
             stack (window);
@@ -488,14 +501,14 @@ namespace ksh::ui
                 // Extra destinations scroll inside the list, leaving Thru in reach.
                 if (linkPanel.isVisible())
                 {
-                    linkPanel.setBounds (column.removeFromBottom (54 + 2 * unit));
+                    linkPanel.setBounds (column.removeFromBottom (Section::padding + 2 * unit));
                     column.removeFromBottom (gap);
-                    auto rowsArea = linkPanel.getLocalBounds().reduced (14, 0).withTrimmedTop (54);
+                    auto rowsArea = linkPanel.body().expanded (8, 0);
                     linkEnabled.setBounds (rowsArea.removeFromTop (unit));
                     startStop.setBounds (rowsArea);
                 }
                 devices.setBounds (column);
-                auto body = devices.getLocalBounds().reduced (14, 0).withTrimmedTop (54);
+                auto body = devices.body().expanded (8, 0);
                 ports.setBounds (body.removeFromTop (2 * unit));
                 midiThru.setBounds (body.removeFromTop (unit));
                 auto actions = body.withSizeKeepingCentre (body.getWidth() - 16, Layout::touchTarget);
@@ -512,10 +525,9 @@ namespace ksh::ui
                 audio.setBounds (actions);
             }
             auto body = recording.body();
-            const int recordingLine = body.getHeight() / 4;
-            body.removeFromTop (recordingLine);
-            quantize.setBounds (body.removeFromTop (recordingLine).withHeight (Layout::touchTarget));
-            body.removeFromTop (recordingLine);
+            body.removeFromTop (38);
+            quantize.setBounds (body.removeFromTop (Layout::touchTarget));
+            body.removeFromTop (20 + 32); // Gap and Offset caption.
             body = body.withHeight (Layout::touchTarget);
             earlier.setBounds (body.removeFromLeft (Layout::touchTarget));
             later.setBounds (body.removeFromRight (Layout::touchTarget));

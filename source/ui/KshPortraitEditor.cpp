@@ -14,6 +14,7 @@ namespace
         return { r.getX() + w * static_cast<float> (column), r.getY() + h * static_cast<float> (row), w, h };
     }
     constexpr int holdMs = 370;
+    constexpr double rowSlideMs = 240;
     double now() { return juce::Time::getMillisecondCounterHiRes(); }
     constexpr std::array rates { "4n", "4nt", "8n", "8nt", "16n", "16nt", "32n", "32nt" };
     constexpr std::array durations { 1, 2, 4, 8, 16 };
@@ -86,8 +87,6 @@ PortraitEditor::PortraitEditor (NativeEditor& editor) : host (editor), c (editor
     setOpaque (true);
     setComponentID ("portrait");
     auto& prefs = host.samplePreferences();
-    follow = prefs.getBoolValue ("portraitFollow", false);
-    values = prefs.getBoolValue ("portraitValues", false);
     fixed = prefs.getBoolValue ("portraitFixed", true);
 }
 
@@ -108,6 +107,7 @@ void PortraitEditor::activate()
         c.copySource = -1;
         c.poll();
         attached = true;
+        host.portraitOwnsPageLoop = true;
         setLookAndFeel (&host.getLookAndFeel());
         host.projectBrowser.portraitPhone = true;
         addChildComponent (host.projectBrowser);
@@ -132,7 +132,11 @@ void PortraitEditor::deactivate()
     if (!attached) return;
     stopTimer();
     cancelTouch();
+    copyPattern = replacePattern = -1;
     attached = false;
+    overviewLocked = false;
+    c.processor.setPlaybackPageLoop ({});
+    host.portraitOwnsPageLoop = false;
     host.projectBrowser.portraitPhone = false;
     host.addChildComponent (host.projectBrowser);
     host.addChildComponent (host.discardChanges);
@@ -154,6 +158,7 @@ void PortraitEditor::resized()
     host.projectBrowser.setBounds (getLocalBounds());
     host.projectBrowser.setTrackArea (getLocalBounds(), true);
     host.discardChanges.setBounds (getLocalBounds());
+    syncOverviewLoop();
 }
 
 int PortraitEditor::length() const
@@ -172,6 +177,17 @@ void PortraitEditor::selectTrack (int index)
     inspected = -1;
 }
 
+void PortraitEditor::syncOverviewLoop()
+{
+    if (!attached) return;
+    if (!overview || page != Page::grid || length() <= 0) overviewLocked = false;
+    PlaybackPageLoop loop;
+    if (overviewLocked && overviewStart < length())
+        loop = { static_cast<int8_t> (c.source()), static_cast<uint8_t> (overviewStart),
+                 static_cast<uint8_t> (std::min (overviewColumns(), length() - overviewStart)), true };
+    if (c.processor.getPlaybackPageLoop() != loop) c.processor.setPlaybackPageLoop (loop);
+}
+
 void PortraitEditor::reconcile()
 {
     const bool replaced = epoch != c.state.documentEpoch;
@@ -181,7 +197,9 @@ void PortraitEditor::reconcile()
         selectTrack (0);
         firstRow = firstBlock = block = firstTrack = miniStart = 0;
         flashes.fill (0);
-        settings = overview = false;
+        landingBlock = -1;
+        settings = overview = overviewLocked = false;
+        copyPattern = replacePattern = -1;
         page = Page::grid;
     }
     if (replaced || lastSource != c.source())
@@ -203,6 +221,7 @@ void PortraitEditor::reconcile()
     block = juce::jlimit (0, std::max (0, p.song.count - 1), block);
     firstBlock = juce::jlimit (0, std::max (0, p.song.count - 1), firstBlock);
     firstRow = juce::jlimit (0, std::max (0, p.channelCount - 1), firstRow);
+    syncOverviewLoop();
 }
 
 void PortraitEditor::timerCallback()
@@ -222,13 +241,16 @@ void PortraitEditor::timerCallback()
     if (lastSongBlock != position.block || lastSongStep != position.step)
     {
         dirty = true;
-        if (follow && page == Page::song && !settings && !touch && position.block >= 0 && lastSongBlock != position.block
+        if (page == Page::song && !settings && !touch && position.block >= 0 && lastSongBlock != position.block
             && (position.block < firstBlock || position.block >= firstBlock + 2 * songRows))
             firstBlock = std::min (lastSongStart(), position.block / (2 * songRows) * (2 * songRows));
         lastSongBlock = position.block;
         lastSongStep = position.step;
     }
-    if (touch && touch->target.action == Action::block && touch->dragged && songArea.contains (songPointer))
+    const bool movingBlock = touch && touch->target.action == Action::block && touch->dragged;
+    if (movingBlock && now() - liftStarted < 150) dirty = true;
+    if (!movingBlock || !songArea.contains (songPointer)) nextSongScroll = 0;
+    else
     {
         const int direction = songPointer.y < songArea.getY() + 24 ? -1 : songPointer.y > songArea.getBottom() - 24 ? 1 : 0;
         if (!direction) nextSongScroll = 0;
@@ -240,8 +262,19 @@ void PortraitEditor::timerCallback()
             dirty = true;
         }
     }
+    if (landingBlock >= 0)
+    {
+        if (now() - landingStarted >= 150 || landingBlock >= p.song.count) landingBlock = -1;
+        dirty = true;
+    }
+    if (rowSlideStarted > 0)
+    {
+        if (!overview || now() - rowSlideStarted >= rowSlideMs) rowSlideStarted = 0;
+        dirty = true;
+    }
     if (patternsSlide.advance (firstPattern)) dirty = true;
     if (tracksSlide.advance (firstTrack)) dirty = true;
+    if ((!touch || touch->target.action != Action::preview) && previewSlide.advance (miniStart)) dirty = true;
     if (filterActive()) dirty = true;
     lastStep = c.playingStep;
     lastTempo = tempo;
@@ -249,15 +282,13 @@ void PortraitEditor::timerCallback()
     lastRecording = recording;
     capturing = jam;
     revision = c.state.revision;
-    if (follow && !touch && inspected < 0 && playing && lastStep > 0 && lastStep <= length())
+    if (page == Page::grid && overview && !overviewLocked && !settings && !touch && playing && lastStep > 0 && lastStep <= length())
     {
-        const int columns = overview ? overviewColumns() : 16;
-        auto& start = overview ? overviewStart : firstStep;
+        const int columns = overviewColumns();
         const int next = (lastStep - 1) / columns * columns;
-        // A held edit can end between ticks without the playhead moving.
-        if (start != next)
+        if (overviewStart != next)
         {
-            start = next;
+            overviewStart = next;
             dirty = true;
         }
     }
@@ -278,6 +309,7 @@ void PortraitEditor::timerCallback()
     if (touch && !touch->dragged && now() - touch->started >= holdMs && hold (touch->target))
     {
         touch.reset();
+        syncOverviewLoop();
         dirty = true;
     }
     if (dirty) repaint();
@@ -287,9 +319,17 @@ void PortraitEditor::timerCallback()
 
 bool PortraitEditor::hold (Target t)
 {
-    if (t.action == Action::track && page == Page::grid && !overview && t.index < p.channelCount)
+    if (t.action == Action::pattern)
+    {
+        copyPattern = copyPattern == t.index ? -1 : t.index;
+        replacePattern = -1;
+        return true;
+    }
+    if (((t.action == Action::track && page == Page::grid && !overview)
+         || (t.action == Action::pad && page == Page::play && !host.jamTarget)) && t.index < p.channelCount)
     {
         selectTrack (t.index);
+        copyPattern = replacePattern = -1;
         presetsOpen = false;
         page = Page::sounds;
         return true;
@@ -369,9 +409,10 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
         for (float dy : { -5.0f, 0.0f, 5.0f })
             graphics->fillRoundedRectangle (menu.getCentreX() - 8, menu.getCentreY() + dy - 1, 16, 2, 1);
     }
+    const float buttonWidth = juce::jlimit (42.0f, 60.0f, std::floor ((header.getWidth() - 58) / 4));
     for (bool redo : { false, true })
     {
-        const auto r = header.removeFromLeft (getWidth() < 360 ? 42 : 48);
+        const auto r = header.removeFromLeft (buttonWidth);
         const bool enabled = redo ? c.canRedo() : c.canUndo();
         v.button (r, enabled ? Target { redo ? Action::redo : Action::undo } : Target {}, "");
         if (graphics)
@@ -381,7 +422,7 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
                                   juce::AffineTransform::translation (r.getCentreX() - 12, r.getCentreY() - 12));
         }
     }
-    const auto transport = header.removeFromRight (60);
+    const auto transport = header.removeFromRight (buttonWidth);
     v.hit (transport, { Action::transport });
     v.fill (transport.reduced (3), jam ? P::recording : P::accent);
     if (jam) v.label (transport, "End");
@@ -394,7 +435,7 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
         graphics->setColour (P::accent.contrasting());
         graphics->fillPath (triangle);
     }
-    const auto rec = header.removeFromRight (46);
+    const auto rec = header.removeFromRight (transport.getWidth());
     v.hit (rec, { Action::record });
     v.fill (rec.reduced (3), c.processor.isPatternRecordingEnabled() ? P::recording : P::surface);
     v.fill (rec.withSizeKeepingCentre (18, 18), c.processor.isPatternRecordingEnabled() ? P::white : P::recording, 9);
@@ -430,7 +471,13 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
             const auto r = bounds.withWidth (width).translated ((static_cast<float> (index) - position) * width, 0);
             if (isPattern)
             {
-                v.button (r, { Action::pattern, index }, String (index + 1), c.source() == index);
+                const bool armed = copyPattern == index;
+                const bool confirm = replacePattern == index;
+                v.button (r, { Action::pattern, index }, confirm ? "Replace?" : armed ? "P" + String (index + 1) : String (index + 1),
+                          copyPattern >= 0 ? armed : c.source() == index);
+                if (armed || confirm) v.ring (r.reduced (2), confirm ? P::recording : P::white);
+                if (copyPattern >= 0 && !armed && !confirm && !patternOccupied (p, static_cast<size_t> (index)))
+                    v.label (r.withHeight (14).withY (r.getBottom() - 17), "+", 13, P::accent);
                 if (index == playingPattern)
                     v.fill (r.withSizeKeepingCentre (24, 3).withY (r.getBottom() - 10), P::white, 1.5f);
                 else if (graphics && c.source() != index && patternOccupied (p, static_cast<size_t> (index)))
@@ -438,9 +485,11 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
             }
             else
             {
-                v.button (r, { Action::track, index }, name (index), track == index, colour (index));
+                const auto& ch = p.channels[static_cast<size_t> (index)];
+                const auto ink = page == Page::sounds && !ch.sound.enabled && !ch.controller ? P::accent : colour (index);
+                v.button (r, { Action::track, index }, name (index), track == index, ink);
                 if (track != index)
-                    v.fill (r.withSizeKeepingCentre (20, 3).withY (r.getBottom() - 9), colour (index), 1);
+                    v.fill (r.withSizeKeepingCentre (20, 3).withY (r.getBottom() - 9), ink, 1);
             }
         }
         if (graphics) graphics->restoreState();
@@ -474,13 +523,44 @@ void PortraitEditor::grid (Canvas& v, Rect area)
         const int columns = overviewColumns();
         const int rows = std::min (p.channelCount, juce::jlimit (1, 8, static_cast<int> (area.getHeight() / 44)));
         const int start = overviewStart;
-        v.button (tile (controls, 0, 3), { Action::rowBank, rows }, "Tracks");
-        v.button (tile (controls, 1, 3), { Action::page, -columns }, "Back");
-        v.button (tile (controls, 2, 3), { Action::page, columns }, "Next");
-        for (int j = 0; j < rows && j + firstRow < p.channelCount; ++j)
+        const int lastRow = p.channelCount - rows;
+        firstRow = std::min (firstRow, lastRow);
+        const int next = firstRow == lastRow ? 0 : std::min (lastRow, firstRow + rows);
+        auto bank = tile (controls, 0, 3);
+        v.button (bank, lastRow > 0 ? Target { Action::rowBank, next } : Target {}, "");
+        bank.reduce (6, 4);
+        if (lastRow > 0)
         {
-            const int ch = j + firstRow;
-            auto row = tile (area, 0, 1, host.layout.reverseTracks ? rows - 1 - j : j, rows);
+            const auto centre = bank.removeFromLeft (18).getCentre();
+            const float dy = ((next > firstRow) != host.layout.reverseTracks) ? 6.0f : -6.0f;
+            if (v.g)
+            {
+                v.g->setColour (P::accent);
+                v.g->drawArrow ({ centre.translated (0, -dy), centre.translated (0, dy) }, 2, 10, 6);
+            }
+        }
+        const auto range = String (next + 1) + String::fromUTF8 ("–") + String (next + rows);
+        v.label (bank, (bank.getWidth() >= 78 ? "Tracks " : "T") + range, 14, lastRow > 0 ? P::text : P::muted);
+        v.button (tile (controls, 1, 3), { Action::page, columns }, String (start + 1) + String::fromUTF8 ("–") + String (std::min (start + columns, count)));
+        v.button (tile (controls, 2, 3), { Action::lock }, overviewLocked ? "Unlock" : "Lock", overviewLocked);
+        if (!v.g && !area.contains (v.point)) return;
+        const float progress = rowSlideStarted > 0 ? std::clamp (static_cast<float> ((now() - rowSlideStarted) / rowSlideMs), 0.0f, 1.0f) : 1.0f;
+        const float eased = progress * progress * (3 - 2 * progress);
+        const float offset = std::lerp (static_cast<float> (previousRow), static_cast<float> (firstRow), eased);
+        // Moving cells must not turn a second tap into an edit on another track.
+        if (!v.g && progress < 1) return;
+        std::optional<juce::Graphics::ScopedSaveState> clip;
+        if (v.g)
+        {
+            clip.emplace (*v.g);
+            v.g->reduceClipRegion (area.toNearestInt());
+        }
+        const float height = area.getHeight() / static_cast<float> (std::max (1, rows));
+        for (int ch = static_cast<int> (offset); ch < std::min (p.channelCount, static_cast<int> (offset) + rows + 1); ++ch)
+        {
+            const float relative = static_cast<float> (ch) - offset;
+            const float top = host.layout.reverseTracks ? static_cast<float> (rows - 1) - relative : relative;
+            auto row = area.withHeight (height).translated (0, top * height);
             v.button (row.removeFromLeft (54), { Action::track, ch }, name (ch), ch == track, colour (ch));
             for (int i = 0; i < columns && start + i < count; ++i)
             {
@@ -528,7 +608,7 @@ void PortraitEditor::grid (Canvas& v, Rect area)
                 const int level = cell.roll > 1 ? splitValue (cell, part, cc) : value;
                 v.fill (bar.removeFromBottom (std::max (3.0f, bar.getHeight() * static_cast<float> (level) / 127)), ink, 4);
             }
-            if (values || selected)
+            if (selected)
             {
                 auto tag = body.withSizeKeepingCentre (34, 20);
                 v.fill (tag, P::app.withAlpha (0.82f), 6);
@@ -598,16 +678,24 @@ void PortraitEditor::grid (Canvas& v, Rect area)
     const auto mix = c.trackMix();
     v.button (bar.removeFromLeft (58), { Action::mute }, "Mute", mix.muted[static_cast<size_t> (track)], ink);
     v.button (bar.removeFromLeft (56), { Action::solo }, "Solo", mix.solo[static_cast<size_t> (track)], ink);
-    v.hit (area, { Action::preview, 0, juce::roundToInt (area.getHeight()) });
+    v.hit (area, { .action = Action::preview, .stepBounds = area.reduced (8, 5) });
     v.fill (area.reduced (3), P::shell);
     const float cellWidth = std::max (1.0f, (area.getWidth() - 68) / static_cast<float> (count));
     previewRows = std::min (p.channelCount, juce::jlimit (5, 10, juce::roundToInt ((area.getHeight() - 10) / cellWidth)));
     const int rows = previewRows;
-    const int start = miniStart = std::min (miniStart, p.channelCount - rows);
-    for (int j = 0; j < rows; ++j)
+    miniStart = std::min (miniStart, p.channelCount - rows);
+    if (!v.g || rows <= 0) return;
+    const auto viewport = area.reduced (8, 5);
+    juce::Graphics::ScopedSaveState clip (*v.g);
+    v.g->reduceClipRegion (viewport.toNearestInt());
+    const float offset = juce::jlimit (0.0f, static_cast<float> (p.channelCount - rows), previewSlide.position);
+    const float height = viewport.getHeight() / static_cast<float> (rows);
+    const int start = static_cast<int> (offset);
+    for (int ch = start; ch < std::min (p.channelCount, start + rows + 1); ++ch)
     {
-        const int ch = start + j;
-        auto row = tile (area.reduced (8, 5), 0, 1, host.layout.reverseTracks ? rows - 1 - j : j, rows);
+        const float relative = static_cast<float> (ch) - offset;
+        const float top = host.layout.reverseTracks ? static_cast<float> (rows - 1) - relative : relative;
+        auto row = viewport.withHeight (height).translated (0, top * height);
         v.label (row.removeFromLeft (52), name (ch), 13, ch == track ? ink : P::muted);
         for (int i = 0; i < count; ++i)
         {
@@ -711,7 +799,7 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
 {
     const auto& ch = p.channels[static_cast<size_t> (track)];
     const auto& sound = ch.sound;
-    const auto ink = colour (track);
+    const auto ink = sound.enabled || ch.controller ? colour (track) : P::accent;
     const auto header = getLocalBounds().toFloat().withHeight (area.getY());
     String activeTitle, activeValue;
     const auto dial = [&] (Rect r, Target t, const String& title, const String& value)
@@ -725,7 +813,7 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
         }
     };
     auto controls = area.removeFromTop (54);
-    v.button (controls.removeFromRight (92), { Action::audition }, "Preview", true, ink);
+    v.button (controls.removeFromRight (92), { Action::audition }, "Test", true, ink);
     if (ch.controller)
     {
         v.label (area, "Rotate for MIDI CC routing", 18);
@@ -734,9 +822,13 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
     if (sound.enabled)
     {
         v.button (controls, { Action::sample }, ch.userSample.matches (sound) ? String (ch.userSample.name) : "Browse samples");
-        const auto kits = area.removeFromBottom (50);
-        for (int i = 0; i < TrackSound::kitCount; ++i)
-            v.button (tile (kits, i, TrackSound::kitCount), { Action::kit, i }, "Kit " + String (i + 1));
+        auto kits = area.removeFromBottom (50);
+        const auto first = std::find_if (p.channels.begin(), p.channels.begin() + p.channelCount,
+                                         [] (const auto& channel) { return channel.sound.enabled; });
+        const int kit = static_cast<int> (first->sound.factorySampleIndex()) / TrackSound::kitSize;
+        v.button (kits.removeFromLeft (60), kit > 0 ? Target { Action::kit, kit - 1 } : Target {}, String::fromUTF8 ("−"));
+        v.button (kits.removeFromRight (60), kit + 1 < TrackSound::kitCount ? Target { Action::kit, kit + 1 } : Target {}, "+");
+        v.button (kits, { Action::kitMenu, kit }, "Kit " + String (kit + 1) + String::fromUTF8 ("  ▾"));
         const auto& patch = sound.current();
         const std::array data { patch.sampleIndex, patch.semitones, patch.decayAmount, patch.tone, patch.saturation,
             sound.room, sound.echo, sound.balance, sound.level, patch.filterEnvelope, sound.sync, juce::roundToInt (sound.resonancePercent()) };
@@ -776,14 +868,7 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
         if (v.g)
         {
             const auto& patch = p.melodic.patch;
-            const auto point = xy.getRelativePoint (0.01f * static_cast<float> (patch.values[MelodicPatch::tilt]),
-                                                      1.0f - 0.01f * static_cast<float> (patch.values[MelodicPatch::focus]));
-            v.g->setColour (ink.withAlpha (0.38f));
-            v.g->drawLine (point.x, xy.getY(), point.x, xy.getBottom());
-            v.g->drawLine (xy.getX(), point.y, xy.getRight(), point.y);
-            v.label (xy.withHeight (22), "XY", 13, P::muted);
-            v.g->setColour (ink);
-            v.g->fillEllipse (point.x - 5, point.y - 5, 10, 10);
+            MelodicView::paintSpectrum (*v.g, xy, patch, true);
             const int stage = touch && touch->target.action == Action::synth ? touch->target.index : -1;
             auto env = display.reduced (8);
             auto wave = env.removeFromTop (env.getHeight() * 0.35f);
@@ -812,12 +897,18 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
         const auto plot = readout.removeFromRight (readout.getWidth() * 0.61f);
         host.controlPreview.paintPortraitFilter (*v.g, plot, static_cast<size_t> (row), ink);
     }
+    else if (touch && touch->target.action == Action::sound && touch->target.index == TrackSound::decay)
+    {
+        const auto plot = readout.removeFromRight (readout.getWidth() * 0.65f);
+        decayWave.setDecaySample (sound, ch.userSample);
+        decayWave.paint (*v.g, plot, sound.precise (TrackSound::decay, sound.current().decayAmount), sound.slope, ink);
+    }
     ControlPreview::paintDialValue (*v.g, readout.withSizeKeepingCentre (readout.getWidth(), 76), activeTitle, activeValue, ink);
 }
 
 SongTimeline::Position PortraitEditor::songPosition() const
 {
-    if (p.song.enabled && c.playingStep > 0) return p.timeline.at (p.song, c.playingGlobalStep);
+    if (!overviewLocked && p.song.enabled && c.playingStep > 0) return p.timeline.at (p.song, c.playingGlobalStep);
     return { -1, -1, 0, 0 };
 }
 
@@ -826,6 +917,13 @@ int PortraitEditor::songDestination (Point point) const
     if (!songArea.contains (point) || !p.song.count) return -1;
     const auto row = static_cast<int> ((point.y - songArea.getY()) * static_cast<float> (songRows) / songArea.getHeight());
     return std::min (p.song.count - 1, firstBlock + row * 2 + (point.x >= songArea.getCentreX() ? 1 : 0));
+}
+
+PortraitEditor::Rect PortraitEditor::songGhost (Point pointer) const
+{
+    const auto slot = tile (songArea, 0, 2, 0, songRows);
+    const auto x = juce::jlimit (slot.getCentreX(), songArea.getRight() - slot.getWidth() / 2, pointer.x);
+    return slot.withCentre ({ x, pointer.y - slot.getHeight() / 2 - 32 });
 }
 
 void PortraitEditor::song (Canvas& v, Rect area)
@@ -854,38 +952,36 @@ void PortraitEditor::song (Canvas& v, Rect area)
     {
         const int end = std::min (firstBlock + pageSize, song.count);
         v.button (tile (pages, 0, 3), { firstBlock > 0 ? Action::scroll : Action::none, -pageSize }, "Previous");
-        v.label (tile (pages, 1, 3), String (firstBlock + 1) + "–" + String (end) + " of " + String (song.count), 14, P::muted);
+        v.label (tile (pages, 1, 3), String (firstBlock + 1) + String::fromUTF8 ("–") + String (end) + " of " + String (song.count), 14, P::muted);
         v.button (tile (pages, 2, 3), { end < song.count ? Action::scroll : Action::none, pageSize }, "Next");
     }
     const int from = touch && touch->target.action == Action::block && touch->dragged ? touch->target.index : -1;
     const int to = from >= 0 ? songDestination (songPointer) : -1;
     const auto position = songPosition();
-    for (int i = 0; i < pageSize && firstBlock + i < song.count; ++i)
+    const auto slot = [&] (int index)
     {
-        const int index = firstBlock + i;
-        // Preview the insertion without touching playback or undo until release.
-        int original = index;
-        if (to >= 0)
-        {
-            if (index == to) original = from;
-            else if (from <= index && index < to) ++original;
-            else if (to < index && index <= from) --original;
-        }
-        const auto& item = song.blocks[static_cast<size_t> (original)];
-        auto r = tile (area, i % 2, 2, i / 2, songRows);
-        v.hit (r, { Action::block, index });
-        const bool selected = index == (to >= 0 ? to : block);
-        const bool playing = original == position.block;
+        const int i = index - firstBlock;
+        return tile (area, i % 2, 2, i / 2, songRows);
+    };
+    // Keep the underlying blocks stationary so the insertion edge never
+    // changes sides under a stationary finger.
+    const auto card = [&] (Rect r, int index, bool floating)
+    {
+        const auto& item = song.blocks[static_cast<size_t> (index)];
+        const bool selected = !floating && from < 0 && index == block;
+        const bool playing = index == position.block;
         const auto box = r.reduced (3);
-        v.fill (box, playing ? P::surface.interpolatedWith (P::accent, 0.38f)
-                             : index == to ? P::surface.interpolatedWith (P::accent, 0.25f) : selected ? P::raised : P::surface);
-        if (selected || playing) v.ring (box, index == to || playing ? P::white : P::accent);
+        if (floating)
+            juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 10, { 0, 4 }).drawForRectangle (*v.g, box.toNearestInt());
+        v.fill (box, floating ? P::raised.interpolatedWith (P::accent, 0.23f)
+                             : playing ? P::surface.interpolatedWith (P::accent, 0.38f)
+                             : selected ? P::raised : P::surface);
+        if (floating || selected || playing) v.ring (box, playing && !floating ? P::white : P::accent);
         if (playing)
         {
             const float progress = static_cast<float> (position.step + 1) / static_cast<float> (position.step + position.remaining);
             v.fill (box.withTrimmedLeft (6).withWidth ((box.getWidth() - 12) * progress).withHeight (3).withY (box.getBottom() - 5), P::white, 1.5f);
         }
-        if (!v.g) continue;
         r = r.reduced (10, 7);
         auto heading = r.removeFromTop (22);
         const auto grip = heading.removeFromRight (19).withSizeKeepingCentre (12, 1.5f);
@@ -893,7 +989,7 @@ void PortraitEditor::song (Canvas& v, Rect area)
             v.fill (grip.translated (0, static_cast<float> (line * 4)), P::muted, 0.75f);
         v.label (heading.removeFromLeft (27), String (index + 1), 13, playing ? P::white : P::muted);
         const auto duration = String (item.quarters * 0.25, item.quarters % 4 == 0 ? 0 : item.quarters % 2 == 0 ? 1 : 2);
-        v.label (heading.removeFromRight (42), duration + "×", 14, P::muted);
+        v.label (heading.removeFromRight (42), duration + String::fromUTF8 ("×"), 14, P::muted);
         v.label (heading, (heading.getWidth() < 67 ? "P" : "Pattern ") + String (item.source + 1), 15);
         r = r.reduced (1, 2);
         v.fill (r, P::shell, 3);
@@ -903,6 +999,44 @@ void PortraitEditor::song (Canvas& v, Rect area)
             for (int s = 0; s < steps; ++s)
                 if (p.sources[source][static_cast<size_t> (ch)][static_cast<size_t> (s)].enabled)
                     v.fill (tile (r, s, steps, host.layout.reverseTracks ? p.channelCount - 1 - ch : ch, p.channelCount), colour (ch), 0);
+    };
+    for (int index = firstBlock; index < std::min (firstBlock + pageSize, song.count); ++index)
+    {
+        const auto r = slot (index);
+        v.hit (r, { Action::block, index });
+        if (!v.g) continue;
+        card (r, index, false);
+        if (index == from || index == landingBlock)
+            v.fill (r.reduced (2), P::app.withAlpha (0.72f));
+    }
+    if (!v.g) return;
+    const auto ease = [] (double started)
+    {
+        const float remaining = 1 - juce::jlimit (0.0f, 1.0f, static_cast<float> ((now() - started) / 150.0));
+        return remaining * remaining * remaining;
+    };
+    if (from >= 0)
+    {
+        if (to >= 0 && to != from)
+        {
+            const auto target = slot (to);
+            const float edge = to < from ? target.getX() : target.getRight();
+            v.fill (target.reduced (3), P::accent.withAlpha (0.14f));
+            v.fill ({ edge - 2, target.getY() + 5, 4, target.getHeight() - 10 }, P::accent, 2);
+            for (float y : { target.getY() + 5, target.getBottom() - 5 })
+                v.fill ({ edge - 4, y - 4, 8, 8 }, P::accent, 4);
+        }
+        auto ghost = songGhost (songPointer);
+        ghost.translate (0, 10 * ease (liftStarted));
+        card (ghost, from, true);
+        v.fill (edit.reduced (3), P::shell);
+        v.label (edit, to < 0 ? String ("Release to cancel") : "Move " + String (from + 1) + String::fromUTF8 ("  →  ") + String (to + 1), 16, P::accent);
+    }
+    else if (landingBlock >= firstBlock && landingBlock < std::min (firstBlock + pageSize, song.count))
+    {
+        const auto target = slot (landingBlock);
+        const auto offset = (songGhost (songPointer).getCentre() - target.getCentre()) * ease (landingStarted);
+        card (target.translated (offset.x, offset.y), landingBlock, true);
     }
 }
 
@@ -962,7 +1096,7 @@ void PortraitEditor::options (Canvas& v, Rect area)
     for (int i = 0; i < 4; ++i)
         v.button (tile (projects, i, 4), { Action::project, i == 3 ? 5 : i }, names[static_cast<size_t> (i)]);
     constexpr float barHeight = 10;
-    const auto row = [area] (int i) { return tile (area, 0, 1, i, 4); };
+    const auto row = [area] (int i) { return tile (area, 0, 1, i, 3); };
     v.fader (tile (row (0), 0, 2), { Action::length, 0, length(), 1, Constants::maxSteps }, "Grid Length",
              String (touch && touch->target.action == Action::length ? touch->last : length()), P::accent, barHeight);
     auto division = tile (row (1), 0, 2);
@@ -975,19 +1109,18 @@ void PortraitEditor::options (Canvas& v, Rect area)
     const bool mpc = host.samplePreferences().getBoolValue ("mpcSwingScale", false);
     v.fader (tile (row (1), 1, 2), { Action::swing, 0, p.swing, 0, mpc ? 100 : 99 }, mpc ? "MPC swing" : "Swing",
              (mpc ? String (50 + p.swing * 0.25, 2) : String (p.swing)) + "%", P::accent, barHeight);
-    v.button (tile (row (2), 0, 2), { Action::values }, "Step values", values);
-    v.button (tile (row (2), 1, 2), { Action::follow }, "Follow playback", follow);
     for (int i = 0; i < 2; ++i)
     {
         const auto& control = humanizeControl (i);
         const int amount = i == 0 ? p.velocityHumanize : p.timingHumanize;
-        v.fader (tile (row (3), i, 2), { Action::humanize, i, amount, control.minimum, control.maximum },
+        v.fader (tile (row (2), i, 2), { Action::humanize, i, amount, control.minimum, control.maximum },
                  i == 0 ? "Humanize velocity" : "Humanize timing", String (amount) + "%", P::accent, barHeight);
     }
 }
 
 void PortraitEditor::cancelTouch()
 {
+    landingBlock = -1;
     lastDialTap = {};
     const auto old = std::exchange (touch, std::nullopt);
     if (old && old->editing && c.editing()) c.cancel();
@@ -1012,6 +1145,7 @@ bool PortraitEditor::current() const
 void PortraitEditor::mouseDown (const juce::MouseEvent& e)
 {
     if (!attached || host.isProjectDialogOpen()) return;
+    if (landingBlock >= 0) { landingBlock = -1; repaint(); }
     if (touch && touch->finger == e.source.getIndex()) cancelTouch();
     c.poll();
     reconcile();
@@ -1027,6 +1161,8 @@ void PortraitEditor::mouseDown (const juce::MouseEvent& e)
         // Pads fire on touch-down, independently for every finger.
         host.triggerPad (t.index, fixed ? CellDefaults::velocity : t.value, e.eventTime);
         flashes[static_cast<size_t> (t.index)] = now() + 120;
+        if (!touch && !host.jamTarget && !c.editing())
+            touch = Touch { t, e.position, e.source.getIndex(), c.source(), epoch, now(), {}, {} };
         repaint();
         return;
     }
@@ -1045,6 +1181,7 @@ void PortraitEditor::mouseDown (const juce::MouseEvent& e)
     if (t.action == Action::sound || t.action == Action::synth) repaint();
     touch = Touch { t, e.position, e.source.getIndex(), c.source(), epoch, now(), cell, cell };
     touch->last = t.value;
+    if (t.action == Action::preview) previewAtPress = previewSlide.position;
     if (t.action == Action::block)
     {
         songAtPress = p.song;
@@ -1109,9 +1246,18 @@ void PortraitEditor::mouseDrag (const juce::MouseEvent& e)
         if (delta.getDistanceFromOrigin() < 7) return;
         lastDialTap = {};
         touch->dragged = true;
+        if (touch->target.action == Action::block) liftStarted = now();
         touch->horizontal = std::abs (delta.x) > std::abs (delta.y);
     }
     auto t = touch->target;
+    if (t.action == Action::preview && !touch->horizontal)
+    {
+        const float height = t.stepBounds.getHeight() / static_cast<float> (std::max (1, previewRows));
+        const float distance = (host.layout.reverseTracks ? delta.y : -delta.y) / std::max (1.0f, height);
+        previewSlide.position = juce::jlimit (0.0f, static_cast<float> (std::max (0, p.channelCount - previewRows)), previewAtPress + distance);
+        repaint (t.stepBounds.getSmallestIntegerContainer());
+        return;
+    }
     if (t.action == Action::block)
     {
         songPointer = e.position;
@@ -1234,7 +1380,9 @@ void PortraitEditor::mouseUp (const juce::MouseEvent& e)
                 if (dest < t.index) std::rotate (begin + dest, begin + t.index, begin + t.index + 1);
                 else std::rotate (begin + t.index, begin + t.index + 1, begin + dest + 1);
                 c.command ("song", song.json(), "Move song block");
-                block = dest;
+                block = landingBlock = dest;
+                songPointer = e.position;
+                landingStarted = now();
             }
         }
         else if (t.action == Action::beat)
@@ -1251,18 +1399,17 @@ void PortraitEditor::mouseUp (const juce::MouseEvent& e)
         else if (t.action == Action::length && old.last != t.value && c.source() >= 0)
             c.command ("source_steps", { c.source() + 1, old.last }, "Pattern length");
         else if (t.action == Action::preview && !old.horizontal)
-        {
-            const float dy = e.position.y - old.start.y;
-            const float rowHeight = std::max (18.0f, static_cast<float> (t.value) / static_cast<float> (previewRows));
-            const int rows = juce::roundToInt (dy / rowHeight);
-            miniStart = juce::jlimit (0, std::max (0, p.channelCount - previewRows), miniStart + (host.layout.reverseTracks ? rows : -rows));
-        }
+            miniStart = juce::roundToInt (previewSlide.position);
         else if (old.horizontal && std::abs (dx) > 32)
         {
             if (t.action == Action::track) firstTrack = juce::jlimit (0, std::max (0, p.channelCount - slots()), firstTrack + dir * slots());
             if (t.action == Action::pattern) firstPattern = juce::jlimit (0, Constants::sourceCount - slots(), firstPattern + dir * slots());
             if (t.action == Action::preview) tap ({ Action::page, dir * 16 });
         }
+    }
+    else if (t.action == Action::pad)
+    {
+        if (e.getLengthOfMousePress() >= holdMs) hold (t);
     }
     else if (targetAt (e.position) == t)
     {
@@ -1309,6 +1456,7 @@ void PortraitEditor::mouseUp (const juce::MouseEvent& e)
 
 void PortraitEditor::tap (Target t)
 {
+    if (t.action != Action::pattern) copyPattern = replacePattern = -1;
     auto& prefs = host.samplePreferences();
     auto& processor = c.processor;
     switch (t.action)
@@ -1330,14 +1478,30 @@ void PortraitEditor::tap (Target t)
         case Action::record: if (c.source() >= 0) host.record.onClick(); break;
         case Action::jam: host.toggleJam(); break;
         case Action::fixed: prefs.setValue ("portraitFixed", fixed = !fixed); break;
-        case Action::values: prefs.setValue ("portraitValues", values = !values); break;
-        case Action::follow: prefs.setValue ("portraitFollow", follow = !follow); break;
+        case Action::lock: overviewLocked = !overviewLocked; break;
         case Action::linkSettings:
             if (processor.showLinkSettings) processor.showLinkSettings (*this);
             break;
         case Action::quantize: break;
         case Action::project: settings = false; if (host.projectAction) host.projectAction (t.index); break;
-        case Action::pattern: c.selectSource (t.index); break;
+        case Action::pattern:
+            if (copyPattern == t.index)
+            {
+                copyPattern = replacePattern = -1;
+                break;
+            }
+            if (copyPattern >= 0)
+            {
+                if (patternOccupied (p, static_cast<size_t> (t.index)) && replacePattern != t.index)
+                {
+                    replacePattern = t.index;
+                    break;
+                }
+                c.selectSource (copyPattern, true);
+                copyPattern = replacePattern = -1;
+            }
+            c.selectSource (t.index);
+            break;
         case Action::track:
             selectTrack (t.index);
             if (overview) firstStep = overviewStart / 16 * 16;
@@ -1346,6 +1510,7 @@ void PortraitEditor::tap (Target t)
         case Action::preview:
         case Action::overview:
             overview = true;
+            rowSlideStarted = 0;
             firstRow = std::max (0, std::min ((t.action == Action::preview ? miniStart : track) - 2, p.channelCount - 8));
             overviewStart = firstStep / overviewColumns() * overviewColumns();
             break;
@@ -1354,10 +1519,17 @@ void PortraitEditor::tap (Target t)
             overview = false;
             inspected = -1;
             break;
-        case Action::rowBank: firstRow = firstRow + t.index >= p.channelCount ? 0 : firstRow + t.index; break;
+        case Action::rowBank:
+            previousRow = firstRow;
+            firstRow = t.index;
+            rowSlideStarted = now();
+            break;
         case Action::page:
             if (overview)
+            {
+                if (length() > overviewColumns()) overviewLocked = true;
                 overviewStart = wrap (overviewStart + t.index, ((length() + overviewColumns() - 1) / overviewColumns()) * overviewColumns());
+            }
             else
                 firstStep = wrap (firstStep + t.index, ((length() + 15) / 16) * 16);
             inspected = -1;
@@ -1408,6 +1580,23 @@ void PortraitEditor::tap (Target t)
         }
         case Action::mute: c.toggleMute (track); break;
         case Action::solo: c.toggleSolo (track); break;
+        case Action::kitMenu:
+        {
+            juce::PopupMenu menu;
+            for (int i = 0; i < TrackSound::kitCount; ++i)
+                menu.addItem (i + 1, "Kit " + String (i + 1), true, i == t.index);
+            menu.setLookAndFeel (&getLookAndFeel());
+            menu.showMenuAsync (juce::PopupMenu::Options().withParentComponent (this).withDeletionCheck (*this).withStandardItemHeight (44),
+                [safe = SafePointer<PortraitEditor> (this), document = epoch] (int id)
+                {
+                    if (!safe || !safe->attached || id <= 0 || safe->c.editing()
+                        || document != safe->c.processor.getUiBridge().getDocumentEpoch()) return;
+                    safe->c.poll();
+                    safe->host.chooseKit (id - 1);
+                    safe->repaint();
+                });
+            break;
+        }
         case Action::kit: host.chooseKit (t.index); break;
         case Action::sample: if (c.browseSamples) c.browseSamples (track); break;
         case Action::audition: break;

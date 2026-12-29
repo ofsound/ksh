@@ -13,6 +13,7 @@ public:
     void open();
     void stepPreset (int direction);
     juce::String presetTitle() const;
+    static void paintSpectrum (juce::Graphics&, juce::Rectangle<float>, const MelodicPatch&, bool portrait);
     static void paintEnvelopePreview (juce::Graphics&, juce::Rectangle<float>, const MelodicPatch&, juce::Colour, int active);
     void bindDials (const std::function<void (SoundDial&, int)>&);
     void setPhoneHeader (bool);

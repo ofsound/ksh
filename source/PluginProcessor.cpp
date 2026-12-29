@@ -1170,6 +1170,9 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         soundEngine.reset();
         melodicSynth.reset();
     }
+    const auto pageLoop = playbackPageLoop.load (std::memory_order_relaxed);
+    if (pageLoop.isolatePattern && pageLoop.appliesTo (snapshot->staticSource) && pageLoop.firstStep < snapshot->stepCount)
+        macros.patternSource = snapshot->staticSource;
     const auto& playback = midiPlayback.processBlock (*snapshot,
                                                       ppqPosition,
                                                       bpm,
@@ -1180,7 +1183,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                                                       hostLoop,
                                                       callbackTimeMs,
                                                       std::nullopt, sync.firstPlaybackSample, &macros,
-                                                      playbackPageLoop.load (std::memory_order_relaxed),
+                                                      pageLoop,
                                                       soundBlock ? &*soundBlock : nullptr);
     if (soundBlock)
     {
