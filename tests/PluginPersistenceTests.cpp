@@ -1810,6 +1810,27 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     };
     const auto tapPads = [&] { tap (55, 806); };
     const auto tapGrid = [&] { tap (160, 806); };
+    SECTION ("Fresh portrait projects open on Pads with a shared kit selector")
+    {
+        const auto kit = [&] { return controller.state.playback.channels[0].sound.factorySampleIndex() / TrackSound::kitSize; };
+        REQUIRE (kit() == 0);
+        tap (390, 698);
+        CHECK (kit() == 1);
+        tap (268, 806);
+        tap (36, 750);
+        CHECK (kit() == 0);
+        tapGrid();
+        editor.createNewProject ([] (juce::var result) { REQUIRE (static_cast<bool> (result["success"])); });
+        tap (390, 698);
+        CHECK (kit() == 1);
+        controller.undo();
+        CHECK (kit() == 0);
+        PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 20, 375, 647 }, true);
+        capture ("portrait-se-pads");
+        tap (345, 523);
+        CHECK (kit() == 1);
+    }
+    tapGrid();
     SECTION ("Rack sweeps apply immediately, retrace and undo as a single gesture")
     {
         host.layout.reverseTracks = false;
@@ -1851,9 +1872,10 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         CHECK (bpm() == 120);
         tap (240, 28);
         capture ("portrait-tempo");
-        tap (375, 98);
+        tap (310, 207); // Tap Tempo spans the full row and keeps the popup open.
+        tap (318, 98);
         CHECK (bpm() == 121);
-        tap (54, 98);
+        tap (112, 98);
         CHECK (bpm() == 120);
         portrait->mouseDown (event (215, 150));
         CHECK (bpm() == 160);
@@ -1862,8 +1884,8 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         portrait->mouseUp (event (395, 150));
         controller.undo();
         CHECK (bpm() == 120);
-        tap (60, 300);
-        CHECK_FALSE (controller.cell ({ 0, 4 }).enabled);
+        tap (60, 200); // Beside the card, over the first step.
+        CHECK_FALSE (controller.cell ({ 0, 0 }).enabled);
         tap (60, 300);
         CHECK (controller.cell ({ 0, 4 }).enabled);
     }
@@ -2231,8 +2253,8 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         (void) controller.poll();
         REQUIRE (controller.cell ({ 0, 0 }).enabled);
         const auto after = portrait->createComponentSnapshot (portrait->getLocalBounds());
-        CHECK (after.getPixelAt (22, 237).getRed() > after.getPixelAt (22, 237).getGreen());
-        CHECK (after.getPixelAt (22, 237) != before.getPixelAt (22, 237));
+        CHECK (after.getPixelAt (22, 212).getRed() > after.getPixelAt (22, 212).getGreen());
+        CHECK (after.getPixelAt (22, 212) != before.getPixelAt (22, 212));
         capture ("portrait-recording");
         tapGrid();
         tap (336, 28);

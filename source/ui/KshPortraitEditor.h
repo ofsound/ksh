@@ -160,6 +160,7 @@ private:
     void grid (Canvas&, Rect);
     Rect sequenceBounds;
     void sequencePreview (Canvas&, Rect, const PerformanceTrackMix&);
+    void kitStrip (Canvas&, Rect&);
     void pads (Canvas&, Rect);
     void tempoPopup (Canvas&);
     void rack (Canvas&, Rect);

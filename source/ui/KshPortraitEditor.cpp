@@ -64,7 +64,7 @@ struct PortraitEditor::Canvas
         fill (r.reduced (3), P::surface);
         auto body = r.reduced (6);
         label (body.removeFromTop (18), title, 15, P::muted);
-        const float radius = std::min (body.getHeight(), body.getWidth()) * 0.45f;
+        const float radius = std::min (body.getHeight(), body.getWidth()) * 0.38f;
         const float fraction = static_cast<float> (t.value - t.minimum) / static_cast<float> (std::max (1, t.maximum - t.minimum));
         SoundDial::paintRing (*g, body, radius, fraction, t.minimum < 0, ink, true, false, true);
     }
@@ -202,7 +202,7 @@ void PortraitEditor::reconcile()
         rackStart = 0;
         tempoOpen = rackOpen = settings = overview = overviewLocked = false;
         copyPattern = replacePattern = -1;
-        page = Page::grid;
+        page = c.processor.getProjectFile() == juce::File() ? Page::play : Page::grid;
     }
     if (replaced || lastSource != c.source())
     {
@@ -431,7 +431,7 @@ void PortraitEditor::tempoPopup (Canvas& v)
     bounds.removeFromTop (getHeight() < 700 ? 50 : 58);
     v.hit (bounds, { Action::tempo });
     v.fill (bounds, juce::Colours::black.withAlpha (0.48f), 0);
-    auto card = bounds.reduced (12, 6).withHeight (178);
+    auto card = bounds.withSizeKeepingCentre (bounds.getWidth() * 2.0f / 3.0f, 178).withY (bounds.getY() + 6);
     v.hit (card, {});
     v.fill (card, P::raised);
     v.ring (card, P::border);
@@ -439,8 +439,16 @@ void PortraitEditor::tempoPopup (Canvas& v)
     const int bpm = juce::roundToInt (c.processor.getStandaloneTempoBpm());
     constexpr int low = NativeEditor::minimumTempoBpm, high = NativeEditor::maximumTempoBpm;
     auto line = card.removeFromTop (54);
-    v.button (line.removeFromLeft (60), bpm > low ? Target { Action::tempoStep, -1, bpm } : Target {}, String::fromUTF8 ("−"));
-    v.button (line.removeFromRight (60), bpm < high ? Target { Action::tempoStep, 1, bpm } : Target {}, "+");
+    const float stepWidth = juce::jlimit (48.0f, 60.0f, (line.getWidth() - 102) * 0.5f);
+    for (int direction : { -1, 1 })
+    {
+        const auto button = direction < 0 ? line.removeFromLeft (stepWidth) : line.removeFromRight (stepWidth);
+        const bool enabled = direction < 0 ? bpm > low : bpm < high;
+        v.button (button, enabled ? Target { Action::tempoStep, direction, bpm } : Target {}, "");
+        const auto ink = enabled ? P::text : P::faint;
+        v.fill (button.withSizeKeepingCentre (18, 3), ink, 1.5f);
+        if (direction > 0) v.fill (button.withSizeKeepingCentre (3, 18), ink, 1.5f);
+    }
     v.label (line, String (bpm) + " BPM", 24);
     auto slider = card.removeFromTop (54);
     const auto rail = slider.reduced (14, 0).withSizeKeepingCentre (slider.getWidth() - 28, 7);
@@ -449,7 +457,6 @@ void PortraitEditor::tempoPopup (Canvas& v)
     const auto fill = rail.withWidth (rail.getWidth() * static_cast<float> (bpm - low) / (high - low));
     v.fill (fill, P::accent, 3);
     v.fill (rail.withSizeKeepingCentre (22, 22).withCentre ({ fill.getRight(), rail.getCentreY() }), P::white, 11);
-    v.button (card.removeFromRight (88), { Action::tempo }, "Done", true);
     v.button (card, { Action::tempoTap }, "Tap Tempo");
 }
 
@@ -839,14 +846,29 @@ void PortraitEditor::sequencePreview (Canvas& v, Rect area, const PerformanceTra
     }
 }
 
+void PortraitEditor::kitStrip (Canvas& v, Rect& area)
+{
+    const auto end = p.channels.begin() + p.channelCount;
+    const auto first = std::find_if (p.channels.begin(), end, [] (const auto& ch) { return ch.sound.enabled; });
+    if (first == end) return;
+
+    auto strip = area.removeFromBottom (50);
+    const int kit = static_cast<int> (first->sound.factorySampleIndex()) / TrackSound::kitSize;
+    const bool enabled = !host.jamTarget;
+    v.button (strip.removeFromLeft (60), enabled && kit > 0 ? Target { Action::kit, kit - 1 } : Target {}, String::fromUTF8 ("−"));
+    v.button (strip.removeFromRight (60), enabled && kit + 1 < TrackSound::kitCount ? Target { Action::kit, kit + 1 } : Target {}, "+");
+    v.button (strip, enabled ? Target { Action::kitMenu, kit } : Target {}, "Kit " + String (kit + 1) + String::fromUTF8 ("  ▾"));
+}
+
 void PortraitEditor::pads (Canvas& v, Rect area)
 {
     const bool jam = host.jamTarget.has_value();
-    const auto controls = area.removeFromBottom (64);
+    const auto controls = area.removeFromBottom (getHeight() < 700 ? 48 : 54);
+    kitStrip (v, area);
     v.button (tile (controls, 0, 2), { Action::jam }, jam ? capturing ? "Finish Jam" : "Cancel Jam" : "Jam", jam, P::recording);
     v.button (tile (controls, 1, 2), { Action::fixed }, fixed ? "Fixed " + String (CellDefaults::velocity) : String ("Touch velocity"), fixed);
     const auto mix = c.trackMix();
-    const auto preview = area.removeFromTop (std::min (150.0f, area.getHeight() * 0.24f));
+    const auto preview = area.removeFromTop (std::min (120.0f, area.getHeight() * 0.21f));
     if (jam)
         v.label (preview, capturing ? "Finish on the next downbeat" : "Play a pad to start", 18);
     else
@@ -975,13 +997,7 @@ void PortraitEditor::sounds (Canvas& v, Rect area)
         v.button (controls.removeFromRight (buttonWidth), { Action::audition }, "Test", true, ink);
         v.button (controls.removeFromRight (buttonWidth), { Action::rackSolo, track }, "Solo", c.trackMix().solo[static_cast<size_t> (track)], ink);
         v.button (controls, { Action::sample }, ch.userSample.matches (sound) ? String (ch.userSample.name) : "Browse samples");
-        auto kits = area.removeFromBottom (50);
-        const auto first = std::find_if (p.channels.begin(), p.channels.begin() + p.channelCount,
-                                         [] (const auto& channel) { return channel.sound.enabled; });
-        const int kit = static_cast<int> (first->sound.factorySampleIndex()) / TrackSound::kitSize;
-        v.button (kits.removeFromLeft (60), kit > 0 ? Target { Action::kit, kit - 1 } : Target {}, String::fromUTF8 ("−"));
-        v.button (kits.removeFromRight (60), kit + 1 < TrackSound::kitCount ? Target { Action::kit, kit + 1 } : Target {}, "+");
-        v.button (kits, { Action::kitMenu, kit }, "Kit " + String (kit + 1) + String::fromUTF8 ("  ▾"));
+        kitStrip (v, area);
         const auto& patch = sound.current();
         const std::array data { patch.sampleIndex, patch.semitones, patch.decayAmount, patch.tone, patch.saturation,
             sound.room, sound.echo, sound.balance, sound.level, patch.filterEnvelope, sound.sync, juce::roundToInt (sound.resonancePercent()) };
