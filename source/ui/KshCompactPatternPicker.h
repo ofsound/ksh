@@ -126,7 +126,7 @@ namespace ksh::ui
                 tile.repaint();
             }
             duplicate.setEnabled (copySource < 0 ? controller.source() >= 0 : destination >= 0 && destination != copySource);
-            duplicate.setButtonText (copySource < 0 ? controller.source() < 0 ? juce::String ("Duplicate pattern") : "Duplicate P" + juce::String (controller.source() + 1)
+            duplicate.setButtonText (copySource < 0 && controller.patternTrackMask() != 0 ? juce::String ("Duplicate tracks") : copySource < 0 ? controller.source() < 0 ? juce::String ("Duplicate pattern") : "Duplicate P" + juce::String (controller.source() + 1)
                                                    : destination >= 0 ? "Copy to P" + juce::String (destination + 1) : "Choose destination");
             mute.setButtonText (copySource >= 0 ? "Cancel copy" : fullView ? "Muted Pattern" : "Mute patterns");
             mute.setToggleState (copySource < 0 && controller.source() < 0, juce::dontSendNotification);
@@ -173,7 +173,7 @@ namespace ksh::ui
         void paint (juce::Graphics& g) override
         {
             const auto title = copySource >= 0 ? "Duplicate P" + juce::String (copySource + 1) : "Patterns";
-            const auto hint = copySource >= 0 ? destination >= 0 ? "Destination contents will be replaced. Undo is available." : "Choose a destination, then confirm the copy."
+            const auto hint = copySource >= 0 ? destination >= 0 ? (controller.patternTrackMask() ? "Only selected tracks will be replaced." : "Destination contents will be replaced. Undo is available.") : "Choose a destination, then confirm the copy."
                                              : "Tap a pattern to return to the grid.";
             if (!fullView)
             {

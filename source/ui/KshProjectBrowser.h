@@ -34,6 +34,7 @@ namespace ksh::ui
         bool portraitPhone = false;
         void setTrackArea (juce::Rectangle<int>, bool compactLayout = false);
         void refreshCurrentProject();
+        static juce::File defaultFile (const juce::PropertiesFile&);
         void setKeyboardArea (juce::Rectangle<int> keyboard, juce::TextEditor*);
         std::function<void (const juce::File&)> onDismiss;
        #if JUCE_IOS
@@ -102,6 +103,10 @@ namespace ksh::ui
             ProjectBrowser& owner;
             int hover = -1;
         };
+        juce::MouseCursor getMouseCursorForRow (int row) override
+        {
+            return juce::isPositiveAndBelow (row, getNumRows()) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor;
+        }
         int getNumRows() override;
         juce::String getNameForRow (int) override;
         juce::String getTooltipForRow (int) override;
@@ -198,6 +203,7 @@ namespace ksh::ui
         juce::TextButton share { "SHARE" };
        #endif
         juce::TextButton removeSound { "Remove from Factory" };
+        juce::TextButton saveDefault { "Save as default" };
         juce::TextButton cancel { "CANCEL" }, primary { "OPEN" }, create { "CREATE" };
         juce::TimedCallback previewTimer { [this] { loadPreview(); } };
     };

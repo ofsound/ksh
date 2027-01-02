@@ -1,5 +1,6 @@
 #pragma once
 #include "KshEditorController.h"
+#include "KshChoiceList.h"
 #include "KshSoundControls.h"
 
 namespace ksh::ui
@@ -8,7 +9,7 @@ class NativeEditor;
 class ValueControl;
 
 // Standalone phone only. The landscape editor owns the controller, transport,
-// Jam session, browsers and undo stack for the lifetime of both presentations.
+// Capture session, browsers and undo stack for the lifetime of both presentations.
 class PortraitEditor final : public juce::Component, private juce::Timer
 {
 public:
@@ -33,7 +34,7 @@ private:
     enum class Action
     {
         none, tab, menu, undo, redo, record, transport, tempo, tempoSlide, tempoStep, tempoTap, pattern, track, page,
-        step, presets, preset, beat, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
+        step, selectSteps, presets, preset, beat, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
         rack, rackPage, rackTrack, rackLevel, rackMute, rackSolo, synthSolo, transpose,
         sample, sound, synth, synthPower, factoryPreset, xy, scaleMenu, audition, note, kit,
         append, block, songPower, earlier, later, duration, remove, scroll,
@@ -44,6 +45,7 @@ private:
         Action action = Action::none;
         int index = 0, value = 0, minimum = 0, maximum = 0;
         Rect stepBounds {};
+        int increment = 0;
         bool operator== (const Target&) const = default;
     };
     struct Touch
@@ -77,11 +79,13 @@ private:
         std::bitset<8> visited {};
     };
     NativeEditor& host;
+    ChoiceList divisionChoices { *this };
     EditorController& c;
     const PlaybackSnapshot& p;
     Page page = Page::grid;
     bool attached = false, settings = false, overview = false, fixed = true, overviewLocked = false;
     int copyPattern = -1, replacePattern = -1;
+    int kitPopup = -1;
     bool tempoOpen = false;
     void changeTempo (int);
     void dragDial (const juce::MouseEvent&);
@@ -102,7 +106,11 @@ private:
     int track = 0, firstTrack = 0, firstPattern = 0, firstStep = 0, inspected = -1;
     int overviewColumns() const { return getWidth() >= 426 ? 8 : getWidth() >= 345 ? 6 : 5; }
     int overviewStart = 0, miniStart = 0;
-    bool presetsOpen = false;
+    bool presetsOpen = false, selecting = false;
+    std::vector<Location> selectedSteps;
+    struct StepEdit { Location loc; Cell initial, expected; };
+    std::vector<StepEdit> stepEdits;
+    void toggleSelection (Location);
     struct Slide
     {
         float position = 0;
@@ -162,6 +170,7 @@ private:
     void sequencePreview (Canvas&, Rect, const PerformanceTrackMix&);
     void kitStrip (Canvas&, Rect&);
     void pads (Canvas&, Rect);
+    void kitChoices (Canvas&);
     void tempoPopup (Canvas&);
     void rack (Canvas&, Rect);
     void sounds (Canvas&, Rect);

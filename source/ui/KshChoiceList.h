@@ -81,11 +81,13 @@ namespace ksh::ui
         {
             if (e.eventComponent == this && index (e) < 0) close();
         }
+        void mouseEnter (const juce::MouseEvent& e) override { mouseMove (e); }
         void mouseMove (const juce::MouseEvent& e) override { mouseDrag (e); }
         void mouseDrag (const juce::MouseEvent& e) override
         {
             if (!isVisible()) return;
             highlighted = index (e);
+            setMouseCursor (highlighted >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
             repaint (list);
         }
         void mouseUp (const juce::MouseEvent& e) override

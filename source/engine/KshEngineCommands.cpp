@@ -233,6 +233,7 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
         return false;
     }
 
+    if (selector == "mod_line") return engine.editModLine (args);
     if (selector == "melodic_locks") return engine.editMelodicLocks (args);
 
     if (selector == "melodic")
@@ -368,7 +369,10 @@ bool dispatchEngineCommand (KickSnareHatEngine& engine,
 
     if (selector == "source_pattern_copy")
     {
-        engine.copySourcePattern (zeroBased (argInt (args, 0, 1)), zeroBased (argInt (args, 1, 1)));
+        const int mask = argInt (args, 2, 0);
+        if (mask < 0 || mask >= (1 << Constants::maxChannels))
+            return false;
+        engine.copySourcePattern (zeroBased (argInt (args, 0, 1)), zeroBased (argInt (args, 1, 1)), mask);
         return true;
     }
 

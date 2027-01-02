@@ -509,6 +509,20 @@ struct Channel
     [[nodiscard]] bool operator== (const Channel&) const = default;
 };
 
+// Only live keyboard input is reserved. Internal Note tracks may still use these pitches.
+struct LiveDrums
+{
+    static constexpr int base = Constants::defaultChannelNotes.front();
+    static constexpr int count = 8;
+    unsigned mask = 0;
+
+    int trackFor (int pitch) const
+    {
+        const int index = pitch - base;
+        return index >= 0 && index < count && (mask & (1u << index)) ? index : -1;
+    }
+};
+
 struct LoopRange
 {
     int loopStart = 0;
@@ -542,8 +556,45 @@ struct LoopRange
     return channel;
 }
 
+// Positions span one track loop, independent of the current grid resolution.
+// The bend belongs to the segment starting at this node.
+struct ModLine
+{
+    static constexpr int extent = 65536, maxNodes = 128;
+    struct Node
+    {
+        int x, code, bend = 0;
+        bool operator== (const Node&) const = default;
+    };
+    size_t lane = 0;
+    bool active = true;
+    std::vector<Node> nodes;
+    bool operator== (const ModLine&) const = default;
+
+    float sample (float x, int maximum) const
+    {
+        if (nodes.empty()) return 0;
+        auto next = std::upper_bound (nodes.begin(), nodes.end(), x,
+                                      [] (float pos, const Node& n) { return pos < static_cast<float> (n.x); });
+        if (next == nodes.begin()) return static_cast<float> (nodes.front().code);
+        if (next == nodes.end()) return static_cast<float> (nodes.back().code);
+        const auto& a = *std::prev (next);
+        const float t = (x - static_cast<float> (a.x)) / static_cast<float> (next->x - a.x);
+        const float value = std::lerp (static_cast<float> (a.code), static_cast<float> (next->code), t);
+        const float curve = static_cast<float> (a.bend * (maximum - 1)) * 0.004f * t * (1 - t);
+        return std::clamp (value + curve, 1.0f, static_cast<float> (maximum));
+    }
+};
+
 struct SourceSettings
 {
+    std::array<std::vector<ModLine>, Constants::maxChannels + 1> lines;
+    const ModLine* line (size_t channel, size_t lane) const
+    {
+        const auto& list = lines[channel];
+        const auto it = std::ranges::find (list, lane, &ModLine::lane);
+        return it == list.end() ? nullptr : &*it;
+    }
     // One shared instrument follows the pattern clock, independently of individual note loops.
     std::array<SoundLocks, Constants::maxSteps> melodicLocks {};
     int stepCount = 16;

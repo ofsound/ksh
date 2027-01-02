@@ -1,4 +1,5 @@
 #include "KshIOSProjectLibrary.h"
+#include "KshLibraryMigration.h"
 #include "KshScalePresetLibrary.h"
 
 #import <UIKit/UIKit.h>
@@ -67,7 +68,16 @@ namespace
 
 struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
 {
-    const juce::File localRoot = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KSH");
+    const juce::File privateRoot = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("KSH");
+    const juce::File localRoot = [this]
+    {
+       #if KSH_IOS_APP_GROUP_ENABLED
+        if (auto* group = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.com.ofsound.ksh"])
+            return file (group).getChildFile ("KSH");
+       #endif
+        return privateRoot;
+    }();
+    bool migrationFailed = false;
     juce::File cloudRoot;
     juce::Array<juce::File> cloudProjects, cloudScales, cloudColors;
     NSURL* currentURL = nil;
@@ -138,6 +148,9 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
         auto self = shared_from_this();
         const auto discovery = ++discoveryGeneration;
         dispatch_async (queue, ^{
+            const bool imported = self->localRoot == self->privateRoot
+                || importPrivateLibrary (self->privateRoot, ScalePresetLibrary::defaultDirectory().getParentDirectory(),
+                                         self->localRoot, string (NSBundle.mainBundle.bundleIdentifier));
             projectsIn (self->localRoot).createDirectory();
             scalesIn (self->localRoot).createDirectory();
             colorsIn (self->localRoot).createDirectory();
@@ -161,6 +174,7 @@ struct IOSProjectLibrary::State : std::enable_shared_from_this<State>
            #endif
             dispatch_async (dispatch_get_main_queue(), ^{
                 if (self->discoveryGeneration != discovery) return;
+                self->migrationFailed = !imported;
                 self->cloudRoot = cloud;
                 self->ready = true;
                #if KSH_IOS_ICLOUD_ENABLED
@@ -316,6 +330,13 @@ IOSProjectLibrary::IOSProjectLibrary() : state (std::make_shared<State>())
 IOSProjectLibrary::~IOSProjectLibrary() = default;
 juce::File IOSProjectLibrary::directory() const { return state->cloudRoot != juce::File() ? projectsIn (state->cloudRoot) : localDirectory(); }
 juce::File IOSProjectLibrary::localDirectory() const { return projectsIn (state->localRoot); }
+juce::String IOSProjectLibrary::localLabel (bool standalone) const
+{
+    if (state->migrationFailed) return "Import incomplete - reopen KSH to retry";
+    if (state->localRoot != state->privateRoot) return "Shared on This Device / KSH";
+    if (!standalone) return "Private to This AUv3 / KSH";
+    return juce::SystemStats::getDeviceDescription().startsWithIgnoreCase ("iPhone") ? "On My iPhone / KSH" : "On My iPad / KSH";
+}
 juce::File IOSProjectLibrary::currentFile() const { return file (state->currentURL); }
 bool IOSProjectLibrary::busy() const { return static_cast<bool> (state->completion); }
 juce::Array<juce::File> IOSProjectLibrary::files (const juce::File& directory) const
@@ -358,7 +379,8 @@ juce::Array<juce::File> IOSProjectLibrary::scaleFiles (bool cloud) const
     if (cloud && !hasCloudScales()) return {};
     const auto folder = scalesIn (cloud ? state->cloudRoot : state->localRoot);
     auto files = ScalePresetLibrary (folder).files();
-    const auto additional = cloud ? state->cloudScales : ScalePresetLibrary().files();
+    const auto additional = cloud ? state->cloudScales
+        : state->localRoot == state->privateRoot || state->migrationFailed ? ScalePresetLibrary().files() : juce::Array<juce::File>();
     for (const auto& f : additional)
         files.addIfNotAlreadyThere (f);
     std::sort (files.begin(), files.end(), [] (const auto& a, const auto& b)
@@ -524,7 +546,7 @@ void IOSProjectLibrary::save (const juce::File& f, juce::MemoryBlock data, bool 
     auto* selected = createOnly ? url (f) : state->currentURL;
     const auto expected = state->baseline;
     const auto operation = state->generation;
-    const bool local = f.isAChildOf (state->localRoot);
+    const bool local = f.isAChildOf (state->localRoot) && state->localRoot == state->privateRoot;
     const auto destination = f;
     dispatch_async (state->queue, ^{
         Result result;
@@ -610,6 +632,9 @@ void IOSProjectLibrary::restoreAccess (const juce::PropertySet& settings)
     if (!bookmark.fromBase64Encoding (settings.getValue ("projectBookmark"))) return;
     BOOL stale = NO;
     auto* restored = [NSURL URLByResolvingBookmarkData:bytes (bookmark) options:0 relativeToURL:nil bookmarkDataIsStale:&stale error:nil];
+    // Never resume saving to an obsolete private copy after switching libraries.
+    // A collision may have changed its imported name, so require Save As.
+    if (state->localRoot != state->privateRoot && file (restored).isAChildOf (state->privateRoot)) return;
     if (restored != nil)
     {
         state->currentURL = restored;

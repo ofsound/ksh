@@ -106,7 +106,7 @@ namespace ksh::ui
             g.setColour (Palette::border);
             g.drawRoundedRectangle (panel.reduced (0.75f), 14, 1.5f);
             auto title = close.getBounds().withLeft (swatches.getX()).withRight (close.getX() - 8);
-            text (g, "Track colors", title.toFloat(), 23, Palette::text, true, juce::Justification::centredLeft);
+            text (g, "Track colors", title.toFloat(), 23, Palette::text, false, juce::Justification::centredLeft);
             const float width = swatches.getWidth() / static_cast<float> (Constants::maxChannels);
             auto strip = swatches.toFloat();
             for (int i = 0; i < Constants::maxChannels; ++i)
@@ -151,10 +151,12 @@ namespace ksh::ui
         {
         public:
             bool destination = false;
+            juce::String subtitle;
             Switch (const juce::String& label, const juce::String& detail = {})
-                : juce::TextButton (label)
+                : juce::TextButton (label), subtitle (detail)
             {
                 setTitle (label);
+                setMouseClickGrabsKeyboardFocus (false);
                 setTooltip (detail);
                 setClickingTogglesState (true);
             }
@@ -191,14 +193,14 @@ namespace ksh::ui
                     g.fillEllipse (rail.reduced (4).withWidth (17).translated (active ? 21.0f : 0.0f, 0));
                 }
                 area.removeFromRight (12);
-                const auto detail = getTooltip();
+                const auto& detail = subtitle;
                 if (detail.isNotEmpty())
                 {
                     area = area.withSizeKeepingCentre (area.getWidth(), 46);
                     ksh::ui::text (g, detail, area.removeFromBottom (21), 16, Palette::muted, false, juce::Justification::centredLeft);
                 }
                 const auto ink = destination && active ? Palette::accent : isEnabled() ? Palette::text : Palette::muted;
-                ksh::ui::text (g, getButtonText(), area, 20, ink, true, juce::Justification::centredLeft);
+                ksh::ui::text (g, getButtonText(), area, 20, ink, false, juce::Justification::centredLeft);
             }
         };
 
@@ -214,11 +216,11 @@ namespace ksh::ui
                     if (paintDetails) paintDetails (g);
                     return;
                 }
-                g.setGradientFill (juce::ColourGradient (Palette::text.withAlpha (0.06f), 0, 0,
-                                                        Palette::text.withAlpha (0.012f), 0, 106, false));
+                g.setGradientFill (juce::ColourGradient (Palette::text.withAlpha (0.066f), 0, 0,
+                                                        Palette::text.withAlpha (0.0132f), 0, 106, false));
                 g.fillRoundedRectangle (bounds, 9);
                 auto bar = bounds.reduced (20, 0).withHeight (54);
-                text (g, getTitle(), bar, 23, Palette::text, true, juce::Justification::centredLeft);
+                text (g, getTitle(), bar, 23, Palette::text, false, juce::Justification::centredLeft);
 
                 if (paintDetails) paintDetails (g);
             }
@@ -231,14 +233,14 @@ namespace ksh::ui
         juce::Viewport viewport;
         juce::Component content;
         Section about { "" }, recording { "Recording" },
-                window { "Window" }, devices { "Audio & MIDI" }, appearance { "Appearance" }, linkPanel { "Ableton Link" };
+                systemPanel { "System" }, window { "Window" }, devices { "Audio & MIDI" }, appearance { "Appearance" }, linkPanel { "Ableton Link" };
         juce::Viewport ports;
         juce::Component portList;
         juce::OwnedArray<Switch> destinations;
         std::vector<PluginProcessor::MidiDestination> displayedPorts;
         std::optional<LinkControls::Status> displayedLink;
         juce::String linkStatus;
-        juce::HyperlinkButton website { "ofsound.example", juce::URL ("https://ofsound.example") };
+        juce::HyperlinkButton website { "ofsound.net", juce::URL ("https://ofsound.net") };
 
         juce::Image reflection;
         std::array<juce::Colour, 3> reflectedColours {};
@@ -246,7 +248,7 @@ namespace ksh::ui
 
     public:
         AccentWordmark wordmark;
-        Switch tips { "Show tool tips" }, visiblePads { "Show pads for visible tracks" },
+        Switch pinCompact { "Always show plugin" }, tips { "Show tool tips" }, visiblePads { "Show pads for visible tracks" },
                reverse { "Reverse track order" }, values { "Show values on steps" },
                channelColors { "No track colors" },
                wide { "Show 32 steps" }, tall { "Show 16 tracks" }, zen { "Fullscreen mode" },
@@ -266,7 +268,7 @@ namespace ksh::ui
             addAndMakeVisible (viewport);
             viewport.setViewedComponent (&content, false);
             viewport.setScrollBarsShown (true, false);
-            for (auto* section : { &about, &appearance, &window, &recording, &devices })
+            for (auto* section : { &about, &appearance, &window, &recording, &devices, &systemPanel })
                 content.addAndMakeVisible (*section);
             content.addChildComponent (linkPanel);
             linkPanel.addAndMakeVisible (linkEnabled);
@@ -288,7 +290,8 @@ namespace ksh::ui
             wordmark.setViewportIgnoreDragFlag (true);
             about.addAndMakeVisible (website);
             website.setFont (font (17, true), false);
-            website.setTooltip ("Placeholder website");
+            website.setMouseClickGrabsKeyboardFocus (false);
+            website.setTooltip ("Open " + website.getButtonText() + " in your browser");
             about.paintDetails = [this] (juce::Graphics& g)
             {
                 paintReflection (g);
@@ -297,18 +300,37 @@ namespace ksh::ui
                 const auto version = "v" + juce::String (VERSION) + (build.isEmpty() ? "" : " (" + build + ")") + juce::String::fromUTF8 ("  ·  ") + __DATE__;
                 text (g, version, credits.removeFromTop (23), 16, Palette::muted, true);
                 text (g, juce::String::fromUTF8 ("© 2026 ofsound"), credits.removeFromTop (23), 16, Palette::text, true);
-                text (g, "Built with JUCE and Ableton Link", credits, 15, Palette::muted);
+                text (g, "Built with JUCE", credits, 15, Palette::muted);
             };
-            for (auto* item : { &tips, &visiblePads, &reverse, &values, &channelColors }) appearance.addAndMakeVisible (*item);
+            for (auto* item : { &tips, &visiblePads, &reverse, &values, &channelColors, &pinCompact }) appearance.addAndMakeVisible (*item);
             for (auto* item : { &wide, &tall, &zen }) window.addAndMakeVisible (*item);
             const auto action = [] (juce::Component& parent, juce::TextButton& button, const juce::String& title)
             {
                 parent.addAndMakeVisible (button);
+                button.setMouseClickGrabsKeyboardFocus (false);
                 button.setTitle (title);
                 button.getProperties().set ("gridToolbarAction", true);
             };
             devices.addAndMakeVisible (midi);
+            midi.setMouseClickGrabsKeyboardFocus (false);
             midi.setTitle ("MIDI routing");
+            pinCompact.setTooltip ("Keep the compact AUv3 interface when the host window grows.");
+            tips.setTooltip ("Show hints in the footer when you hover over a control.");
+            visiblePads.setTooltip ("Limit the pads to tracks currently visible in the grid.");
+            reverse.setTooltip ("Flip the track order from top to bottom.");
+            values.setTooltip ("Show numbers on steps for velocity and probability.");
+            channelColors.setTooltip ("Use the accent color for all tracks.");
+            wide.setTooltip ("Show 32 steps per page without changing pattern length.");
+            tall.setTooltip ("Show all 16 tracks at once.");
+            zen.setTooltip ("Toggle fullscreen for the standalone window.");
+            midi.setTooltip ("Choose a MIDI output or change MIDI Thru.");
+            link.setTooltip ("Open Ableton Link settings.");
+            linkEnabled.setTooltip ("Share tempo and beat with other Ableton Link peers.");
+            startStop.setTooltip ("Share play and stop commands with Link peers that enable Start/Stop Sync.");
+            audio.setTooltip ("Choose audio and MIDI devices, sample rate and buffer size.");
+            melodic.setTooltip ("Open the melodic synth controls.");
+            earlier.setTooltip ("Move incoming recordings 1 ms earlier.");
+            later.setTooltip ("Move incoming recordings 1 ms later.");
             midi.getProperties().set ("dropdown", true);
             devices.paintDetails = [this] (juce::Graphics& g)
             {
@@ -326,7 +348,7 @@ namespace ksh::ui
                 }
             };
             action (devices, link, "Ableton Link");
-            action (devices, audio, audio.getButtonText());
+            action (systemPanel, audio, audio.getButtonText());
             action (devices, melodic, "Melodic");
             audio.getProperties().set ("controlButtonFontSize", 20.0f);
             recording.addAndMakeVisible (quantize);
@@ -336,7 +358,7 @@ namespace ksh::ui
             quantize.maximum = quantize.resetValue = 100;
             quantize.valueFontSize = 21;
             quantize.format = [] (int v) { return juce::String (v) + "%"; };
-            quantize.setTooltip ("Drag to adjust or double-click to type");
+            quantize.setTooltip ("Set how closely recorded notes snap to the grid. Double-click to type.");
             action (recording, earlier, "Record earlier");
             action (recording, later, "Record later");
             recording.addAndMakeVisible (offset);
@@ -346,16 +368,16 @@ namespace ksh::ui
             offset.maximum = 100;
             offset.valueFontSize = 21;
             offset.format = [] (int v) { return (v > 0 ? "+" : "") + juce::String (v) + " ms"; };
-            offset.setTooltip ("Drag to adjust or double-click to type");
+            offset.setTooltip ("Shift incoming recordings earlier or later in milliseconds. Double-click to type.");
             recording.paintDetails = [this] (juce::Graphics& g)
             {
-                const auto caption = [this, &g] (const char* label, int top)
+                const auto caption = [&g] (const char* label, const juce::Component& control)
                 {
-                    const auto bounds = recording.body().withY (top - 32).withHeight (32);
-                    text (g, label, bounds.toFloat(), 20, Palette::text, true, juce::Justification::centredLeft);
+                    const auto bounds = control.getBounds().translated (0, -38).withHeight (32);
+                    text (g, label, bounds.toFloat(), 19, Palette::text, false, juce::Justification::centredLeft);
                 };
-                caption ("Quantize", quantize.getY());
-                caption ("Offset", offset.getY());
+                caption ("Quantize", quantize);
+                caption ("Offset", earlier);
             };
         }
 
@@ -411,7 +433,8 @@ namespace ksh::ui
                 auto& button = *destinations[i];
                 button.setButtonText (port.name);
                 button.setTitle ("MIDI Out " + port.name);
-                button.setTooltip (!port.available ? "Unavailable" : port.identifier.isEmpty() ? "Virtual port for apps on this Mac" : "");
+                button.subtitle = !port.available ? "Unavailable" : port.identifier.isEmpty() ? "Virtual port for apps on this Mac" : "";
+                button.setTooltip (!port.available ? port.name + " is unavailable." : "Send MIDI output to " + port.name + ".");
                 button.setEnabled (port.available);
                 button.setToggleState (port.selected, juce::dontSendNotification);
                 if (port.selected) selected = i;
@@ -443,7 +466,7 @@ namespace ksh::ui
             window.setVisible (tall.isVisible() || wide.isVisible() || zen.isVisible());
             const bool routing = ports.isVisible();
             devices.setTitle (routing ? "MIDI" : "Audio & MIDI");
-            devices.setVisible (routing || link.isVisible() || midi.isVisible() || audio.isVisible() || melodic.isVisible());
+            devices.setVisible (routing || link.isVisible() || midi.isVisible() || melodic.isVisible());
             const bool sidebar = window.isVisible() || devices.isVisible();
             const int columns = sidebar ? 3 : 2;
             constexpr int gap = 28, outer = 36, verticalInset = 24;
@@ -459,11 +482,18 @@ namespace ksh::ui
             const int w = juce::jmin (500, (width - 2 * outer - gap * (columns - 1)) / columns);
             const int middleWidth = w - w / 14;
             const int leftEdge = (width - middleWidth - (columns - 1) * (w + gap)) / 2;
-            const int appearanceHeight = Section::padding + (4 + tips.isVisible()) * unit;
+            const int appearanceHeight = Section::padding + (4 + tips.isVisible() + pinCompact.isVisible()) * unit;
             about.setBounds (leftEdge, top, w, height);
             auto middle = about.getBounds().withX (about.getRight() + gap).withWidth (middleWidth);
             appearance.setBounds (middle.removeFromTop (appearanceHeight));
-            recording.setBounds (middle.withTrimmedTop (gap));
+            middle.removeFromTop (gap);
+            recording.setBounds (middle.removeFromTop (Section::padding + 38 + Layout::touchTarget));
+            systemPanel.setVisible (audio.isVisible());
+            middle.removeFromTop (std::min (gap, std::max (0, middle.getHeight() - Section::padding - Layout::touchTarget)));
+            const int systemGap = juce::jlimit (0, 12, middle.getHeight() - Section::padding - Layout::touchTarget);
+            systemPanel.setBounds (middle.removeFromTop (Section::padding + unit + systemGap));
+            const auto systemBody = systemPanel.body().withTrimmedTop (systemGap);
+            audio.setBounds (systemBody.withSizeKeepingCentre (systemBody.getWidth(), Layout::touchTarget));
             auto column = about.getBounds().withX (middle.getRight() + gap);
             if (window.isVisible())
             {
@@ -487,8 +517,8 @@ namespace ksh::ui
             };
             website.setColour (juce::HyperlinkButton::textColourId, Palette::accent);
             website.setBounds (about.getLocalBounds().withSizeKeepingCentre (156, Layout::touchTarget)
-                                   .withY (about.getHeight() * 7 / 10 + 60));
-            wordmark.setBounds (about.getLocalBounds().withHeight (177).withY (about.getHeight() / 4 - 51));
+                                   .withY (about.getHeight() * 7 / 10 + 60 - (about.getHeight() / 4 - 51) / 2));
+            wordmark.setBounds (about.getLocalBounds().withHeight (177).withY ((about.getHeight() / 4 - 51) / 2));
             const auto area = wordmark.getLocalBounds().toFloat();
             wordmark.setArtworkBounds (area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 288.0f), area.getHeight()));
             stack (window);
@@ -516,21 +546,16 @@ namespace ksh::ui
                 portList.setSize (body.getWidth() - (listHeight > ports.getHeight() ? ports.getScrollBarThickness() : 0), listHeight);
                 for (int i = 0; i < destinations.size(); ++i)
                     destinations[i]->setBounds (0, i * unit, portList.getWidth(), unit);
-                if (melodic.isVisible())
-                {
-                    const int melodicWidth = audio.isVisible() ? (actions.getWidth() - 6) * 2 / 5 : actions.getWidth();
-                    melodic.setBounds (actions.removeFromLeft (melodicWidth));
-                    actions.removeFromLeft (6);
-                }
-                audio.setBounds (actions);
+                if (melodic.isVisible()) melodic.setBounds (actions);
             }
             auto body = recording.body();
             body.removeFromTop (38);
-            quantize.setBounds (body.removeFromTop (Layout::touchTarget));
-            body.removeFromTop (20 + 32); // Gap and Offset caption.
             body = body.withHeight (Layout::touchTarget);
-            earlier.setBounds (body.removeFromLeft (Layout::touchTarget));
-            later.setBounds (body.removeFromRight (Layout::touchTarget));
+            quantize.setBounds (body.removeFromLeft (body.getWidth() / 3));
+            body.removeFromLeft (16);
+            const int side = Layout::touchTarget;
+            earlier.setBounds (body.removeFromLeft (side));
+            later.setBounds (body.removeFromRight (side));
             offset.setBounds (body.reduced (6, 0));
         }
     };

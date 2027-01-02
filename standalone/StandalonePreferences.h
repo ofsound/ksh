@@ -11,16 +11,17 @@ namespace ksh
         library->restoreAccess (settings);
         processor.setProjectFile (library->currentFile());
        #else
+        const auto baseline = settings.getValue ("projectContentDigest");
        #if JUCE_MAC
         if (const auto file = processor.restoreMacProjectBookmark (settings.getValue ("macProjectBookmark")); file != juce::File())
         {
-            processor.setProjectFile (file);
+            processor.setProjectFile (file, baseline);
             return;
         }
        #endif
         const auto path = settings.getValue ("projectFile");
         const juce::File file = juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
-        processor.setProjectFile (file.existsAsFile() ? file : juce::File());
+        processor.setProjectFile (file.existsAsFile() ? file : juce::File(), baseline);
        #endif
     }
 
@@ -39,6 +40,7 @@ namespace ksh
        #else
         const auto file = processor.getProjectFile();
         settings.setValue ("projectFile", file.getFullPathName());
+        settings.setValue ("projectContentDigest", processor.projectBaselineFor (file));
        #if JUCE_MAC
         const auto bookmark = MacProjectFiles::makeBookmark (file);
         if (bookmark.isNotEmpty())

@@ -238,11 +238,48 @@ namespace ksh::ui
         return juce::jmax (juce::GlyphArrangement::getStringWidthInt (font (fontSize), label),
                           juce::GlyphArrangement::getStringWidthInt (font (fontSize, true), label)) + 40;
     }
+    // Gantari has proportional figures and no tabular feature. Give digits a
+    // fixed advance while leaving signs, decimal separators and units intact.
+    inline float arrangeValue (juce::GlyphArrangement& glyphs, juce::Font type, const juce::String& value)
+    {
+        const float slot = type.getHeight() * 0.56f;
+        // Decimal punctuation otherwise inherits pair kerning from its neighbouring digit.
+        type.setFeatureSetting ({ "kern", juce::FontFeatureSetting::featureDisabled });
+        glyphs.addLineOfText (type, value, 0, 0);
+        float width = 0;
+        for (int i = 0; i < glyphs.getNumGlyphs(); ++i)
+        {
+            auto& glyph = glyphs.getGlyph (i);
+            const float advance = glyph.getBounds().getWidth();
+            const float cell = juce::CharacterFunctions::isDigit (glyph.getCharacter()) ? slot : advance;
+            glyph.moveBy (width + (cell - advance) * 0.5f - glyph.getLeft(), 0);
+            width += cell;
+        }
+        return width;
+    }
+
+    inline void drawReadout (juce::Graphics& g, const juce::String& value, juce::Rectangle<float> bounds,
+                             juce::Justification align = juce::Justification::centred, bool forceFit = false)
+    {
+        if (bounds.isEmpty() || value.isEmpty()) return;
+        if (!forceFit && (value.length() > 24 || !value.containsAnyOf ("0123456789")))
+            return g.drawText (value, bounds, align, true);
+        const auto type = g.getCurrentFont();
+        juce::GlyphArrangement glyphs;
+        const float width = arrangeValue (glyphs, type, value);
+        if (width <= 0) return;
+        const auto scale = std::min (1.0f, bounds.getWidth() / width);
+        if (!forceFit && scale < 0.75f && !value.containsOnly ("0123456789.,%+-/ "))
+            return g.drawText (value, bounds, align, true);
+        const auto box = align.appliedToRectangle (juce::Rectangle<float> (width * scale, type.getHeight()), bounds);
+        glyphs.draw (g, juce::AffineTransform::scale (scale, 1.0f).translated (box.getX(), box.getY() + type.getAscent()));
+    }
+
     inline void text (juce::Graphics& g, const juce::String& value, juce::Rectangle<float> bounds, float size = 12.0f, juce::Colour colour = Palette::text, bool bold = false, juce::Justification align = juce::Justification::centred)
     {
         g.setColour (colour);
         g.setFont (font (size, bold));
-        g.drawText (value, bounds, align, true);
+        drawReadout (g, value, bounds, align);
     }
     inline void drawButtonLabel (juce::Graphics& g, const juce::String& label, juce::Rectangle<float> bounds, float size, juce::Colour ink)
     {
@@ -255,7 +292,7 @@ namespace ksh::ui
         }
         g.setColour (ink);
         g.setFont (type);
-        g.drawText (label, bounds, juce::Justification::centred, true);
+        drawReadout (g, label, bounds);
     }
     inline void drawCcNumber (juce::Graphics& g, const juce::String& number, juce::Rectangle<float> bounds,
                               juce::Colour labelInk, juce::Colour numberInk)
@@ -270,9 +307,9 @@ namespace ksh::ui
     {
         const auto type = font (size, true);
         juce::GlyphArrangement glyphs;
-        glyphs.addCurtailedLineOfText (type, value, 0.0f, 0.0f, bounds.getWidth(), true);
-        const auto line = glyphs.getBoundingBox (0, -1, true);
-        const float x = centred ? bounds.getCentreX() - line.getCentreX() : bounds.getX() - line.getX();
+        const auto width = arrangeValue (glyphs, type, value);
+        const float scale = std::min (1.0f, bounds.getWidth() / std::max (1.0f, width));
+        const float x = centred ? bounds.getCentreX() - width * scale * 0.5f : bounds.getX();
         const float baseline = bounds.getCentreY() + (type.getAscent() - type.getDescent()) * 0.5f;
         // Snap both labels to the same pixel grid even when the editor is scaled.
         const auto origin = control.getPosition().toFloat();
@@ -280,7 +317,7 @@ namespace ksh::ui
         const auto pixelPosition = (origin + juce::Point<float> (x, baseline)) * pixelScale;
         const auto offset = pixelPosition.roundToInt().toFloat() / pixelScale - origin;
         g.setColour (ink);
-        glyphs.draw (g, juce::AffineTransform::translation (offset));
+        glyphs.draw (g, juce::AffineTransform::scale (scale, 1.0f).translated (offset));
     }
     inline void drawShortcutHint (juce::Graphics& g, const juce::String& hint, juce::Rectangle<float> bounds,
                                   int controlHeight, juce::Justification alignment, float opacity = 1.0f)
@@ -1060,7 +1097,7 @@ namespace ksh::ui
                 g.drawRoundedRectangle (r, 4, 1);
                 return;
             }
-            // Jam changes state on press. Holding the button must not keep it lit after stopping.
+            // Capture changes state on press. Holding the button must not keep it lit after stopping.
             if (icon == "jam")
                 down = false;
             if (static_cast<bool> (b.getProperties()["gridToolbarAction"]))
@@ -1319,7 +1356,7 @@ namespace ksh::ui
                                              : Palette::text;
                     const bool compact = b.getHeight() < 60;
                     if (compact && !static_cast<bool> (b.getProperties()["hideJamLabel"]))
-                        text (g, "Jam", r.removeFromBottom (11.0f), 9.0f, ink, true);
+                        text (g, "Capture", r.removeFromBottom (11.0f), 9.0f, ink, true);
                     paintJamIcon (g, r, compact ? 22.0f : 38.0f, ink);
                     return;
                 }

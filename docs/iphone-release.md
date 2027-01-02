@@ -4,14 +4,14 @@ KSH has a dedicated compact native editor optimized for the iPhone 14 Pro Max in
 
 ## Standalone portrait
 
-Rotate an iPhone upright to work on one track at a time. Rotation keeps the current project, transport, Jam session and undo history. The landscape editor and portrait editor share one controller. Portrait preferences stay on the device. AUv3 continues to use its host layout.
+Rotate an iPhone upright to work on one track at a time. Rotation keeps the current project, transport, Capture session and undo history. The landscape editor and portrait editor share one controller. The factory template starts with eight percussion tracks in portrait and six in landscape. A local template saved with **Save As → Save as default** takes precedence in both orientations. AUv3 continues to use its host layout.
 
-- **Grid** shows 16 steps in reading order. Tap a step to toggle it, drag vertically for velocity or CC value, or hold to inspect it. Drag inspector values vertically. Cycle sets a simple repeat interval with a hit on the first pass. Rotate for custom cycle masks, individual split gates, advanced selection and Mod editing.
+- **Grid** shows 16 steps in reading order. Tap a step to toggle it, drag vertically for velocity or CC value, or hold to inspect it. Tap **Select** or hold a step, then tap other steps to edit them together. Drag inspector values vertically or tap cycle beats. The strip on each step shows its cycle. Tap **Done** to leave selection.
 - Swipe the pattern strip or track strip horizontally to see more choices. Swipe the grid or tap the range below it to change pages on long patterns. Tap the miniature or **Overview** to edit several tracks together. Tap a track name to return to focus.
-- **Play** triggers pads on touch-down. Fixed velocity uses the value in settings. In touch mode, the top of a pad is loudest. Tap **Jam**, play, then finish on the next downbeat.
-- **Sounds** edits the selected drum module or shared melodic sound. **Listen** auditions the current track. Kit buttons change multiple sound tracks together. Use Undo to restore the previous kit.
+- **Pads** triggers sounds on touch-down. Fixed velocity is 100. Tap **Capture**, play, then finish on the next downbeat.
+- **Sounds** edits the selected drum module or shared melodic sound. **Test** auditions a drum. Drag **Glide** vertically to adjust its time in milliseconds on the synth. Kit buttons change multiple sound tracks together. Use Undo to restore the previous kit.
 - **Song** appends the selected pattern. Select a block to move it, change its length or remove it. The song switch controls arrangement playback.
-- Tap the gear for projects, metronome, recording quantize, pattern length, rate, swing, pad velocity, step values and page follow. Drag the header tempo vertically.
+- Tap the gear for projects, recording quantize, grid length, grid division, swing and step values.
 
 ### Device checks before release
 
@@ -37,14 +37,22 @@ Resize, page changes, auxiliary panel switches and focus loss cancel active edit
 
 ## Project storage and optional iCloud
 
-iCloud is disabled by default (`KSH_IOS_ICLOUD_ENABLED=OFF`) so both the app
-and AUv3 can use a free Personal Team. Default project storage is the app's
-local `Documents/KSH/Projects` folder, visible in Files under On My iPhone/iPad.
-User scale presets live in the sibling `Scales` folder. The app
-does not request an iCloud container, observe account changes or run cloud
-library discovery in this mode. Use **Files / iCloud** in the Open dialog to
-open a project from iCloud Drive, or **Share / Save to Files** in Project Details
-to save a copy there.
+Personal Team builds default to private storage in each sandbox. The standalone
+uses Documents/KSH, visible in Files. Each AUv3 identifies its own private folder.
+Use Share to export a project from an extension in these builds.
+
+TestFlight enables the shared local library for the standalone, KSH and KSH MIDI.
+Register `group.com.ofsound.ksh` and enable App Groups on all three App IDs and
+profiles. For development, `KSH_IOS_APP_GROUP_ENABLED` follows
+`KSH_IOS_ICLOUD_ENABLED` unless explicitly set. Set the group option to ON
+to test shared local storage without iCloud. The shared folder lives inside
+the App Group. Use Share or iCloud Drive to access new files outside KSH.
+
+On upgrade, launch each extension once in its host as well as the standalone.
+Each imports its own private projects, melodic presets, colors and scales once.
+Originals stay in place. Matching copies merge and different files with the same
+name get an Imported suffix. Old private save destinations are detached, so use
+Save As or reopen the imported project. Existing iCloud files stay in place.
 
 To restore the shared library later, configure the relevant preset with
 `-DKSH_IOS_ICLOUD_ENABLED=ON` and use a paid Apple Developer Program team.
@@ -86,14 +94,24 @@ app preferences; they never enter project files or AUv3 host state. Replacing th
 project cancels outstanding file dialogs. Edits made during an asynchronous save
 remain marked as unsaved.
 
-Signing setup when iCloud is enabled: register `iCloud.com.ofsound.ksh` in the Apple Developer account
-and enable iCloud Documents access to that container for **both** the containing
-app and AUv3 App IDs/provisioning profiles. CMake then points both targets at
-`packaging/ios-projects.entitlements`; keep this fixed container when selecting
-a signing team in Xcode. Unsigned simulator/device builds cannot verify iCloud
-sync. Before release, test on signed iPhone and iPad devices using the same Apple
-account: cross-device creation/opening, offline editing/reconnection, conflicting
-saves, cancellation, standalone relaunch, AUv3 editor reopening, and sharing.
+For iCloud, register `iCloud.com.ofsound.ksh` and enable iCloud Documents
+for the app and both extensions. CMake combines the fixed iCloud entitlements
+with the local group and preserves the standalone Link capability.
+
+### Signed device release checks
+
+- On iPhone and iPad, start with different same-name files in the private
+  libraries. Upgrade, launch all three products, verify both copies and reopen
+  to check for duplicates. Repeat offline with iCloud disabled.
+- Save locally from each AUv3 and open from the app and the other AUv3.
+  Edit one project in two instances and verify the second save offers Save As.
+  Check iCloud on another device, including offline edits and reconnection.
+- Play with wired headphones and Bluetooth. Disconnect each and check local
+  playback stops, external notes release and Link peers keep running. Reconnect
+  and check manual Play. Test a phone call, a media services reset and resuming
+  from lock. Check idle background audio closes and active playback continues.
+- Force-terminate after an unsaved edit has been checkpointed, then reopen.
+  Verify the recovered copy is dirty and the original is unchanged.
 
 ## Build
 

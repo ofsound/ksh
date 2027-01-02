@@ -123,7 +123,7 @@ namespace ksh::ui
             return !compact && tabletPortraitHeight > 0 ? std::max (0.0f, portraitGridBudget() - gridHeight()) * 0.25f : 0.0f;
         }
         float toolbarY() const { return compact ? 0.0f : headerHeight + portraitGap(); }
-        int compactHeaderBottom() const { return railTopInset() + compactHeaderHeight + compactHeaderTopInset; }
+        int compactHeaderBottom() const { return railTopInset() + compactHeaderHeight + 2 * compactHeaderTopInset; }
         bool usesTransparentInspector() const { return !compact; }
         int inspectorHeight() const { return previewHeight - (usesTransparentInspector() ? transparentInspectorPadding : 0); }
         float gridY() const { return compact ? static_cast<float> (compactGridZen ? railTopInset() : compactHeaderBottom())
@@ -224,7 +224,7 @@ namespace ksh::ui
                 return gridExtent->left;
             const float left = compact ? 104.0f : static_cast<float> (fullGridStart);
             if (compact && phoneTrackControls)
-                return narrowTrackControls() ? 90.0f : left;
+                return (narrowTrackControls() ? 90.0f : left) + (canChoosePatternLayout() ? static_cast<float> (trackButtonSide() + 2) : 0.0f);
             return left - static_cast<float> (trackEndPadding() - trackGridOffset());
         }
         float gridWidth() const

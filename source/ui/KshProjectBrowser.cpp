@@ -191,6 +191,11 @@ namespace ksh::ui
         paintFavoriteHiHat (g, bounds.getCentre(), 34.0f, getToggleState(), enabled ? 1.0f : 0.45f);
     }
 
+    juce::File ProjectBrowser::defaultFile (const juce::PropertiesFile& prefs)
+    {
+        return prefs.getFile().getSiblingFile (prefs.getFile().getFileName() + ".template");
+    }
+
     ProjectBrowser::ProjectBrowser (juce::PropertiesFile& prefs, PluginProcessor& projectProcessor, bool melodicPresets)
         : presets (melodicPresets), favoritePreference (presets ? "favoriteMelodicPaths" : "favoriteProjectPaths"),
           preferences (prefs), processor (projectProcessor)
@@ -337,6 +342,37 @@ namespace ksh::ui
         newFolder.onClick = [this] { setFolderEditing (!addingFolder); };
         create.onClick = [this] { createFolder(); };
         favorite.onClick = [this] { toggleFavorite(); };
+        addChildComponent (saveDefault);
+        saveDefault.setTitle ("Save as default");
+        saveDefault.setTooltip ("Use this project for New on this device");
+        saveDefault.onClick = [this]
+        {
+            if (busy || presets || !saving || documentEpoch != processor.getUiBridge().getDocumentEpoch() || processor.hasRejectedHostState()) return;
+            const auto file = defaultFile (preferences);
+            const auto save = [this, file]
+            {
+                if (busy || !isVisible() || !saving || documentEpoch != processor.getUiBridge().getDocumentEpoch() || processor.hasRejectedHostState()) return;
+                auto snapshot = processor.enginePersistenceState();
+                snapshot["standaloneTransportPlaying"] = 0;
+                for (const auto* key : { "projectName", "projectDescription", "projectAuthor", "projectCreatedAt", "projectModifiedAt" })
+                    snapshot.erase (key);
+                const auto data = snapshot.dump();
+                const bool ok = data.size() <= 16 * 1024 * 1024 && file.getParentDirectory().createDirectory().wasOk()
+                    && file.replaceWithData (data.data(), data.size());
+                showStatus (ok ? "Default saved for new projects" : "Could not save the default template.");
+            };
+            if (!file.existsAsFile()) return save();
+            juce::PopupMenu menu;
+            menu.addItem (1, "Replace default");
+            menu.addItem (2, "Restore factory default");
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&saveDefault),
+                [safe = SafePointer<ProjectBrowser> (this), save, file] (int choice)
+                {
+                    if (!safe || !safe->isVisible() || safe->busy) return;
+                    if (choice == 1) save();
+                    if (choice == 2) safe->showStatus (file.deleteFile() ? "Factory default restored" : "Could not restore the factory default.");
+                });
+        };
         cancel.onClick = [this] { dismiss(); };
         import.onClick = [this]
         {
@@ -478,7 +514,8 @@ namespace ksh::ui
         paintProjectPane (g, panelBounds().toFloat());
         g.setColour (Palette::text.withAlpha (0.035f));
         if (!shortForm && !formOnly())
-            g.fillRoundedRectangle (locationGroupBounds.toFloat().reduced (0.5f, 4.0f), 7.0f);
+            for (auto* button : { &home, &cloud, &import, &favorites })
+                if (button->isVisible()) g.fillRoundedRectangle (button->getBounds().toFloat().reduced (0.5f, 4.0f), 7.0f);
         if (!shortForm && !presets)
         {
             const auto panel = keyboardArea.isEmpty() ? panelBounds() : keyboardArea;
@@ -683,7 +720,10 @@ namespace ksh::ui
         };
         auto content = (typing ? keyboardArea : panelBounds()).reduced (compact ? 14 : 28, compact ? 10 : 22);
         const bool showBrowser = !formOnly();
-        for (auto* button : { &back, &forward, &home, &favorites, &newFolder })
+        const bool showHistory = showBrowser && (!saving || presets);
+        back.setVisible (showHistory);
+        forward.setVisible (showHistory);
+        for (auto* button : { &home, &favorites, &newFolder })
             button->setVisible (showBrowser);
         cloud.setVisible (showBrowser && (locations.chooseCloudFolder || locations.cloudFolder != juce::File()));
         list.setVisible (showBrowser);
@@ -693,9 +733,12 @@ namespace ksh::ui
         locationGroupBounds = nav;
         if (showBrowser)
         {
-            back.setBounds (nav.removeFromLeft (target));
-            forward.setBounds (nav.removeFromLeft (target));
-            nav.removeFromLeft (gap);
+            if (showHistory)
+            {
+                back.setBounds (nav.removeFromLeft (target));
+                forward.setBounds (nav.removeFromLeft (target));
+                nav.removeFromLeft (gap);
+            }
             if (portraitPhone)
             {
                 locationGroupBounds = nav;
@@ -703,12 +746,13 @@ namespace ksh::ui
             }
             const int locationCount = 2 + static_cast<int> (cloud.isVisible()) + static_cast<int> (import.isVisible());
             const int titleWidth = presets || portraitPhone ? 0 : compact ? 124 : 180;
-            const int maxLocationWidth = juce::jmax (target, (nav.getWidth() - titleWidth) / locationCount);
+            const int spacing = std::clamp ((nav.getWidth() - titleWidth - locationCount * target) / (locationCount - 1), 0, 8);
+            const int maxLocationWidth = juce::jmax (target, (nav.getWidth() - titleWidth - spacing * (locationCount - 1)) / locationCount);
             const int groupLeft = nav.getX();
             home.setBounds (nav.removeFromLeft (juce::jmax (target, home.preferredWidth (maxLocationWidth))));
-            if (cloud.isVisible()) cloud.setBounds (nav.removeFromLeft (juce::jmax (target, cloud.preferredWidth (maxLocationWidth))));
-            if (import.isVisible()) import.setBounds (nav.removeFromLeft (juce::jmax (target, import.preferredWidth (maxLocationWidth))));
-            favorites.setBounds (nav.removeFromLeft (juce::jmax (target, favorites.preferredWidth (maxLocationWidth))));
+            if (cloud.isVisible()) cloud.setBounds (nav.removeFromLeft (spacing + juce::jmax (target, cloud.preferredWidth (maxLocationWidth))).withTrimmedLeft (spacing));
+            if (import.isVisible()) import.setBounds (nav.removeFromLeft (spacing + juce::jmax (target, import.preferredWidth (maxLocationWidth))).withTrimmedLeft (spacing));
+            favorites.setBounds (nav.removeFromLeft (spacing + juce::jmax (target, favorites.preferredWidth (maxLocationWidth))).withTrimmedLeft (spacing));
             if (!portraitPhone) locationGroupBounds = nav.withX (groupLeft).withWidth (nav.getX() - groupLeft);
         }
         content.removeFromTop (gap);
@@ -724,6 +768,11 @@ namespace ksh::ui
         if (saving && share.isVisible())
             share.setBounds (typing ? juce::Rectangle<int>() : actions.removeFromLeft (buttonWidth (share.getButtonText(), 76)));
        #endif
+        if (saveDefault.isVisible())
+        {
+            if (actions.getWidth() < 150 && !typing) actions = content.removeFromBottom (target);
+            saveDefault.setBounds (typing ? juce::Rectangle<int>() : actions.removeFromLeft (buttonWidth ("Save as default", 170)));
+        }
         const auto statusRow = content.removeFromBottom (compact ? 24 : 28);
         status.setBounds (statusRow);
         juce::Rectangle<int> contents;
@@ -1362,6 +1411,8 @@ namespace ksh::ui
         setBrowserControl (share);
        #endif
         primary.setEnabled (!busy && (saving ? !showingFavorites() : entry != nullptr));
+        saveDefault.setVisible (saving && !presets && !editingCurrent && !addingFolder);
+        saveDefault.setEnabled (!busy);
         cancel.setEnabled (!busy);
         for (auto* field : std::initializer_list<juce::TextEditor*> { &name, &author, &description })
         {

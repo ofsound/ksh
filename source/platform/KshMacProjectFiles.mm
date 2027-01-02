@@ -1,6 +1,10 @@
 #include "KshMacProjectFiles.h"
 #include "KshScalePresetLibrary.h"
 #import <Foundation/Foundation.h>
+#import <CommonCrypto/CommonDigest.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace ksh
 {
@@ -108,7 +112,14 @@ namespace ksh
         scopedFile = juce::File();
     }
 
-    juce::Result MacProjectFiles::replace (const juce::File& file, const juce::MemoryBlock& data)
+    juce::String MacProjectFiles::digest (const juce::MemoryBlock& data)
+    {
+        unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256 (data.getData(), static_cast<CC_LONG> (data.getSize()), hash);
+        return juce::String::toHexString (hash, CC_SHA256_DIGEST_LENGTH, 0);
+    }
+
+    juce::Result MacProjectFiles::replace (const juce::File& file, const juce::MemoryBlock& data, const juce::String& expected)
     {
         auto* manager = [NSFileManager defaultManager];
         auto* payload = [NSData dataWithBytes:data.getData() length:data.getSize()];
@@ -116,9 +127,25 @@ namespace ksh
         NSError* coordinationError = nil;
         __block NSError* writeError = nil;
         __block BOOL saved = NO;
-        [coordinator coordinateWritingItemAtURL:fileURL (file) options:NSFileCoordinatorWritingForReplacing
-                                          error:&coordinationError byAccessor:^(NSURL* destination)
+        __block BOOL conflict = NO;
+        auto write = ^(NSURL* destination)
         {
+            // Validate inside the writer's critical section, never before it.
+            juce::MemoryBlock previous;
+            const auto target = fileFromURL (destination);
+            if (expected.isEmpty() || target.getSize() > 16 * 1024 * 1024
+                || [NSFileVersion unresolvedConflictVersionsOfItemAtURL:destination].count > 0
+                || !target.loadFileAsData (previous) || digest (previous) != expected)
+            {
+                conflict = YES;
+                return;
+            }
+            juce::TemporaryFile temporary (target);
+            if (temporary.getFile().replaceWithData (data.getData(), data.getSize()))
+            {
+                saved = temporary.overwriteTargetFileWithTemporary();
+                return;
+            }
             // A file-only grant does not cover an adjacent temp file. Foundation
             // supplies an accessible staging directory on the destination volume.
             auto* staging = [manager URLForDirectory:NSItemReplacementDirectory inDomain:NSUserDomainMask
@@ -130,8 +157,31 @@ namespace ksh
                  && [manager replaceItemAtURL:destination withItemAtURL:candidate backupItemName:nil
                                        options:0 resultingItemURL:nil error:&writeError];
             [manager removeItemAtURL:staging error:nil];
-        }];
+        };
 
+        auto* url = fileURL (file);
+        const auto path = file.getFullPathName();
+        if ([manager isUbiquitousItemAtURL:url] || path.contains ("/Mobile Documents/") || path.contains ("/CloudStorage/"))
+        {
+            [coordinator coordinateWritingItemAtURL:url options:NSFileCoordinatorWritingForReplacing
+                                               error:&coordinationError byAccessor:write];
+        }
+        else
+        {
+            // Local files also work in hosts without file coordination services.
+            // Lock the original and reject a stale descriptor after an atomic rename.
+            const int fd = ::open (path.toRawUTF8(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            const juce::ScopeGuard closeFile { [fd] { if (fd >= 0) ::close (fd); } };
+            struct stat locked {}, current {};
+            if (fd < 0 || ::flock (fd, LOCK_EX | LOCK_NB) != 0 || ::fstat (fd, &locked) != 0
+                || ::stat (path.toRawUTF8(), &current) != 0 || current.st_ino != locked.st_ino || current.st_dev != locked.st_dev)
+                conflict = YES;
+            else
+                write (url);
+        }
+
+        if (conflict)
+            return juce::Result::fail ("This project changed elsewhere or could not be verified. Use Save As to keep your edits, then reopen the original.");
         if (saved && coordinationError == nil)
             return juce::Result::ok();
         const auto description = juce::String::fromUTF8 ((coordinationError != nil ? coordinationError : writeError).localizedDescription.UTF8String);

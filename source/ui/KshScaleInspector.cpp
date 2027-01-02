@@ -31,6 +31,7 @@ namespace ksh::ui
             addAndMakeVisible (*button);
         factory.getProperties().set ("dropdown", true);
         save.getProperties().set ("insetProjectArtwork", true);
+        cancel.getProperties().set ("insetProjectArtwork", true);
         factory.setTitle ("Scale preset");
         open.setTitle ("Open user scale");
         saveAs.setTitle ("Save scale as");
@@ -241,7 +242,7 @@ namespace ksh::ui
                 form.removeFromRight (gap);
             }
            #endif
-            name.setBounds (form.reduced (0, 1));
+            name.setBounds (form.reduced (0, footerArtworkInset));
             status.setBounds (form.withY (form.getBottom() + 2).withHeight (22));
             return;
         }

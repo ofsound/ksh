@@ -1,3 +1,6 @@
+#include "../standalone/StandaloneAudioSession.h"
+#include "../standalone/StandaloneRecovery.h"
+#include <platform/KshLibraryMigration.h>
 #include <PluginProcessor.h>
 #include <PluginEditor.h>
 #include "../standalone/StandalonePreferences.h"
@@ -1268,8 +1271,8 @@ TEST_CASE ("The project browser supports Save As and Open through a cloud folder
     REQUIRE (favorites != nullptr);
     CHECK (browseFiles->isVisible());
     CHECK (browseFiles->getY() == cloudButton->getY());
-    CHECK (browseFiles->getX() == cloudButton->getRight());
-    CHECK (favorites->getX() == browseFiles->getRight());
+    CHECK (browseFiles->getX() > cloudButton->getRight());
+    CHECK (favorites->getX() > browseFiles->getRight());
     SECTION ("Browse Files opens the external picker")
     {
         browseFiles->onClick();
@@ -1514,7 +1517,8 @@ TEST_CASE ("iPad standalone and AUv3 fit the safe area as their windows narrow",
                                                             : juce::AudioProcessor::wrapperType_AudioUnitv3);
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
-    PluginEditor editor (processor, standalone);
+    juce::TemporaryFile preferences (".settings");
+    PluginEditor editor (processor, standalone, std::make_shared<juce::PropertiesFile> (preferences.getFile(), juce::PropertiesFile::Options {}));
     auto& view = PluginEditorTestPeer::view (editor);
     view.layout.touchTracks = true;
     if (!standalone)
@@ -1555,6 +1559,13 @@ TEST_CASE ("iPad standalone and AUv3 fit the safe area as their windows narrow",
     checkViewport ({ 720, 25, 320, 690 }, { 45, 14, 20, 0 }, !standalone);
     checkViewport ({ 0, 0, 900, 450 }, { 0, 0, 0, 0 }, true);
     checkViewport ({ 0, 0, 900, 720 }, { 0, 0, 0, 0 }, false);
+    if (!standalone)
+    {
+        view.samplePreferences().setValue ("alwaysShowPlugin", true);
+        checkViewport ({ 0, 0, 1194, 834 }, { 24, 0, 20, 0 }, true, "ipad-auv3-pinned.png");
+        view.samplePreferences().setValue ("alwaysShowPlugin", false);
+        checkViewport ({ 0, 0, 1194, 834 }, { 24, 0, 20, 0 }, false);
+    }
 }
 
 TEST_CASE ("DAW sessions remember editor zoom independently of project files", "[plugin][persistence]")
@@ -1762,6 +1773,44 @@ TEST_CASE ("Rejected downloaded projects preserve the current save destination a
     CHECK (getPluginState (processor) == before);
 }
 
+TEST_CASE ("Save as default snapshots the project independently of its file and preserves recovery", "[template]")
+{
+    using ksh::ui::ProjectBrowser;
+    juce::TemporaryFile settings (".settings");
+    auto prefs = std::make_shared<juce::PropertiesFile> (settings.getFile(), juce::PropertiesFile::Options {});
+    const auto file = ProjectBrowser::defaultFile (*prefs);
+    PluginProcessor processor;
+    PluginEditor editor (processor, true, prefs);
+    processor.setProjectMetadata ("Original", "notes", {}, {}, "Author");
+    processor.setPatternRecordingOffsetMs (18);
+    ProjectBrowser browser (*prefs, processor);
+    browser.setSize (430, 839);
+    browser.open (settings.getFile().getParentDirectory(), {}, ProjectBrowser::Details { "Sequence", "Author", "Notes" }, {}, {});
+    for (auto* child : browser.getChildren())
+        if (child->getTitle() == "Save as default")
+        {
+            REQUIRE (child->isVisible());
+            REQUIRE_FALSE (child->getBounds().isEmpty());
+            dynamic_cast<juce::TextButton&> (*child).onClick();
+        }
+    REQUIRE (file.existsAsFile());
+    browser.dismiss();
+    CHECK (processor.getProjectName() == "Original");
+    processor.setPatternRecordingOffsetMs (-12);
+    editor.createNewProject ([] (juce::var result) { REQUIRE (static_cast<bool> (result["success"])); });
+    CHECK (processor.getPatternRecordingOffsetMs() == 18);
+    CHECK (processor.getProjectName() == "Untitled Project");
+    CHECK (processor.getProjectFile() == juce::File());
+    CHECK_FALSE (processor.isDocumentModified());
+    REQUIRE (processor.restorePreviousProject());
+    CHECK (processor.getPatternRecordingOffsetMs() == -12);
+    CHECK (processor.getProjectName() == "Original");
+    REQUIRE (file.replaceWithText ("bad template"));
+    editor.createNewProject ([] (juce::var result) { REQUIRE_FALSE (static_cast<bool> (result["success"])); });
+    CHECK (processor.getProjectName() == "Original");
+    REQUIRE (file.deleteFile());
+}
+
 TEST_CASE ("Portrait rotates the live standalone editor without a document transition", "[native-ui][iphone][portrait]")
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -1808,21 +1857,37 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         REQUIRE (output.truncate().wasOk());
         REQUIRE (juce::PNGImageFormat().writeImageToStream (image, output));
     };
+    const auto openFirstDrum = [&]
+    {
+        tap (268, 806);
+        tap (50, host.layout.reverseTracks ? 738.0f : 250.0f);
+    };
     const auto tapPads = [&] { tap (55, 806); };
     const auto tapGrid = [&] { tap (160, 806); };
     SECTION ("Fresh portrait projects open on Pads with a shared kit selector")
     {
+        REQUIRE (controller.state.playback.channels[7].sound.enabled);
+        REQUIRE_FALSE (controller.state.playback.channels[8].sound.enabled);
         const auto kit = [&] { return controller.state.playback.channels[0].sound.factorySampleIndex() / TrackSound::kitSize; };
         REQUIRE (kit() == 0);
+        tap (210, 698);
+        tap (60, 120);
+        CHECK (kit() == 0);
+        tap (210, 698);
+        tap (210, 394);
+        CHECK (kit() == 1);
+        controller.undo();
+        CHECK (kit() == 0);
         tap (390, 698);
         CHECK (kit() == 1);
-        tap (268, 806);
+        openFirstDrum();
         tap (36, 750);
         CHECK (kit() == 0);
         tapGrid();
         editor.createNewProject ([] (juce::var result) { REQUIRE (static_cast<bool> (result["success"])); });
         tap (390, 698);
         CHECK (kit() == 1);
+        CHECK (controller.state.playback.channels[7].sound.enabled);
         controller.undo();
         CHECK (kit() == 0);
         PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 20, 375, 647 }, true);
@@ -1835,16 +1900,15 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     {
         host.layout.reverseTracks = false;
         tap (268, 806);
-        tap (382, 185);
         const auto before = controller.trackMix();
         portrait->mouseDown (event (330, 280));
         CHECK (controller.trackMix().muted[0]);
-        portrait->mouseDrag (event (388, 460));
+        portrait->mouseDrag (event (388, 395));
         CHECK (controller.trackMix().muted.count() == 3);
         CHECK (controller.trackMix().solo.none());
-        portrait->mouseDrag (event (330, 370));
+        portrait->mouseDrag (event (330, 325));
         CHECK (controller.trackMix().muted.count() == 2);
-        portrait->mouseUp (event (330, 370));
+        portrait->mouseUp (event (330, 325));
         controller.undo();
         CHECK (controller.trackMix() == before);
         portrait->mouseDown (event (390, 460));
@@ -1891,7 +1955,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     }
     SECTION ("Fine tuning changes sensitivity without losing the previous drag")
     {
-        tap (268, 806);
+        openFirstDrum();
         const auto& sound = controller.state.playback.channels[0].sound;
         const auto tuning = [&] { return sound.precise (TrackSound::tune, sound.current().semitones); };
         const auto fine = [&] (float y)
@@ -1912,7 +1976,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     }
     SECTION ("Holding a Sounds tab returns to the corresponding focused track")
     {
-        tap (268, 806);
+        openFirstDrum();
         portrait->mouseDown (event (112, 125));
         portrait->mouseUp (event (112, 125, 430));
         tap (60, 200);
@@ -1925,7 +1989,6 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         const auto& playback = controller.state.playback;
         const auto& patch = playback.melodic.patch;
         tap (268, 806);
-        tap (382, 185);
         capture ("portrait-rack");
         tap (334, 250);
         CHECK (controller.trackMix().muted[0]);
@@ -1978,6 +2041,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     {
         controller.command ("channel_cc", { 1, 0, 0, 1 }, "Note track");
         tap (268, 806);
+        tap (50, 185);
         capture ("portrait-synth");
         const auto before = controller.state.playback.melodic.patch;
         portrait->mouseDown (event (62, 307));
@@ -2079,8 +2143,8 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         CHECK (controller.cell ({ 0, 16 }).enabled);
         tap (350, 590);
         capture ("portrait-overview");
-        tap (365, 750);
-        tap (268, 806);
+        tap (30, 140);
+        openFirstDrum();
         capture ("portrait-sounds");
         tap (238, 185);
         REQUIRE (controller.trackMix().solo[0]);
@@ -2109,6 +2173,22 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         tap (80, 745);
         CHECK_FALSE (processor.pollJamCapture());
         CHECK (controller.state.documentEpoch == epoch);
+    }
+    SECTION ("Select multiple steps, change their cycle and undo together")
+    {
+        tap (60, 200);
+        tap (160, 200);
+        portrait->mouseDown (event (60, 200));
+        portrait->mouseUp (event (60, 200, 420));
+        tap (160, 200);
+        tap (80, 750);
+        REQUIRE (controller.cell ({ 0, 0 }).cycle == 2);
+        REQUIRE (controller.cell ({ 0, 1 }).cycle == 2);
+        CHECK (controller.cell ({ 0, 1 }).enabled);
+        capture ("portrait-multi");
+        controller.undo();
+        CHECK (controller.cell ({ 0, 0 }).cycle == 1);
+        CHECK (controller.cell ({ 0, 1 }).cycle == 1);
     }
     SECTION ("holding a step opens a stationary inspector and split edits undo together")
     {
@@ -2310,7 +2390,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         CHECK_FALSE (controller.cell ({ 0, 0 }).enabled);
         CHECK (controller.cell ({ 0, columns }).enabled);
 
-        const auto lockX = static_cast<float> (width) - 125;
+        const auto lockX = static_cast<float> (width) - 64;
         tap (lockX, 750);
         REQUIRE (processor.getPlaybackPageLoop().stepCount == columns);
         advanceTo (columns);
@@ -2494,7 +2574,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         CHECK (controller.cell ({ 0, 0 }).span == 1);
         CHECK (controller.cell ({ 0, 0 }).cycleMask == 5);
     }
-    SECTION ("the Jam pad and header launch the downbeat before release")
+    SECTION ("the Capture pad and header launch the downbeat before release")
     {
         const bool header = GENERATE (false, true);
         processor.prepareToPlay (48000, 512);
@@ -2502,7 +2582,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         tap (80, 745);
         REQUIRE (processor.triggerTrackFromUi (0, 115));
         REQUIRE (processor.pollJamCapture());
-        juce::Thread::sleep (1000); // A valid Jam must span at least 800 ms.
+        juce::Thread::sleep (1000); // A valid Capture must span at least 800 ms.
         juce::AudioBuffer<float> audio (2, 512);
         juce::MidiBuffer midi;
         processor.processBlock (audio, midi);
@@ -2519,7 +2599,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     {
         controller.command ("channel_sound", { 1, TrackSound::volume, 45 }, "Set volume");
         controller.command ("channel_sound", { 1, TrackSound::decay, 23 }, "Set decay");
-        tap (268, 806);
+        openFirstDrum();
         tap (320, 660);
         tap (320, 260);
         CHECK (controller.state.playback.channels[0].sound.level == 45);
@@ -2536,7 +2616,7 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
     SECTION ("filter and envelope previews follow dial drags")
     {
         processor.prepareToPlay (48000, 512);
-        tap (268, 806);
+        openFirstDrum();
         const auto snapshot = [&] { return portrait->createComponentSnapshot (portrait->getLocalBounds()); };
         const auto idle = snapshot();
         portrait->mouseDown (event (210, 265));
@@ -2604,4 +2684,158 @@ TEST_CASE ("Tall iPhone AUv3 panes never activate standalone portrait", "[native
     PluginEditorTestPeer::layoutMobileViewport (editor, { 0, 0, 390, 720 }, true);
     CHECK (editor.findChildWithID ("portrait") == nullptr);
     CHECK (PluginEditorTestPeer::view (editor).isVisible());
+}
+
+TEST_CASE ("A stale desktop save never replaces another instance's edits", "[persistence][reliability]")
+{
+    juce::TemporaryFile temp (".kshproject");
+    const auto file = temp.getFile();
+    PluginProcessor first, second;
+    REQUIRE (file.replaceWithText (first.enginePersistenceState().dump()));
+    PluginEditor a (first), b (second);
+    juce::String error;
+    REQUIRE (PluginEditorTestPeer::load (a, file, error));
+    REQUIRE (PluginEditorTestPeer::load (b, file, error));
+    juce::PropertySet settings;
+    ksh::saveStandaloneProjectFile (second, settings);
+    auto save = [] (PluginEditor& editor)
+    {
+        juce::var response;
+        editor.saveProject ([&] (juce::var result) { response = result; });
+        return response;
+    };
+    REQUIRE (first.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 73 }));
+    const auto firstSave = save (a);
+    INFO (firstSave["error"].toString().toStdString());
+    REQUIRE (static_cast<bool> (firstSave["success"]));
+    REQUIRE (first.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 74 }));
+    REQUIRE (static_cast<bool> (save (a)["success"]));
+    const auto latest = file.loadFileAsString();
+    REQUIRE (second.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 92 }));
+    SECTION ("existing editor") {}
+    SECTION ("restored bookmark") { ksh::restoreStandaloneProjectFile (second, settings); }
+    SECTION ("legacy settings without a baseline") { second.setProjectFile (file); }
+    auto result = save (b);
+    REQUIRE (result.isObject());
+    CHECK_FALSE (static_cast<bool> (result["success"]));
+    CHECK (second.isDocumentModified());
+    CHECK (file.loadFileAsString() == latest);
+}
+
+TEST_CASE ("Recovery restores the last dirty snapshot as a detached copy", "[persistence][reliability]")
+{
+    juce::TemporaryFile temp;
+    const auto root = temp.getFile();
+    const juce::ScopeGuard cleanup { [&] { root.deleteRecursively(); } };
+    REQUIRE (root.createDirectory().wasOk());
+    auto original = root.getChildFile ("Original.kshproject");
+    REQUIRE (original.replaceWithText ("untouched"));
+    {
+        auto instance = std::make_unique<PluginProcessor>();
+        auto& p = *instance;
+        p.setProjectFile (original);
+        StandaloneRecovery recovery (p, root);
+        REQUIRE (recovery.start() == StandaloneRecovery::Startup::normal);
+        REQUIRE (p.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 88 }));
+        recovery.poll();
+        recovery.drain();
+        CHECK (p.isDocumentModified());
+        CHECK (original.loadFileAsString() == "untouched");
+       #if JUCE_MAC
+        auto other = std::make_unique<PluginProcessor>();
+        StandaloneRecovery concurrent (*other, root);
+        REQUIRE (concurrent.start() == StandaloneRecovery::Startup::normal);
+       #endif
+    }
+    {
+        auto instance = std::make_unique<PluginProcessor>();
+        auto& p = *instance;
+        p.setProjectFile (original);
+        StandaloneRecovery afterCrash (p, root);
+        REQUIRE (afterCrash.start() == StandaloneRecovery::Startup::recovered);
+        CHECK (p.engineStateSnapshot().sources[0][0][0].velocity == 88);
+        CHECK (p.getProjectFile() == juce::File());
+        CHECK (p.isDocumentModified());
+        afterCrash.persisted();
+    }
+    PluginProcessor clean;
+    StandaloneRecovery restart (clean, root);
+    CHECK (restart.start() == StandaloneRecovery::Startup::normal);
+    CHECK (original.loadFileAsString() == "untouched");
+}
+
+TEST_CASE ("Unreadable checkpoints are retained without replacing the working document", "[persistence][reliability]")
+{
+    juce::TemporaryFile temp;
+    const auto root = temp.getFile();
+    const juce::ScopeGuard cleanup { [&] { root.deleteRecursively(); } };
+    REQUIRE (root.createDirectory().wasOk());
+    REQUIRE (root.getChildFile ("Session-1.kshproject").replaceWithText ("damaged"));
+    PluginProcessor p;
+    REQUIRE (p.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 79 }));
+    StandaloneRecovery recovery (p, root);
+    CHECK (recovery.start() == StandaloneRecovery::Startup::unreadable);
+    CHECK (p.engineStateSnapshot().sources[0][0][0].velocity == 79);
+    recovery.persisted();
+    const auto files = root.findChildFiles (juce::File::findFiles, false, "*.kshproject");
+    REQUIRE (files.size() == 1);
+    CHECK (files[0].loadFileAsString() == "damaged");
+}
+
+#if JUCE_MAC
+TEST_CASE ("App Group migration preserves both private libraries and retries without duplicates", "[persistence][reliability]")
+{
+    juce::TemporaryFile temp;
+    const auto root = temp.getFile();
+    const juce::ScopeGuard cleanup { [&] { root.deleteRecursively(); } };
+    const auto shared = root.getChildFile ("group"), support = root.getChildFile ("support");
+    const auto app = root.getChildFile ("app"), extension = root.getChildFile ("extension");
+    const auto path = "Projects/Live/Beat.kshproject";
+    for (const auto& folder : { app, extension })
+    {
+        REQUIRE (folder.getChildFile ("Projects/Live").createDirectory().wasOk());
+        REQUIRE (folder.getChildFile (path).replaceWithText (folder.getFileName()));
+        REQUIRE (folder.getChildFile ("Melodic").createDirectory().wasOk());
+        REQUIRE (folder.getChildFile ("Melodic/Bass.kshmelodic").replaceWithText ("same"));
+    }
+    REQUIRE (support.getChildFile ("Scales").createDirectory().wasOk());
+    REQUIRE (support.getChildFile ("Scales/Custom.kshscale").replaceWithText ("scale"));
+    REQUIRE (app.getChildFile ("Colors").createDirectory().wasOk());
+    REQUIRE (app.getChildFile ("Colors/Blue.kshcolors").replaceWithText ("colors"));
+    REQUIRE (importPrivateLibrary (app, support, shared, "app"));
+    REQUIRE (importLibraryFolder (extension, shared));
+    REQUIRE (importPrivateLibrary (extension, support, shared, "extension"));
+    CHECK (shared.getChildFile (path).loadFileAsString() == "app");
+    CHECK (shared.getChildFile ("Projects/Live/Beat (Imported 1).kshproject").loadFileAsString() == "extension");
+    CHECK (extension.getChildFile (path).loadFileAsString() == "extension");
+    CHECK (shared.findChildFiles (juce::File::findFiles, true, "*.kshproject").size() == 2);
+    CHECK (shared.findChildFiles (juce::File::findFiles, true, "*.kshmelodic").size() == 1);
+    CHECK (shared.getChildFile ("Scales/Custom.kshscale").loadFileAsString() == "scale");
+    CHECK (shared.getChildFile ("Colors/Blue.kshcolors").loadFileAsString() == "colors");
+    REQUIRE (shared.getChildFile (path).deleteFile());
+    REQUIRE (importPrivateLibrary (app, support, shared, "app"));
+    CHECK_FALSE (shared.getChildFile (path).exists());
+}
+#endif
+
+TEST_CASE ("Audio session recovery respects interruptions, suspension and bounded restart attempts", "[standalone][reliability]")
+{
+    AudioSessionRecovery session;
+    using Action = AudioSessionRecovery::Action;
+    CHECK (session.event (SessionEvent::interrupted) == Action::none);
+    CHECK (session.event (SessionEvent::routeChanged) == Action::none);
+    CHECK (session.event (SessionEvent::ended) == Action::check);
+    CHECK (session.event (SessionEvent::lost) == Action::none);
+    CHECK (session.resume (true) == Action::none);
+    CHECK (session.event (SessionEvent::reset) == Action::reopen);
+    session.foreground = false;
+    CHECK (session.event (SessionEvent::disconnected) == Action::none);
+    CHECK (session.event (SessionEvent::reset) == Action::none);
+    CHECK (session.resume (true) == Action::reopen);
+    CHECK (session.resume (false) == Action::reopen);
+    session.retries = 2;
+    CHECK_FALSE (session.shouldRetry (true));
+    CHECK (session.shouldRetry (false));
+    CHECK (session.shouldRetry (false));
+    CHECK_FALSE (session.shouldRetry (false));
 }

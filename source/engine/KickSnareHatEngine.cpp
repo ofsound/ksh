@@ -430,6 +430,52 @@ void KickSnareHatEngine::setSong (const Song& arrangement)
     status ([] { return std::string { "song" }; });
 }
 
+static bool validModLine (const nlohmann::json& entry, bool allowClear)
+{
+    if (!entry.is_array() || entry.size() != 5 || !entry[0].is_number_integer() || entry[0] < 0 || entry[0] >= Constants::sourceCount
+        || !entry[1].is_number_integer() || entry[1] < 0 || entry[1] > Constants::maxChannels
+        || !entry[2].is_number_integer() || !entry[3].is_boolean() || !entry[4].is_array()) return false;
+    const auto lanes = MelodicRack::lanesFor (entry[1] == Constants::maxChannels);
+    const auto& nodes = entry[4];
+    if (allowClear && nodes.empty()) return entry[2] >= -1 && entry[2] < static_cast<int> (lanes.size()) && !entry[3].get<bool>();
+    if (entry[2] < 0 || entry[2] >= lanes.size() || nodes.size() < 2 || nodes.size() > ModLine::maxNodes) return false;
+    const auto lane = lanes[entry[2].get<size_t>()];
+    int previous = -1;
+    for (const auto& n : nodes)
+    {
+        if (!n.is_array() || n.size() != 3 || !n[0].is_number_integer() || n[0] <= previous || n[0] > ModLine::extent
+            || !n[1].is_number_integer() || n[1] < 1 || n[1] > lane.high - lane.low + 1
+            || !n[2].is_number_integer() || n[2] < -1000 || n[2] > 1000) return false;
+        previous = n[0].get<int>();
+    }
+    return nodes.front()[0] == 0 && previous == ModLine::extent;
+}
+
+bool KickSnareHatEngine::editModLine (const nlohmann::json& entry)
+{
+    if (!validModLine (entry, true)) return false;
+    auto& lines = sourceSettings[entry[0].get<size_t>()].lines[entry[1].get<size_t>()];
+    if (entry[2] == -1) lines.clear();
+    else
+    {
+        const auto lane = entry[2].get<size_t>();
+        const auto it = std::ranges::find (lines, lane, &ModLine::lane);
+        if (entry[4].empty())
+        {
+            if (it != lines.end()) lines.erase (it);
+        }
+        else
+        {
+            ModLine line { lane, entry[3].get<bool>(), {} };
+            for (const auto& n : entry[4]) line.nodes.push_back ({ n[0].get<int>(), n[1].get<int>(), n[2].get<int>() });
+            if (it == lines.end()) lines.push_back (std::move (line));
+            else *it = std::move (line);
+        }
+    }
+    ++playbackSnapshotVersion_;
+    return true;
+}
+
 bool KickSnareHatEngine::editMelodicLocks (const nlohmann::json& edits)
 {
     if (!edits.is_array() || edits.empty() || edits.size() > Constants::maxSteps * MelodicRack::lanes.size()
@@ -792,6 +838,7 @@ void KickSnareHatEngine::resetSourceChannel (int source, int channel)
     source = clampSource (source);
     channel = clampChannel (channel);
 
+    sourceSettings[static_cast<size_t> (source)].lines[static_cast<size_t> (channel)].clear();
     sourceChannelMutes[static_cast<size_t> (source)][static_cast<size_t> (channel)] = false;
 
     for (int step = 0; step < Constants::maxSteps; ++step)
@@ -808,7 +855,7 @@ void KickSnareHatEngine::resetSourceChannel (int source, int channel)
     status ([&] { return "source_channel_reset " + std::to_string (source + 1) + " " + std::to_string (channel + 1); });
 }
 
-void KickSnareHatEngine::copySourcePattern (int source, int destination)
+void KickSnareHatEngine::copySourcePattern (int source, int destination, int trackMask)
 {
     source = clampSource (source);
     destination = clampSource (destination);
@@ -816,9 +863,40 @@ void KickSnareHatEngine::copySourcePattern (int source, int destination)
     if (source == destination)
         return;
 
-    sources[static_cast<size_t> (destination)] = sources[static_cast<size_t> (source)];
-    sourceSettings[static_cast<size_t> (destination)] = sourceSettings[static_cast<size_t> (source)];
-    sourceChannelMutes[static_cast<size_t> (destination)] = sourceChannelMutes[static_cast<size_t> (source)];
+    const auto from = static_cast<size_t> (source);
+    const auto to = static_cast<size_t> (destination);
+    auto& target = sourceSettings[to];
+    const auto& origin = sourceSettings[from];
+    if (trackMask == 0)
+    {
+        sources[to] = sources[from];
+        target = origin;
+        sourceChannelMutes[to] = sourceChannelMutes[from];
+    }
+    else
+    {
+        // Only a pristine slot inherits the clock. Preserve existing timing and shared synth automation.
+        if (target == defaultSourceSettings() && std::ranges::none_of (sourceChannelMutes[to], [] (bool muted) { return muted; })
+            && std::ranges::all_of (sources[to], [] (const auto& row)
+                { return std::ranges::all_of (row, [] (const Cell& cell) { return cell == defaultCell(); }); }))
+        {
+            target.stepCount = origin.stepCount;
+            target.rate = origin.rate;
+            for (auto& range : target.loopRanges)
+                range.loopLength = target.stepCount;
+        }
+        for (size_t ch = 0; ch < Constants::maxChannels; ++ch)
+        {
+            if ((trackMask & (1 << ch)) == 0)
+                continue;
+            sources[to][ch] = sources[from][ch];
+            sourceChannelMutes[to][ch] = sourceChannelMutes[from][ch];
+            target.lines[ch] = origin.lines[ch];
+            target.playbackModes[ch] = origin.playbackModes[ch];
+            target.loopRanges[ch] = origin.loopRanges[ch];
+            clampLoopRange (target.loopRanges[ch], target.stepCount);
+        }
+    }
     if (destination == staticSource)
         applyActiveSourceSettings();
 
@@ -831,6 +909,7 @@ void KickSnareHatEngine::replaceActivePattern (const SourcePattern& pattern, int
     const auto source = static_cast<size_t> (activeSettingsSource());
     auto& settings = sourceSettings[source];
     settings.melodicLocks = {};
+    settings.lines = {};
     settings.stepCount = clampInt (steps, 1, Constants::maxSteps);
     settings.rate = "16n";
     for (int channel = 0; channel < channelCount; ++channel)
@@ -1431,6 +1510,14 @@ nlohmann::json KickSnareHatEngine::documentToJson (const DocumentSettings& setti
     auto extraMotion = nlohmann::json::array();
     for (size_t src = 0; src < settingsIn.sourceSettings.size(); ++src)
     {
+        const auto& lists = settingsIn.sourceSettings[src].lines;
+        for (size_t ch = 0; ch < lists.size(); ++ch)
+            for (const auto& line : lists[ch])
+            {
+                auto nodes = nlohmann::json::array();
+                for (const auto& n : line.nodes) nodes.push_back ({ n.x, n.code, n.bend });
+                state["modLines"].push_back ({ src, ch, line.lane, line.active, std::move (nodes) });
+            }
         const auto& steps = settingsIn.sourceSettings[src].melodicLocks;
         for (size_t step = 0; step < steps.size(); ++step)
             for (size_t lane = 0; lane < steps[step].size(); ++lane)
@@ -1610,6 +1697,18 @@ bool KickSnareHatEngine::isValidPersistenceState (const nlohmann::json& state)
                 || !std::ranges::all_of (row[1], [] (const auto& v) { return v.is_number_integer() && v >= -5 && v <= 5; })) return false;
     }
 
+    if (const auto entries = state.find ("modLines"); entries != state.end())
+    {
+        constexpr size_t lanes = SoundLocks {}.size();
+        std::array<bool, Constants::sourceCount * (Constants::maxChannels + 1) * lanes> seen {};
+        if (!entries->is_array() || entries->size() > seen.size()) return false;
+        for (const auto& entry : *entries)
+        {
+            if (!validModLine (entry, false)) return false;
+            const auto key = (entry[0].get<size_t>() * (Constants::maxChannels + 1) + entry[1].get<size_t>()) * lanes + entry[2].get<size_t>();
+            if (std::exchange (seen[key], true)) return false;
+        }
+    }
     if (state.contains ("modGlideInto") && !state["modGlideInto"].is_boolean()) return false;
     for (const auto* key : { "melodicLocks", "extraMelodicLocks" })
         if (const auto entries = state.find (key); entries != state.end())
@@ -2034,7 +2133,13 @@ bool KickSnareHatEngine::deserializeForPersistence (const nlohmann::json& state,
         for (const auto& e : *slides)
             sources[e[0].get<size_t>()][e[1].get<size_t>()][e[2].get<size_t>()].noteGlide = true;
     bool hasModGlides = false;
-    for (auto& settings : sourceSettings) settings.melodicLocks = {};
+    for (auto& settings : sourceSettings)
+    {
+        settings.melodicLocks = {};
+        settings.lines = {};
+    }
+    if (const auto entries = state.find ("modLines"); entries != state.end())
+        for (const auto& entry : *entries) editModLine (entry);
     for (const auto* key : { "melodicLocks", "extraMelodicLocks" })
         if (const auto entries = state.find (key); entries != state.end())
             for (const auto& e : *entries)

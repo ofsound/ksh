@@ -2611,3 +2611,30 @@ TEST_CASE ("Note slides bridge tracks without extending external MIDI gates", "[
     CHECK ((*it++).samplePosition == 12000);
     CHECK ((*it).samplePosition == 16800);
 }
+
+TEST_CASE ("Mod lines interpolate within steps, survive projects and respect playback order", "[engine][locks][mod-line]")
+{
+    EngineFixture fixture;
+    auto& engine = fixture.engine;
+    engine.setStaticSource (0);
+    engine.setChannelSound (0, TrackSound::module, 0);
+    const auto nodes = nlohmann::json::array ({ { 0, 1, 0 }, { 2048, 201, 0 }, { 65536, 1, 0 } });
+    REQUIRE (engine.editModLine ({ 0, 0, 3, true, nodes }));
+    REQUIRE (engine.editModLine ({ 0, Constants::maxChannels, 9, true, { { 0, 1, 500 }, { 65536, 1, 0 } } }));
+    auto state = engine.makePlaybackSnapshot();
+    CHECK (parameterRamp (state, 0, 0, 0, {}).at (0.25f)[3] == 101);
+    CHECK (parameterRamp (state, 0, 0, 0, {}).at (0.5f)[3] == 201);
+    CHECK (parameterRamp (state, Constants::maxChannels, 8, 0, {}).at (0)[9] == 101);
+    engine.setChannelPlaybackMode (0, PlaybackMode::reverse);
+    engine.fillPlaybackSnapshot (state);
+    CHECK (parameterRamp (state, 0, 15, 0, {}).at (0.75f)[3] == 101);
+    auto saved = engine.serializeForPersistence();
+    REQUIRE (engine.editModLine ({ 0, 0, 3, false, nodes }));
+    engine.fillPlaybackSnapshot (state);
+    CHECK (parameterRamp (state, 0, 15, 0, {}).at (0.75f)[3] == 0);
+    REQUIRE (engine.deserializeForPersistence (saved));
+    CHECK (engine.serializeForPersistence()["modLines"] == saved["modLines"]);
+    saved["modLines"][0][4][1][0] = 0;
+    CHECK_FALSE (engine.deserializeForPersistence (saved));
+    CHECK_FALSE (engine.editModLine ({ 0, 0, 3, true, { { 0, 1, 0 }, { 65536, 202, 0 } } }));
+}

@@ -364,7 +364,7 @@ std::optional<JamTake> transcribeJam (std::vector<JamHit> hits, double endMs, do
                 bestError = error;
             }
         };
-        // Keep Jam detection on the 1x grid. Manual project swing remains available.
+        // Keep Capture detection on the 1x grid. Manual project swing remains available.
         if (auto candidate = fitSwing (hits, origin, stepMs, take.steps, Constants::defaultSwingSubdivisionIndex))
         {
             candidate->amount = std::min (candidate->amount, maxInferredSwing);

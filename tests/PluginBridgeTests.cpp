@@ -53,7 +53,7 @@ public:
     }
 };
 
-TEST_CASE ("Jam infers one to four bars of a free performance", "[plugin][jam]")
+TEST_CASE ("Capture infers one to four bars of a free performance", "[plugin][jam]")
 {
     const int bars = GENERATE (1, 2, 3, 4);
     constexpr double start = 1000.0, quarter = 480.0;
@@ -74,7 +74,7 @@ TEST_CASE ("Jam infers one to four bars of a free performance", "[plugin][jam]")
     CHECK (take->pattern[2][2].nudge == 7);
 }
 
-TEST_CASE ("Jam reads steady single-track taps as quarter notes", "[plugin][jam]")
+TEST_CASE ("Capture reads steady single-track taps as quarter notes", "[plugin][jam]")
 {
     const int bars = GENERATE (1, 2, 3, 4);
     constexpr double start = 1000.0, quarter = 750.0;
@@ -96,7 +96,7 @@ TEST_CASE ("Jam reads steady single-track taps as quarter notes", "[plugin][jam]
     CHECK (sparse->pattern[2][0].enabled);
 }
 
-TEST_CASE ("Jam prefers two or four bars when a three-bar grid also fits", "[plugin][jam]")
+TEST_CASE ("Capture prefers two or four bars when a three-bar grid also fits", "[plugin][jam]")
 {
     const int bars = GENERATE (2, 4);
     const double bpm = bars == 2 ? 85.0 : 160.0;
@@ -115,7 +115,7 @@ TEST_CASE ("Jam prefers two or four bars when a three-bar grid also fits", "[plu
         CHECK (take->pattern[static_cast<size_t> (beat % 2)][static_cast<size_t> (beat * 4)].enabled);
 }
 
-TEST_CASE ("Jam transcribes fast hits as a roll with individual velocities", "[plugin][jam]")
+TEST_CASE ("Capture transcribes fast hits as a roll with individual velocities", "[plugin][jam]")
 {
     const auto take = ksh::transcribeJam ({ { 1000.0, 0, 100 }, { 1000.0 + 125.0 / 3.0, 0, 78 },
                                           { 1000.0 + 250.0 / 3.0, 0, 108 }, { 1500.0, 1, 80 } },
@@ -130,7 +130,7 @@ TEST_CASE ("Jam transcribes fast hits as a roll with individual velocities", "[p
     CHECK (roll.splitVelocity (2) == 108);
 }
 
-TEST_CASE ("Jam uses the recording quantization strength for timing offsets", "[plugin][jam]")
+TEST_CASE ("Capture uses the recording quantization strength for timing offsets", "[plugin][jam]")
 {
     const int strength = GENERATE (0, 50, 100);
     const auto take = ksh::transcribeJam ({ { 1000.0, 0, 100 }, { 1515.0, 2, 77 }, { 2000.0, 0, 82 } },
@@ -142,7 +142,7 @@ TEST_CASE ("Jam uses the recording quantization strength for timing offsets", "[
     CHECK (take->pattern[2][4].nudge == 12 * (100 - strength) / 100);
 }
 
-TEST_CASE ("Jam never infers a double-length swing target", "[plugin][jam]")
+TEST_CASE ("Capture never infers a double-length swing target", "[plugin][jam]")
 {
     std::vector<ksh::JamHit> hits;
     for (int i = 0; i < 8; ++i)
@@ -152,7 +152,7 @@ TEST_CASE ("Jam never infers a double-length swing target", "[plugin][jam]")
     CHECK ((!take->swing || take->swing->subdivision == 0));
 }
 
-TEST_CASE ("Jam captures pad and MIDI hits while stopped and replaces one pattern with undo", "[plugin][jam]")
+TEST_CASE ("Capture captures pad and MIDI hits while stopped and replaces one pattern with undo", "[plugin][jam]")
 {
     const int playedSwing = GENERATE (0, 60, 100);
     const bool swung = playedSwing > 0;
@@ -228,7 +228,7 @@ TEST_CASE ("Jam captures pad and MIDI hits while stopped and replaces one patter
     CHECK (processor.getStandaloneTempoBpm() == Catch::Approx (120.0).margin (1.0));
 }
 
-TEST_CASE ("Jam captures and plays back a polyphonic phrase across all sixteen pitch tracks", "[plugin][jam]")
+TEST_CASE ("Capture captures and plays back a polyphonic phrase across all sixteen pitch tracks", "[plugin][jam]")
 {
     const bool timestamped = GENERATE (false, true);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -312,7 +312,7 @@ TEST_CASE ("Jam captures and plays back a polyphonic phrase across all sixteen p
     CHECK (playback.channels[1].note == 69);
 }
 
-TEST_CASE ("Jam keeps recurring pitches and then the stronger beat attack at capacity", "[plugin][jam]")
+TEST_CASE ("Capture keeps recurring pitches and then the stronger beat attack at capacity", "[plugin][jam]")
 {
     constexpr double start = 1000.0;
     std::vector<ksh::JamHit> hits { { start, -1, 40, 41 }, { start, -1, 105, 42 }, { start + 125.0, -1, 120, 43 } };
@@ -329,7 +329,7 @@ TEST_CASE ("Jam keeps recurring pitches and then the stronger beat attack at cap
     CHECK (std::ranges::find (take->pitches, 42) != take->pitches.end());
 }
 
-TEST_CASE ("Jam assigns unfamiliar pitches to spare note tracks before repitching other parts", "[plugin][jam]")
+TEST_CASE ("Capture assigns unfamiliar pitches to spare note tracks before repitching other parts", "[plugin][jam]")
 {
     ksh::JamTracks layout;
     layout[0] = { 40, 2, false };
@@ -2222,8 +2222,11 @@ TEST_CASE ("Standalone MIDI Thru is opt-in while playback and input recording st
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     for (int track = 1; track <= 2; ++track)
         REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { track, 0, 1, 1 }));
+    // A Note track may share a pitch with the first eight drum slots.
+    const int pitch = GENERATE (38, 58);
+    const size_t destination = pitch == 38 ? 2 : 1;
     REQUIRE_FALSE (processor.isStandaloneMidiThruEnabled());
-    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, 38 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_note", { 2, pitch }));
     REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 1, 1, 97 }));
     processor.prepareToPlay (48000.0, 64);
     processor.setStandaloneTransportPlaying (true);
@@ -2231,7 +2234,7 @@ TEST_CASE ("Standalone MIDI Thru is opt-in while playback and input recording st
     juce::AudioBuffer<float> audio (2, 64);
     juce::MidiBuffer midi;
 
-    midi.addEvent (juce::MidiMessage::noteOn (1, 38, static_cast<juce::uint8> (81)), 5);
+    midi.addEvent (juce::MidiMessage::noteOn (1, pitch, static_cast<juce::uint8> (81)), 5);
     midi.addEvent (juce::MidiMessage::midiClock(), 9);
     processor.processBlock (audio, midi);
     REQUIRE (countNoteOns (midi) == 1);
@@ -2240,9 +2243,10 @@ TEST_CASE ("Standalone MIDI Thru is opt-in while playback and input recording st
         CHECK_FALSE (event.getMessage().isMidiClock());
     PluginProcessorTestPeer::tick (processor);
     const auto recorded = processor.engineStateSnapshot();
-    CHECK (recorded.sources[0][1][0].enabled);
-    CHECK (recorded.sources[0][1][0].velocity == 81);
+    CHECK (recorded.sources[0][destination][0].enabled);
+    CHECK (recorded.sources[0][destination][0].velocity == 81);
 
+    CHECK_FALSE (recorded.sources[0][3 - destination][0].enabled);
     processor.setStandaloneMidiThru (true);
     midi.clear();
     midi.addEvent (juce::MidiMessage::noteOn (1, 60, static_cast<juce::uint8> (90)), 10);
@@ -2581,7 +2585,7 @@ TEST_CASE ("Sound delay follows tempo and effects stay on the assigned track", "
     }
 }
 
-TEST_CASE ("Jam launches the first module hit while the previous pad rings out", "[plugin][jam][sound]")
+TEST_CASE ("Capture launches the first module hit while the previous pad rings out", "[plugin][jam][sound]")
 {
     using S = ksh::TrackSound;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -2665,6 +2669,36 @@ TEST_CASE ("Melodic plays generated VST3 notes without consuming MIDI", "[melodi
     REQUIRE (processor.applyPersistenceFromUi (project));
     CHECK (processor.enginePersistenceState().at ("melodic") == settings.json());
     processor.setPlayHead (nullptr);
+}
+
+TEST_CASE ("Live desktop drum keys take priority without doubling the synth", "[live-drums][sound]")
+{
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    processor.prepareToPlay (48000, 512);
+    const bool thru = GENERATE (false, true);
+    processor.setStandaloneMidiThru (thru);
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 8; ++i)
+        midi.addEvent (juce::MidiMessage::noteOn (1, 36 + i, 0.9f), 100 + i * 40);
+    processor.processBlock (audio, midi);
+    CHECK (audio.getMagnitude (0, 100) < 1.0e-7f);
+    CHECK (audio.getMagnitude (100, 412) > 0.001f);
+    for (int i = 0; i < 8; ++i)
+    {
+        CHECK (processor.takeSoundActivity (static_cast<size_t> (i)).noteOn);
+        CHECK (containsNoteOn (midi, 36 + i) == thru);
+    }
+    CHECK_FALSE (processor.takeMelodicHit());
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_cc", { 2, 0, 1, 1 }));
+    midi.clear();
+    midi.addEvent (juce::MidiMessage::noteOn (1, 37, 0.9f), 0);
+    processor.processBlock (audio, midi);
+    CHECK_FALSE (processor.takeSoundActivity (1).noteOn);
+    CHECK (processor.takeMelodicHit());
 }
 
 TEST_CASE ("Melodic plays live while stopped with MIDI thru off and respects event offsets", "[melodic][sound]")
@@ -3276,7 +3310,7 @@ TEST_CASE ("Live portamento distinguishes overlaps, separated chords and held ke
     }
 }
 
-TEST_CASE ("Melodic Level adds gain above the default while preserving the lower range", "[melodic][sound]")
+TEST_CASE ("Melodic Level adds gain above 60 while preserving the lower range", "[melodic][sound]")
 {
     const auto render = [] (int level)
     {
@@ -3294,6 +3328,9 @@ TEST_CASE ("Melodic Level adds gain above the default while preserving the lower
     const auto reference = render (60);
     REQUIRE (reference > 0.0001f);
     CHECK (render (0) < 1.0e-7f);
+    const auto factory = render (ksh::MelodicPatch {}.values[ksh::MelodicPatch::level]);
+    CHECK (factory > reference * 1.05f);
+    CHECK (factory < reference * 1.10f);
     CHECK (render (30) == Catch::Approx (reference * 0.5f));
     CHECK (render (100) == Catch::Approx (reference * 200.0f / 60.0f));
 }

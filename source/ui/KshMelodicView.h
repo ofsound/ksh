@@ -24,6 +24,7 @@ public:
     void paint (juce::Graphics&) override;
     void visibilityChanged() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void mouseEnter (const juce::MouseEvent& e) override { mouseMove (e); }
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;

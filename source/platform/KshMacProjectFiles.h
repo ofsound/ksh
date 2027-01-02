@@ -13,7 +13,8 @@ namespace ksh
         static juce::File iCloudLibraryDirectory();
         static juce::File iCloudColorsDirectory();
         static juce::String makeBookmark (const juce::File&);
-        static juce::Result replace (const juce::File&, const juce::MemoryBlock&);
+        static juce::String digest (const juce::MemoryBlock&);
+        static juce::Result replace (const juce::File&, const juce::MemoryBlock&, const juce::String& expected);
 
         juce::File restoreBookmark (const juce::String&);
         void releaseAccessUnless (const juce::File&);

@@ -7,6 +7,8 @@ namespace ksh::ui
 {
     inline bool patternOccupied (const PlaybackSnapshot& state, size_t index)
     {
+        for (const auto& lines : state.sourceSettings[index].lines)
+            if (!lines.empty()) return true;
         const auto channels = std::span (state.sources[index]).first (static_cast<size_t> (state.channelCount));
         const auto steps = static_cast<size_t> (state.sourceSettings[index].stepCount);
         return std::ranges::any_of (channels, [steps] (const auto& track)

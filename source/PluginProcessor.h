@@ -60,6 +60,7 @@ public:
     void changeProgramName (int index, const juce::String& newName) override;
 
     void getStateInformation (juce::MemoryBlock& destData) override;
+    void getRecoveryState (juce::MemoryBlock&);
     void setStateInformation (const void* data, int sizeInBytes) override;
     /** Reports whether the project was restored. Imported projects start with unsaved changes. */
     [[nodiscard]] bool loadStateFromData (const void* data, int sizeInBytes, bool imported = false);
@@ -124,13 +125,35 @@ public:
         When pattern recording is armed, also enqueues a cell write with captured timing. */
     bool setTrackSample (int track, uint64_t epoch, const ksh::UserSample&, bool preview);
     void clearSamplePreview();
+
+    // Editor session memory, never part of the audio snapshot or project format.
+    struct KitSlot
+    {
+        int track = -1, module = 0, sample = 0;
+        bool user = false;
+        bool operator== (const KitSlot&) const = default;
+    };
+    struct KitSelection
+    {
+        std::array<KitSlot, ksh::TrackSound::kitSize> slots {};
+        int factoryIndex() const;
+        bool operator== (const KitSelection&) const = default;
+    };
+    static KitSelection kitSelection (const std::array<ksh::Channel, ksh::Constants::maxChannels>&, int count);
+    void rememberSampleEdit (const ksh::DocumentSettings&, const ksh::DocumentSettings&, uint64_t epoch);
+    const KitSelection* rememberedKit (uint64_t epoch) const;
+    bool selectKit (int index, uint64_t epoch);
     [[nodiscard]] bool auditionTrackFromUi (int channelZeroBased, int velocity = 100) { return queueTrackAudition (channelZeroBased, velocity); }
     [[nodiscard]] bool triggerTrackFromUi (int channelZeroBased, int velocity = 100, double timestampMs = 0.0);
 
     /** Latest playing step (1-based, 0 = stopped). Published by the audio thread. */
     int getCurrentStepForUi() const { return currentStepForUi.load (std::memory_order_relaxed); }
-    float getStepFractionForUi() const { return stepFractionForUi.load (std::memory_order_relaxed); }
-    int getGlobalStepForUi() const { return globalStepForUi.load (std::memory_order_relaxed); }
+    struct PlaybackCursor { int step; float fraction; };
+    static_assert (std::atomic<PlaybackCursor>::is_always_lock_free);
+    PlaybackCursor getPlaybackCursor() const { return playbackCursor.load (std::memory_order_relaxed); }
+    float getStepFractionForUi() const { return getPlaybackCursor().fraction; }
+    int getGlobalStepForUi() const { return getPlaybackCursor().step; }
+    ksh::LiveDrums liveDrums (const ksh::PlaybackSnapshot&) const;
     /** Drain queued note-hit flashes to the native editor (safe on the message thread). */
     int emitPendingNoteHitsForUi();
     bool hasStandaloneTransport() const;
@@ -175,6 +198,11 @@ public:
     // Call only from the standalone holder, off the audio thread.
     void setStandaloneMidiOutput (ksh::StandaloneMidiOutput*);
     void flushStandaloneMidiOutput();
+   #if JUCE_IOS
+    unsigned audioBlockCount() const { return renderedBlocks.load (std::memory_order_relaxed); }
+    bool needsBackgroundAudio() const { return isStandaloneTransportPlaying() || jamSession.load() != 0; }
+    void stopForAudioInterruption();
+   #endif
     void setStandaloneMidiThru (bool enabled) { standaloneMidiThru.store (enabled, std::memory_order_relaxed); }
     bool isStandaloneMidiThruEnabled() const { return standaloneMidiThru.load (std::memory_order_relaxed); }
     void setStandaloneTransportPlaying (bool shouldPlay, bool shareWithPeers = true);
@@ -240,14 +268,17 @@ public:
                              const juce::String& modifiedAt,
                              std::optional<juce::String> author = std::nullopt);
     void resetProject();
-    bool setStarterLayout (bool onPhone, bool compactTablet);
+    bool newFromTemplate (const juce::MemoryBlock&);
+    bool setStarterLayout (bool onPhone, bool compactTablet, bool portrait = false);
     [[nodiscard]] juce::String getProjectName() const;
     [[nodiscard]] juce::String getProjectDescription() const;
     [[nodiscard]] juce::String getProjectAuthor() const;
     [[nodiscard]] juce::String getProjectCreatedAt() const;
     [[nodiscard]] juce::String getProjectModifiedAt() const;
     [[nodiscard]] juce::File getProjectFile() const;
-    void setProjectFile (const juce::File&);
+    void setProjectFile (const juce::File&, const juce::String& baseline = {});
+    [[nodiscard]] juce::String projectBaselineFor (const juce::File&) const;
+    [[nodiscard]] uint64_t editGeneration() const { return documentEdits.load (std::memory_order_acquire); }
    #if JUCE_MAC
     juce::File restoreMacProjectBookmark (const juce::String& bookmark) { return macProjectFiles.restoreBookmark (bookmark); }
    #endif
@@ -265,6 +296,7 @@ private:
     bool loadStateFromDataInternal (const void*, int, ProjectLoad, uint64_t recoveryEpoch = 0);
     nlohmann::json persistenceState (bool includeHostPlayback);
     nlohmann::json persistenceStateLocked (bool includeHostPlayback);
+    nlohmann::json documentStateLocked();
     void clearRejectedHostStateLocked();
    #if JUCE_MAC
     ksh::MacProjectFiles macProjectFiles;
@@ -386,6 +418,8 @@ private:
 
     // Protects message-thread/host-thread engine mutation. The audio thread never takes this lock.
     mutable std::mutex engineStateMutex;
+    std::optional<KitSelection> userKit;
+    uint64_t userKitEpoch = 0;
     int samplePreviewTrack = -1;
     uint64_t samplePreviewEpoch = 0;
     ksh::UserSample samplePreview;
@@ -433,8 +467,7 @@ private:
     // Generated-source choices made by the audio thread, mirrored into the engine for the UI.
     moodycamel::ReaderWriterQueue<ksh::GeneratedSourcesFrame> generatedSourcesForEngine { 16 };
     std::atomic<int> currentStepForUi { 0 };
-    std::atomic<float> stepFractionForUi { 0 };
-    std::atomic<int> globalStepForUi { 0 };
+    std::atomic<PlaybackCursor> playbackCursor {};
     std::atomic<double> pendingHostBpm { 0.0 };
     std::atomic<bool> hostBpmChangePending { false };
     double lastHostTempoApplyMs = 0.0; // message-thread only
@@ -450,6 +483,7 @@ private:
     std::array<juce::AudioParameterBool*, ksh::Constants::maxChannels> hostTrackMuteParameters {};
     uint64_t hostRateBaseline = 0; // engineStateMutex
     std::optional<int> restoredHostRate; // engineStateMutex
+    std::atomic<uint64_t> documentEdits { 0 };
     std::atomic<bool> documentModified { false };
     std::string previousProject; // engineStateMutex
     juce::MemoryBlock rejectedHostState; // engineStateMutex
@@ -462,6 +496,9 @@ private:
     std::atomic<bool> hostStateChangePending { false };
     double lastHostStateChangeNotifyMs = 0.0; // message-thread only
     ksh::StandaloneSync* standaloneSync = nullptr;
+   #if JUCE_IOS
+    std::atomic<unsigned> renderedBlocks { 0 };
+   #endif
     std::atomic<bool> standaloneLaunchPending { false };
     std::atomic<int> standaloneTransportPlaying { 0 };
     std::atomic<double> standaloneTransportPpqPosition { 0.0 };
@@ -523,6 +560,7 @@ private:
     juce::String projectName { "Untitled Project" };
     juce::String projectDescription;
     juce::String projectAuthor;
+    juce::String projectBaseline;
     juce::File projectFile; // Save destination; standalone settings preserve it, never project/host state.
     juce::String projectCreatedAt;
     juce::String projectModifiedAt;

@@ -1,6 +1,8 @@
 #include <juce_audio_plugin_client/detail/juce_CheckSettingMacros.h>
 #include <juce_audio_plugin_client/detail/juce_IncludeSystemHeaders.h>
 #include "StandalonePreferences.h"
+#include "StandaloneAudioSession.h"
+#include "StandaloneRecovery.h"
 #include "StandaloneMidiRouting.h"
 #if JUCE_MAC
  #include "../source/PluginEditor.h"
@@ -61,6 +63,16 @@ public:
             {
                 ksh::restoreStandaloneUiScale (*plugin, *settingsToUse);
                 ksh::restoreStandaloneProjectFile (*plugin, *settingsToUse);
+                if (auto* properties = dynamic_cast<PropertiesFile*> (settingsToUse))
+                {
+                    recovery = std::make_unique<ksh::StandaloneRecovery> (*plugin, properties->getFile().getSiblingFile ("KSH Recovery"));
+                    recovery->onWriteFailure = []
+                    {
+                        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Session recovery",
+                            "KSH could not update the recovery copy. Check free space and save your project manually.");
+                    };
+                    recoveryStatus = recovery->start();
+                }
             }
 
         // Replace JUCE's auto-open-all timer: it would open our own virtual output
@@ -101,10 +113,38 @@ public:
         updateLinkOutputLatency (deviceManager.getCurrentAudioDevice());
        #endif
         installStandaloneServices();
+       #if JUCE_IOS
+        sessionObserver = ksh::observeSession ([weak = WeakReference<KshStandalonePluginHolder> (this)] (auto event)
+        {
+            if (weak != nullptr) weak->handleAudioSession (event);
+        });
+       #endif
+    }
+
+    void stateSaved()
+    {
+        if (recovery) recovery->persisted();
+    }
+
+    void reportRecovery (Component* parent)
+    {
+        using Status = ksh::StandaloneRecovery::Startup;
+        if (recoveryStatus == Status::normal) return;
+        const bool restored = recoveryStatus == Status::recovered;
+        AlertWindow::showMessageBoxAsync (restored ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon,
+            restored ? "Recovered unsaved changes" : "Session recovery",
+            restored ? "KSH reopened a recovery copy. Use Save As to keep it. Your original file is unchanged."
+                     : recoveryStatus == Status::unreadable ? "A recovery copy could not be opened. It was kept in KSH Recovery."
+                                                            : "Automatic recovery is unavailable. Save your project regularly.",
+            {}, parent);
     }
 
     ~KshStandalonePluginHolder() override
     {
+        recovery.reset();
+       #if JUCE_IOS
+        sessionObserver.reset();
+       #endif
         detachMidiOutput();
         clearStandaloneServices();
         masterReference.clear();
@@ -128,6 +168,7 @@ public:
 
     void deletePlugin() override
     {
+        recovery.reset();
         clearStandaloneServices();
         StandalonePluginHolder::deletePlugin();
     }
@@ -155,13 +196,60 @@ private:
    #endif
 
    #if JUCE_IOS
-    void audioDeviceError (const String& message) override
+    using Action = ksh::AudioSessionRecovery::Action;
+    ksh::AudioSessionRecovery session;
+    std::shared_ptr<void> sessionObserver;
+    unsigned checkGeneration = 0;
+
+    void handleAudioSession (ksh::SessionEvent event)
     {
-        // JUCE stops the audio unit on interruption without calling audioDeviceStopped().
-        if (message == "AVAudioSessionInterruptionTypeBegan" || message == "AVAudioSessionMediaServicesWereLostNotification")
+        using Event = ksh::SessionEvent;
+        if (event == Event::interrupted || event == Event::lost || event == Event::disconnected)
             if (auto* plugin = dynamic_cast<PluginProcessor*> (processor.get()))
-                plugin->flushStandaloneMidiOutput();
+                plugin->stopForAudioInterruption();
+        recoverAudio (session.event (event));
     }
+
+    void recoverAudio (Action action, bool retry = false)
+    {
+        const auto generation = ++checkGeneration;
+        if (action == Action::none) return;
+        if (!retry) session.retries = 2;
+        if (action == Action::reopen)
+        {
+            deviceManager.closeAudioDevice();
+            const auto setup = deviceManager.getAudioDeviceSetup();
+            if (setup.outputDeviceName.isNotEmpty() || setup.inputDeviceName.isNotEmpty())
+                deviceManager.restartLastAudioDevice();
+            else
+                deviceManager.initialiseWithDefaultDevices (0, 2);
+        }
+        auto* plugin = dynamic_cast<PluginProcessor*> (processor.get());
+        if (plugin == nullptr) return;
+        const auto before = plugin->audioBlockCount();
+        juce::Timer::callAfterDelay (retry ? 1500 : 600, [weak = WeakReference<KshStandalonePluginHolder> (this), generation, before]
+        {
+            if (weak == nullptr || generation != weak->checkGeneration) return;
+            auto* current = dynamic_cast<PluginProcessor*> (weak->processor.get());
+            if (current != nullptr && weak->session.shouldRetry (current->audioBlockCount() != before))
+                weak->recoverAudio (Action::reopen, true);
+        });
+    }
+
+public:
+    void setAudioForeground (bool active)
+    {
+        if (active)
+        {
+            recoverAudio (session.resume (deviceManager.getCurrentAudioDevice() != nullptr));
+            return;
+        }
+        session.foreground = false;
+        ++checkGeneration;
+        if (auto* plugin = dynamic_cast<PluginProcessor*> (processor.get()); plugin != nullptr && !plugin->needsBackgroundAudio())
+            deviceManager.closeAudioDevice();
+    }
+private:
    #endif
 
    #if defined (KSH_STANDALONE_LINK)
@@ -544,6 +632,8 @@ private:
     bool networkOutputSelected = false;
     String networkForwardingError;
    #endif
+    std::unique_ptr<ksh::StandaloneRecovery> recovery;
+    ksh::StandaloneRecovery::Startup recoveryStatus = ksh::StandaloneRecovery::Startup::normal;
     JUCE_DECLARE_WEAK_REFERENCEABLE (KshStandalonePluginHolder)
 };
 
@@ -672,6 +762,8 @@ public:
            #endif
 
             mainWindow->setVisible (true);
+            if (auto* holder = dynamic_cast<KshStandalonePluginHolder*> (mainWindow->getPluginHolder()))
+                holder->reportRecovery (mainWindow.get());
            #if JUCE_MAC
             if (pendingProject == File())
                 anotherInstanceStarted (commandLine);
@@ -702,6 +794,7 @@ public:
    #if JUCE_IOS
     void resumed() override
     {
+        setAudioForeground (true);
        #if defined (KSH_STANDALONE_LINK)
         setLinkForeground (true);
        #endif
@@ -710,6 +803,7 @@ public:
 
     void suspended() override
     {
+        setAudioForeground (false);
        #if defined (KSH_STANDALONE_LINK)
         setLinkForeground (false);
        #endif
@@ -834,6 +928,13 @@ private:
     }
    #endif
 
+    void setAudioForeground (bool active)
+    {
+        auto* holder = mainWindow != nullptr ? mainWindow->getPluginHolder() : pluginHolder.get();
+        if (auto* standalone = dynamic_cast<KshStandalonePluginHolder*> (holder))
+            standalone->setAudioForeground (active);
+    }
+
     void updateFullscreenSystemGestures()
     {
         auto* peer = mainWindow != nullptr ? mainWindow->getPeer() : nullptr;
@@ -866,7 +967,9 @@ private:
         if (mainWindow != nullptr && mainWindow->pluginHolder != nullptr)
             saveHolder (*mainWindow->pluginHolder);
 
-        appProperties.saveIfNeeded();
+        if (appProperties.saveIfNeeded())
+            if (auto* holder = dynamic_cast<KshStandalonePluginHolder*> (mainWindow ? mainWindow->getPluginHolder() : pluginHolder.get()))
+                holder->stateSaved();
     }
 
     std::unique_ptr<StandalonePluginHolder> pluginHolder;

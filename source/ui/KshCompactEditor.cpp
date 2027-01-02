@@ -68,6 +68,7 @@ namespace ksh::ui
             addChildComponent (*button);
         addChildComponent (phoneAboutWordmark);
         tempoButton.setTitle ("Set tempo");
+        tempoButton.setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
         tempoButton.getProperties().set ("transport", true);
         tempoButton.getProperties().set ("tempoReadout", true);
         tempoButton.setTooltip ("Click for tempo controls. Double-click to type a BPM. Drag or scroll to change it.");
@@ -502,7 +503,7 @@ namespace ksh::ui
         sync();
     }
 
-    void NativeEditor::setCompactViewport (bool compact, int width, int height, bool phone, float viewportWidth, float viewportScale)
+    void NativeEditor::setCompactViewport (bool compact, int width, int height, bool phone, float viewportWidth, float viewportScale, bool portrait)
     {
         const bool onPhone = compact && phone;
         const bool auv3 = controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
@@ -601,6 +602,7 @@ namespace ksh::ui
             styleMenuButton (projectButtons[i], projectIcons[i]);
         projectHeader.compactMenu = usePhoneLayout;
         styleMenuButton (recordOptions, phoneMenu::clock);
+        styleMenuButton (pinCompact, phoneMenu::grid);
         styleMenuButton (compactPads, phoneMenu::grid);
         styleMenuButton (metronome, phoneMenu::metronome, "Metronome");
         compactLink.getProperties().set ("phoneMenuSurface", usePhoneLayout);
@@ -629,9 +631,9 @@ namespace ksh::ui
             else
                 button->getProperties().remove ("dropdown");
         for (auto* button : std::initializer_list<juce::TextButton*> { &controls, &panelTabs[1] })
-            button->getProperties().set ("dropdownInsetReduction", usePhoneLayout ? phoneDropdownInsetReduction : 0);
+            button->getProperties().set ("dropdownInsetReduction", usePhoneLayout ? phoneDropdownInsetReduction - (auv3 ? 4 : 0) : 0);
         jamButton.getProperties().set ("hideJamLabel", usePhoneLayout);
-        jamButton.setButtonText (usePhoneLayout ? juce::String() : juce::String ("Jam"));
+        jamButton.setButtonText (usePhoneLayout ? juce::String() : juce::String ("Capture"));
         metronome.openSettingsOnHold = !usePhoneLayout;
         metronome.showSettings = usePhoneLayout ? std::function<void()>() : [this] { metronomeMenu (metronome); };
         metronome.setTooltip (usePhoneLayout ? "Toggle metronome" : "Right-click or hold for metronome settings");
@@ -674,7 +676,7 @@ namespace ksh::ui
                 button.setVisible (true);
 
             const auto compactOnly = std::initializer_list<juce::Component*> {
-                &compactMutes, &compactPads, &compactLink, &gridMenu, &moduleButton, &melodicButton, &songMenu, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
+                &compactMutes, &pinCompact, &compactPads, &compactLink, &gridMenu, &moduleButton, &melodicButton, &songMenu, &trackZoom, &compactAccent, &compactClear, &recordOptions, &compactPattern, &controls,
                 &closePanel, &deselect, &page, &duplicate, &channelNote, &trackPlayback, &loopStart, &loopLength,
                 &randomPanel, &phoneAboutWordmark, &metronomeOptions, &channelDirection, &channelSolo, &channelClear
             };
@@ -687,7 +689,7 @@ namespace ksh::ui
             for (auto& tab : panelTabs)
                 tab.setVisible (false);
         }
-        if (controller.processor.setStarterLayout (onPhone, compact && tabletPlugin))
+        if (controller.processor.setStarterLayout (onPhone, compact && tabletPlugin, portrait))
             controller.refresh();
         else
             sync();
@@ -1022,7 +1024,7 @@ namespace ksh::ui
         const bool wide = !layout.compactOnPhone;
         const int target = layout.compact ? 52 : Layout::touchTarget;
         const int inset = wide ? 20 : 12;
-        const int width = wide ? 460 : 340;
+        const int width = wide ? 360 : 340;
         const int gap = 8;
         const int popupGap = 16;
         const int height = 2 * target + gap + 2 * inset;
@@ -1387,9 +1389,9 @@ namespace ksh::ui
         if (phone && !layout.compactGridZen && (gridHeader || menuOpen || patternOpen))
         {
             const bool standalone = layout.standalone;
-            constexpr int buttonWidth = 42;
+            const int buttonWidth = headerMaster != nullptr && gridAreaWidth < 750 ? 40 : 42;
             constexpr int groupGap = 10;
-            const int patternWidth = dropdownWidth (patternButton.getButtonText()) - 2 * phoneDropdownInsetReduction;
+            const int patternWidth = dropdownWidth (patternButton.getButtonText()) - 2 * phoneDropdownInsetReduction + (auv3 ? 8 : 0);
             const int menuWidth = buttonWidth;
             auto& transport = controller.processor.isStandaloneTransportPlaying() ? stop : play;
             struct HeaderControl
@@ -1432,8 +1434,9 @@ namespace ksh::ui
             int masterWidth = 0;
             if (headerMaster != nullptr)
             {
+                setPhoneHeaderFaded (*headerMaster, opener != nullptr);
                 ++gaps;
-                masterWidth = std::min (160, freeWidth - 2 * gaps);
+                masterWidth = std::clamp (freeWidth - 2 * (gaps + 1), 0, 160);
                 freeWidth -= masterWidth;
             }
             int x = 0, gapIndex = 0, distributed = 0;
@@ -1450,13 +1453,18 @@ namespace ksh::ui
                     continue;
                 if (x != 0 && item.startsGroup)
                 {
-                    if (auv3 && headerMaster == nullptr)
+                    if (auv3)
                     {
-                        // MIDI AUv3 has no transport or master. Right-align the performance group.
+                        const int gap = std::clamp (freeWidth / (gaps + 1), 1, groupGap);
                         if (&item.component == &generate)
-                            x = gridAreaWidth - patternWidth - menuWidth - 4 * buttonWidth - 6 * groupGap;
-                        else
-                            x += &item.component == &patternButton ? 2 * groupGap : groupGap;
+                        {
+                            const int rightGroup = gridAreaWidth - patternWidth - menuWidth - (dedicatedMutes ? 4 : 3) * buttonWidth
+                                                   - (dedicatedMutes ? 6 : 5) * gap;
+                            if (headerMaster != nullptr)
+                                place (*headerMaster, gridX + (x + rightGroup - masterWidth) / 2, toolbarY, masterWidth, toolbarHeight);
+                            x = rightGroup;
+                        }
+                        else x += &item.component == &patternButton ? 2 * gap : gap;
                     }
                     else
                     {
@@ -1552,7 +1560,8 @@ namespace ksh::ui
                 }
                 else if (grid.isMuteMode())
                 {
-                    const int centre = gridX + gridAreaWidth / 2;
+                    const int centre = gridX + gridAreaWidth / 2 + 74;
+                    place (muteLabel, centre - 270, inspectorY + 3, 154, 42);
                     place (muteLasso, centre - 108, inspectorY + 3, 104, 42);
                     place (mutePaint, centre + 4, inspectorY + 3, 104, 42);
                 }
@@ -1827,6 +1836,12 @@ namespace ksh::ui
                 place (recordOptions, leftControls.removeFromTop (lineStride).withHeight (buttonHeight));
                 compactPads.setButtonText ("Show pads for visible tracks");
 
+                place (compactPads, leftControls.removeFromTop (lineStride).withHeight (buttonHeight));
+                if (controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3)
+                {
+                    pinCompact.setToggleState (uiPreferences->getBoolValue ("alwaysShowPlugin", false), juce::dontSendNotification);
+                    place (pinCompact, leftControls.removeFromTop (lineStride).withHeight (buttonHeight));
+                }
                 if (layout.canChoosePatternLayout())
                 {
                     for (auto& count : railCounts)
@@ -1835,9 +1850,9 @@ namespace ksh::ui
                         railSides[i].setToggleState (static_cast<size_t> (layout.railSide) == i, juce::dontSendNotification);
                     railCounts[0].setToggleState (layout.railPatterns == 8, juce::dontSendNotification);
                     railCounts[1].setToggleState (layout.railPatterns == 16, juce::dontSendNotification);
-                    placeLine (leftControls.removeFromTop (lineStride).withHeight (buttonHeight), { &railCounts[0], &railCounts[1] });
+                    placeLine (rightControls.withTrimmedTop (2 * lineStride).withHeight (buttonHeight), { &railCounts[0], &railCounts[1] });
                     // Give Bottom extra room even beside the two-column strip.
-                    auto choices = leftControls.withHeight (buttonHeight);
+                    auto choices = rightControls.withTrimmedTop (3 * lineStride).withHeight (buttonHeight);
                     constexpr int gap = 4, extra = 14;
                     const int width = (choices.getWidth() - 4 * gap - extra) / 5;
                     for (auto& side : railSides)
@@ -1846,13 +1861,12 @@ namespace ksh::ui
                         place (side, choices.removeFromLeft (width + (bottom ? extra : 0)));
                         choices.removeFromLeft (gap);
                     }
-                    leftControls.removeFromTop (lineStride);
                 }
-                place (compactPads, leftControls.withHeight (buttonHeight));
                 place (trackZoom, rightControls.removeFromTop (lineStride).withHeight (buttonHeight));
                 place (cellDisplay, rightControls.removeFromTop (lineStride).withHeight (buttonHeight));
-                const int halfWidth = (rightControls.getWidth() - 8) / 2;
-                auto row = rightControls.withHeight (buttonHeight);
+                auto row = (layout.canChoosePatternLayout() ? leftControls : rightControls).withHeight (buttonHeight);
+                const int halfWidth = (row.getWidth() - 8) / 2;
+                trackOrder.setButtonText (row.getWidth() < 300 ? "Reverse" : "Reverse tracks");
                 place (trackOrder, row.removeFromLeft (halfWidth));
                 place (dc, row.removeFromRight (halfWidth));
                 break;

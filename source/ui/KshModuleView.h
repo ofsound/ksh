@@ -394,37 +394,39 @@ namespace ksh::ui
 
         void layoutHeader()
         {
-            const bool compact = getHeight() < 500;
+            const bool compact = grid.layout.compact || getHeight() < 500;
             const bool phone = grid.layout.compactOnPhone;
             auto header = getLocalBounds().reduced (phone ? 8 : compact ? 4 : 16, compact ? 0 : 10)
                                           .removeFromTop (phone ? 50 : grid.layout.touchTracks && !compact ? Layout::touchTarget : 44);
             // Balance the gap above the controls against the inset of the first rack row.
             if (phone)
                 header.removeFromTop (5);
-            for (auto* button : std::initializer_list<juce::Button*> { &select, &deselect, &undo, &redo, &recordLocks, &rackKits })
+            for (auto* button : std::initializer_list<juce::Button*> { &select, &deselect, &undo, &redo, &recordLocks, &resetDrums, &rackKits })
                 button->getProperties().set ("toolbarArtworkHeight", grid.layout.phoneTrackControls ? Layout::compactHeaderHeight : 0);
-            select.setBounds (header.removeFromLeft (94));
-            if (deselect.isVisible())
-            {
-                header.removeFromLeft (4);
-                deselect.setBounds (header.removeFromLeft (98));
-            }
-            header.removeFromLeft (8);
             const int side = phone ? 44 : header.getHeight();
             undo.setBounds (header.removeFromLeft (side));
             redo.setBounds (header.removeFromLeft (side - 1).withTrimmedLeft (-1));
             header.removeFromLeft (6);
-            recordLocks.setBounds (header.removeFromLeft (compact ? 92 : 114));
+            recordLocks.setBounds (header.removeFromLeft (compact ? 82 : 94));
             header.removeFromLeft (6);
-            const int stepWidth = header.getWidth() >= 146 ? 42 : 0;
-            kitGroup.setBounds (header.removeFromLeft ((compact ? 62 : 80) + 2 * stepWidth));
+            const int stepWidth = 44;
+            kitGroup.setBounds (header.removeFromLeft ((compact ? 85 : 96) + 2 * stepWidth));
             auto kitArea = kitGroup.getLocalBounds();
             kitDown.setBounds (kitArea.removeFromLeft (stepWidth));
             kitUp.setBounds (kitArea.removeFromRight (stepWidth));
             rackKits.setBounds (kitArea);
+            header.removeFromLeft (6);
+            resetDrums.setBounds (header.removeFromLeft (108));
+            header.removeFromLeft (6);
+            select.setBounds (header.removeFromLeft (compact ? 76 : 94));
+            if (deselect.isVisible())
+            {
+                header.removeFromLeft (4);
+                deselect.setBounds (header.removeFromLeft (compact ? 80 : 98));
+            }
             if (master.inHeader)
                 return;
-            const auto space = header.withTrimmedLeft (80).withTrimmedRight (64);
+            const auto space = header.withTrimmedLeft (compact ? 8 : 48).withTrimmedRight (compact ? 4 : 32);
             const int width = std::clamp (space.getWidth(), 0, Layout::fullGridStart - Layout::loopEdgeSpace);
             master.setBounds (space.getRight() - width, space.getY(), width, space.getHeight());
             repaint (0, 0, getWidth(), header.getBottom());
@@ -690,7 +692,7 @@ namespace ksh::ui
         }
 
     public:
-        juce::TextButton rackKits { "Kits" };
+        juce::TextButton rackKits { "Kits" }, resetDrums { "Reset drums" };
         juce::Component kitGroup;
         SoundPanel::SampleButton kitDown { "-" }, kitUp { "+" };
         static SoundPanel* stripPanel (juce::Component& component)
@@ -800,6 +802,28 @@ namespace ksh::ui
             deselect.getProperties().set ("gridToolbarAction", true);
             recordLocks.getProperties().set ("gridToolbarAction", true);
             addAndMakeVisible (recordLocks);
+            addAndMakeVisible (resetDrums);
+            resetDrums.setTitle ("Reset drums");
+            resetDrums.setTooltip ("Reset drum controls, keeping samples and modulation. Undo restores your settings.");
+            resetDrums.onClick = [this]
+            {
+                controller.finishWheelEdit();
+                if (controller.editing() || grid.isMuteMode()) return;
+                auto edits = nlohmann::json::array();
+                const auto& state = controller.state.playback;
+                for (int ch = 0; ch < state.channelCount; ++ch)
+                {
+                    const auto& channel = state.channels[static_cast<size_t> (ch)];
+                    if (!channel.sound.enabled || channel.controller) continue;
+                    for (const auto& lane : TrackSound::lanes)
+                        if (lane.control != TrackSound::sample)
+                            edits.push_back ({ ch + 1, lane.control, SoundDial::resetValue (lane.control) });
+                    edits.push_back ({ ch + 1, TrackSound::fineTune, 0 });
+                }
+                if (!edits.empty()) controller.command ("channel_sound_group", edits, "Reset drums");
+            };
+            rackKits.getProperties().set ("dropdownFontSize", 17.0f);
+            kitDown.kit = kitUp.kit = true;
             addAndMakeVisible (kitGroup);
             kitGroup.addAndMakeVisible (rackKits);
             kitGroup.addAndMakeVisible (kitDown);
@@ -1103,6 +1127,7 @@ namespace ksh::ui
                 heldSource = -1;
                 heldLocks = {};
             }
+            resetDrums.setEnabled (kitGroup.isEnabled() && !grid.isMuteMode());
             recordLocks.setEnabled (controller.source() >= 0 && !grid.isMuteMode());
             if (!recordLocks.isEnabled() || selection.epoch != controller.state.documentEpoch)
                 recordLocks.setToggleState (false, juce::dontSendNotification);
@@ -1163,7 +1188,7 @@ namespace ksh::ui
 
         void resized() override
         {
-            const bool compact = getHeight() < 500;
+            const bool compact = grid.layout.compact || getHeight() < 500;
             auto area = getLocalBounds().reduced (compact ? 4 : 16, compact ? 0 : 10);
             layoutHeader();
             area.setTop (select.getBottom());
@@ -1179,7 +1204,7 @@ namespace ksh::ui
             viewport.setScrollBarThickness (phone ? grid.layout.trackEndPadding() + Layout::compactTrackClearTrailingGap
                                                   : grid.layout.touchTracks && !compact ? Layout::touchTarget : 14);
             viewport.setBounds (area.withTrimmedTop (compact ? 0 : 10));
-            const int available = viewport.getWidth();
+            const int available = viewport.getWidth() - (compact && !phone ? 8 : 0);
             const int scrollbar = viewport.getScrollBarThickness();
             const int minimumWidth = Strip::identitySize (phone) + Strip::endPadding (phone) + 2 * 42 + 4 + SoundPanel::minimumStripWidth;
             const int rows = phone ? 4 : count >= 9 && strips[synthRow].isVisible() ? 9 : 8;

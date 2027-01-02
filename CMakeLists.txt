@@ -47,6 +47,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(KSH_COPY_PLUGIN_AFTER_BUILD FALSE)
     set(KSH_BACKGROUND_AUDIO_ENABLED TRUE)
     option(KSH_IOS_ICLOUD_ENABLED "Enable the shared iCloud project library (requires a paid Apple Developer team)" OFF)
+    if (NOT DEFINED KSH_IOS_APP_GROUP_ENABLED)
+        set(KSH_IOS_APP_GROUP_ENABLED ${KSH_IOS_ICLOUD_ENABLED})
+    endif()
     option(KSH_IOS_IPHONE_ONLY "Build the iPhone release without iPad support" OFF)
     if (KSH_IOS_IPHONE_ONLY)
         set(KSH_TARGETED_DEVICE_FAMILY "1")
@@ -317,7 +320,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
         "${CMAKE_CURRENT_SOURCE_DIR}/source/platform/KshIOSSafeArea.mm")
     set_source_files_properties(${KSH_IOS_SOURCES} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     target_sources(SharedCode INTERFACE ${KSH_IOS_SOURCES})
-    target_compile_definitions(SharedCode INTERFACE KSH_IOS_ICLOUD_ENABLED=$<BOOL:${KSH_IOS_ICLOUD_ENABLED}>)
+    target_compile_definitions(SharedCode INTERFACE KSH_IOS_ICLOUD_ENABLED=$<BOOL:${KSH_IOS_ICLOUD_ENABLED}>
+        KSH_IOS_APP_GROUP_ENABLED=$<BOOL:${KSH_IOS_APP_GROUP_ENABLED}>)
     # JUCE compiles the standalone device backend into KSH's shared library.
     # Skip the synchronous hardware rate sweep before the first window appears.
     # Keep common interface rates for saved setups. iOS negotiates the actual
@@ -326,11 +330,23 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
         JUCE_IOS_AUDIO_EXPLICIT_SAMPLERATES=8000,11025,12000,16000,22050,24000,32000,44100,48000,88200,96000,176400,192000)
     # Both device families and the AUv3 use the same container, independent of
     # the extension's bundle ID. JUCE's generated iCloud entitlements use that ID.
-    if (KSH_IOS_ICLOUD_ENABLED)
+    if (KSH_IOS_ICLOUD_ENABLED OR KSH_IOS_APP_GROUP_ENABLED)
+        set(ksh_entitlements "${CMAKE_CURRENT_BINARY_DIR}/KSH_Library.entitlements")
+        if (KSH_IOS_ICLOUD_ENABLED)
+            configure_file(packaging/ios-projects.entitlements "${ksh_entitlements}" COPYONLY)
+        else()
+            file(WRITE "${ksh_entitlements}" "<plist version=\"1.0\"><dict/></plist>")
+        endif()
+        if (KSH_IOS_APP_GROUP_ENABLED)
+            execute_process(COMMAND /usr/libexec/PlistBuddy
+                -c "Add :com.apple.security.application-groups array"
+                -c "Add :com.apple.security.application-groups:0 string group.com.ofsound.ksh"
+                "${ksh_entitlements}" COMMAND_ERROR_IS_FATAL ANY)
+        endif()
         foreach (format KSH_Standalone ${ksh_extensions})
             if (TARGET "${format}")
                 set_target_properties("${format}" PROPERTIES
-                    XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/ios-projects.entitlements")
+                    XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${ksh_entitlements}")
             endif()
         endforeach()
     endif()
@@ -458,8 +474,10 @@ if (TARGET "${PROJECT_NAME}_Standalone")
             "${CMAKE_CURRENT_SOURCE_DIR}/standalone/StandaloneApp.cpp")
     if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
         target_sources("${PROJECT_NAME}_Standalone" PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/standalone/StandaloneAudioSession.mm"
             "${CMAKE_CURRENT_SOURCE_DIR}/standalone/StandaloneIPhoneWindow.mm"
             "${CMAKE_CURRENT_SOURCE_DIR}/standalone/StandaloneIOSMidi.mm")
+        set_source_files_properties(standalone/StandaloneAudioSession.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
         if (NOT KSH_IOS_IPHONE_ONLY)
             enable_language(Swift)
             # Isolate Swift from the JUCE wrapper's C++ compiler and linker flags.

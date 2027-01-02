@@ -253,8 +253,7 @@ PluginProcessor::PluginProcessor()
     if (usesStarterKit())
     {
         assignStarterKit (engine, starterBankSize);
-        if (starterBankSize == 8)
-            initialKitVersion = engine.playbackSnapshotVersion();
+        initialKitVersion = engine.playbackSnapshotVersion();
     }
     syncMacroParametersFromEngineLocked();
     addMacroParameterListeners();
@@ -303,6 +302,88 @@ bool PluginProcessor::setTrackSample (int track, uint64_t epoch, const ksh::User
         uiBridge.invalidate();
         markDocumentModified();
     }
+    publishPlaybackSnapshotLocked();
+    return true;
+}
+
+PluginProcessor::KitSelection PluginProcessor::kitSelection (const std::array<ksh::Channel, ksh::Constants::maxChannels>& channels, int count)
+{
+    KitSelection result;
+    size_t slot = 0;
+    for (int i = 0; i < count && slot < result.slots.size(); ++i)
+    {
+        const auto& track = channels[static_cast<size_t> (i)];
+        if (track.sound.enabled)
+            result.slots[slot++] = { i, track.sound.selected, track.sound.current().sampleIndex, track.userSample.matches (track.sound) };
+    }
+    return result;
+}
+
+int PluginProcessor::KitSelection::factoryIndex() const
+{
+    using T = ksh::TrackSound;
+    const int kit = slots.front().sample;
+    for (int i = 0; i < T::kitSize; ++i)
+    {
+        const auto& slot = slots[static_cast<size_t> (i)];
+        if (slot.track < 0) break;
+        if (slot.user || slot.module != std::min (i, T::fxModule) || slot.sample != T::kitSample (kit, i))
+            return -1;
+    }
+    return kit;
+}
+
+void PluginProcessor::rememberSampleEdit (const ksh::DocumentSettings& before, const ksh::DocumentSettings& after, uint64_t epoch)
+{
+    const auto kit = kitSelection (after.channels, after.channelCount);
+    if (kit.factoryIndex() >= 0) return;
+    for (const auto& slot : kit.slots)
+    {
+        if (slot.track < 0) break;
+        const auto i = static_cast<size_t> (slot.track);
+        const auto& old = before.channels[i];
+        if ((old.sound.enabled && old.sound.selected == slot.module && old.sound.current().sampleIndex != slot.sample)
+            || old.userSample.matches (old.sound) != slot.user || (slot.user && old.userSample.audio != after.channels[i].userSample.audio))
+        {
+            userKit = kit;
+            userKitEpoch = epoch;
+            return;
+        }
+    }
+}
+
+const PluginProcessor::KitSelection* PluginProcessor::rememberedKit (uint64_t epoch) const
+{
+    return userKit && userKitEpoch == epoch ? &*userKit : nullptr;
+}
+
+bool PluginProcessor::selectKit (int index, uint64_t epoch)
+{
+    using T = ksh::TrackSound;
+    std::scoped_lock lock { engineStateMutex };
+    const auto* saved = index == T::kitCount ? rememberedKit (epoch) : nullptr;
+    if (epoch != uiBridge.getDocumentEpoch() || (!saved && !juce::isPositiveAndBelow (index, T::kitCount))) return false;
+    int slot = 0;
+    for (int ch = 0; ch < engine.getChannelCount() && slot < T::kitSize; ++ch)
+    {
+        if (!engine.channelAt (ch).sound.enabled) continue;
+        const auto i = static_cast<size_t> (slot++);
+        if (saved)
+        {
+            const auto it = std::ranges::find (saved->slots, ch, &KitSlot::track);
+            if (it == saved->slots.end()) continue;
+            engine.setChannelSound (ch, T::module, it->user ? ksh::UserSample::moduleIndex : it->module);
+            engine.setChannelSound (ch, T::sample, it->sample);
+        }
+        else
+        {
+            engine.setChannelSound (ch, T::module, std::min (static_cast<int> (i), T::fxModule));
+            engine.setChannelSound (ch, T::sample, T::kitSample (index, static_cast<int> (i)));
+        }
+    }
+    if (!slot) return false;
+    uiBridge.invalidate();
+    markDocumentModified();
     publishPlaybackSnapshotLocked();
     return true;
 }
@@ -482,6 +563,7 @@ void PluginProcessor::adoptGeneratedSourcesLocked()
 void PluginProcessor::markDocumentModified()
 {
     documentModified.store (true, std::memory_order_release);
+    documentEdits.fetch_add (1, std::memory_order_release);
     hostStateChangePending.store (true, std::memory_order_release);
     messageThreadWorkPending.store (true, std::memory_order_release);
 }
@@ -753,6 +835,21 @@ void PluginProcessor::setStandaloneMidiOutput (ksh::StandaloneMidiOutput* output
         standaloneMidiOutput->prepare (recordingSampleRate, getBlockSize());
 }
 
+#if JUCE_IOS
+void PluginProcessor::stopForAudioInterruption()
+{
+    const juce::ScopedLock lock (getCallbackLock());
+    setStandaloneTransportPlaying (false, false);
+    // A pending local Link stop cannot be consumed until audio returns.
+    standaloneTransportPlaying.store (0);
+    standaloneLaunchPending.store (false);
+    standaloneStopAllNotesRequested.store (1);
+    currentStepForUi.store (0);
+    flushStandaloneMidiOutput();
+    requestMessageThreadWork();
+}
+#endif
+
 void PluginProcessor::flushStandaloneMidiOutput()
 {
     const juce::ScopedLock lock (getCallbackLock());
@@ -1005,6 +1102,9 @@ void PluginProcessor::applyStandaloneMidiThru (juce::MidiBuffer& midi)
 
 void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
+   #if JUCE_IOS
+    if (hasStandaloneTransport()) renderedBlocks.fetch_add (1, std::memory_order_relaxed);
+   #endif
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
 
@@ -1144,7 +1244,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     {
         midiPlayback.releaseHeldNotes (midiOut);
         midiPlayback.reset (false);
-        // A transport launch can overlap live pad hits, especially at the Jam boundary.
+        // A transport launch can overlap live pad hits, especially at the Capture boundary.
         if (playbackReset)
         {
             soundEngine.reset();
@@ -1173,6 +1273,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     const auto pageLoop = playbackPageLoop.load (std::memory_order_relaxed);
     if (pageLoop.isolatePattern && pageLoop.appliesTo (snapshot->staticSource) && pageLoop.firstStep < snapshot->stepCount)
         macros.patternSource = snapshot->staticSource;
+    const auto drums = liveDrums (*snapshot);
     const auto& playback = midiPlayback.processBlock (*snapshot,
                                                       ppqPosition,
                                                       bpm,
@@ -1184,13 +1285,13 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                                                       callbackTimeMs,
                                                       std::nullopt, sync.firstPlaybackSample, &macros,
                                                       pageLoop,
-                                                      soundBlock ? &*soundBlock : nullptr);
+                                                      soundBlock ? &*soundBlock : nullptr, &midiMessages, drums);
     if (soundBlock)
     {
         const bool renderSynth = hasSoundOutput() && macros.deviceActive;
         soundBlock->finishTracks (renderSynth && snapshot->melodic.enabled && !snapshot->melodic.muted && isMelodicSolo());
         if (renderSynth)
-            melodicSynth.render (buffer, snapshot->melodic, midiOut, midiMessages, forwardInput, bpm, soundBlock->melodicEvents(), soundBlock->articulations(), isPlaying);
+            melodicSynth.render (buffer, snapshot->melodic, midiOut, midiMessages, forwardInput, bpm, soundBlock->melodicEvents(), soundBlock->articulations(), isPlaying, drums);
         else
             melodicSynth.reset();
         soundBlock->finish();
@@ -1210,8 +1311,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     }
 
     currentStepForUi.store (playback.currentStepOneBased, std::memory_order_relaxed);
-    stepFractionForUi.store (playback.stepFraction, std::memory_order_relaxed);
-    globalStepForUi.store (playback.latestGlobalStep, std::memory_order_relaxed);
+    playbackCursor.store ({ playback.latestGlobalStep, playback.stepFraction }, std::memory_order_relaxed);
 
     bool notify = midiPatternSelections.count > 0;
 
@@ -1270,6 +1370,20 @@ juce::MidiBuffer& PluginProcessor::reservedMidiOutputBuffer()
     return midiOutputBuffers.front();
 }
 
+ksh::LiveDrums PluginProcessor::liveDrums (const ksh::PlaybackSnapshot& snapshot) const
+{
+    ksh::LiveDrums drums;
+   #if !JUCE_IOS
+    if (!hasStandaloneTransport()) return drums;
+    for (int i = 0; i < std::min (ksh::LiveDrums::count, snapshot.channelCount); ++i)
+        if (snapshot.channels[static_cast<size_t> (i)].sound.enabled)
+            drums.mask |= 1u << i;
+   #else
+    juce::ignoreUnused (snapshot);
+   #endif
+    return drums;
+}
+
 bool PluginProcessor::consumeMidiInput (const juce::MidiBuffer& midiMessages,
                                         const ProcessorPlaybackSnapshot& snapshot,
                                         const ksh::PlaybackMacros& macros,
@@ -1297,8 +1411,9 @@ bool PluginProcessor::consumeMidiInput (const juce::MidiBuffer& midiMessages,
     const double sampleRate = recordingSampleRate;
     const double quartersPerSample = bpm > 0.0 ? (bpm / 60.0) / sampleRate : 0.0;
 
-    auto trackForNote = [&snapshot] (int noteNumber) -> int
+    auto trackForNote = [&snapshot, drums = liveDrums (snapshot)] (int noteNumber) -> int
     {
+        if (const int drum = drums.trackFor (noteNumber); drum >= 0) return drum;
         for (int channel = 0; channel < snapshot.channelCount; ++channel)
         {
             const auto& track = snapshot.channels[static_cast<size_t> (channel)];
@@ -1487,6 +1602,18 @@ std::optional<ksh::JamTake> PluginProcessor::finishJamCapture (double endMs)
         applyPendingMacroParametersLocked();
         swing = engine.getSwing();
         subdivision = engine.getSwingSubdivisionIndex();
+       #if !JUCE_IOS
+            for (auto& hit : hits)
+            {
+                const int drum = hit.pitch - ksh::LiveDrums::base;
+                if (juce::isPositiveAndBelow (drum, std::min (ksh::LiveDrums::count, engine.getChannelCount()))
+                    && engine.channelAt (drum).sound.enabled)
+                {
+                    hit.track = drum;
+                    hit.pitch = -1;
+                }
+            }
+       #endif
         if (std::ranges::any_of (hits, [](const auto& hit) { return hit.pitch >= 0; }))
         {
             const int target = engine.getStaticSource();
@@ -1565,10 +1692,11 @@ void PluginProcessor::consumeStandaloneRecording (const ksh::PlaybackSnapshot& s
             continue;
         const double beat = recordingBeat (anchor->ppq + (input.timestampMs - anchor->updatedMs) * anchor->bpm / 60000.0,
                                            input.offsetMs * anchor->bpm / 60000.0, anchor->loop);
+        const int drum = liveDrums (snapshot).trackFor (input.note);
         for (int channel = 0; channel < snapshot.channelCount; ++channel)
         {
             const auto& track = snapshot.channels[static_cast<size_t> (channel)];
-            if (track.controller || track.note != input.note)
+            if (drum >= 0 ? channel != drum : track.controller || track.note != input.note)
                 continue;
             const auto position = ksh::patternRecordingPosition (ksh::patternRecordingGrid (snapshot, input.source), channel, beat, input.strength);
             if (enqueuePatternRecordEvent (pendingMidiPatternRecordEvents, input.source, channel, position.step, input.velocity, input.session, position.nudge))
@@ -1958,11 +2086,23 @@ nlohmann::json PluginProcessor::persistenceState (bool includeHostPlayback)
     return persistenceStateLocked (includeHostPlayback);
 }
 
-nlohmann::json PluginProcessor::persistenceStateLocked (bool includeHostPlayback)
+void PluginProcessor::getRecoveryState (juce::MemoryBlock& data)
 {
-    applyPendingMacroParametersLocked();
-    publishPlaybackSnapshotIfChangedLocked();
+    // The checkpoint worker only reads committed edits. Never drain parameters
+    // or publish to the realtime mailbox from this thread.
+    nlohmann::json state;
+    {
+        std::scoped_lock lock { engineStateMutex };
+        if (!isDocumentModified() || !rejectedHostState.isEmpty()) return;
+        state = documentStateLocked();
+    }
+    state["standaloneTransportPlaying"] = 0;
+    const auto text = state.dump();
+    data.replaceAll (text.data(), text.size());
+}
 
+nlohmann::json PluginProcessor::documentStateLocked()
+{
     auto state = engine.serializeForPersistence();
     {
         std::scoped_lock metadataLock { projectMetadataMutex };
@@ -1975,6 +2115,14 @@ nlohmann::json PluginProcessor::persistenceStateLocked (bool includeHostPlayback
     state["standaloneTransportPlaying"] = isStandaloneTransportPlaying() ? 1 : 0;
     state["patternRecordQuantizeStrength"] = getPatternRecordingQuantizeStrength();
     state["patternRecordOffsetMs"] = getPatternRecordingOffsetMs();
+    return state;
+}
+
+nlohmann::json PluginProcessor::persistenceStateLocked (bool includeHostPlayback)
+{
+    applyPendingMacroParametersLocked();
+    publishPlaybackSnapshotIfChangedLocked();
+    auto state = documentStateLocked();
     if (includeHostPlayback)
     {
         if (const int percent = getUserUiScalePercent(); percent != 0)
@@ -2496,13 +2644,20 @@ juce::File PluginProcessor::getProjectFile() const
     return projectFile;
 }
 
-void PluginProcessor::setProjectFile (const juce::File& file)
+juce::String PluginProcessor::projectBaselineFor (const juce::File& file) const
+{
+    std::scoped_lock lock { projectMetadataMutex };
+    return file == projectFile ? projectBaseline : juce::String();
+}
+
+void PluginProcessor::setProjectFile (const juce::File& file, const juce::String& baseline)
 {
     std::scoped_lock lock { projectMetadataMutex };
    #if JUCE_MAC
     macProjectFiles.releaseAccessUnless (file);
    #endif
     projectFile = file;
+    projectBaseline = file == juce::File() ? juce::String() : baseline;
 }
 
 void PluginProcessor::applyProjectMetadataFromState (const nlohmann::json& state)
@@ -2511,6 +2666,7 @@ void PluginProcessor::applyProjectMetadataFromState (const nlohmann::json& state
     {
         std::scoped_lock lock { projectMetadataMutex };
         projectFile = juce::File();
+        projectBaseline.clear();
         projectName = juceStringFromView (state.value ("projectName", std::string { "Untitled Project" })).trim();
         if (projectName.isEmpty())
             projectName = "Untitled Project";
@@ -2526,24 +2682,39 @@ void PluginProcessor::applyProjectMetadataFromState (const nlohmann::json& state
     }
 }
 
-bool PluginProcessor::setStarterLayout (bool onPhone, bool compactTablet)
+bool PluginProcessor::setStarterLayout (bool onPhone, bool compactTablet, bool portrait)
 {
     std::scoped_lock lock { engineStateMutex };
-    starterBankSize = onPhone ? 6 : compactTablet ? 5 : 8;
+    const int previousSize = starterBankSize;
+    starterBankSize = portrait ? 8 : onPhone ? 6 : compactTablet ? 5 : 8;
     // AUv3 reports its preferred full size before the host supplies the actual pane.
     // Adapt the untouched factory kit once. Later resizes only affect New Project.
-    if (!initialKitVersion || starterBankSize == 8)
+    if (!initialKitVersion || (!onPhone && !compactTablet))
         return false;
     const auto initial = std::exchange (initialKitVersion, std::nullopt);
-    if (engine.playbackSnapshotVersion() != *initial || isDocumentModified()
+    if (previousSize == starterBankSize || engine.playbackSnapshotVersion() != *initial || isDocumentModified()
         || !rejectedHostState.isEmpty())
         return false;
 
+    for (int track = previousSize; track < starterBankSize; ++track)
+        engine.setChannelNote (track, ksh::Constants::defaultChannelNotes[static_cast<size_t> (track)]);
     for (int track = starterBankSize; track < 8; ++track)
         engine.setChannelController (track, false, engine.channelAt (track).ccNumber, engine.channelAt (track).ccChannel);
     assignStarterKit (engine, starterBankSize);
     publishPlaybackSnapshotLocked();
     uiBridge.invalidate();
+    return true;
+}
+
+bool PluginProcessor::newFromTemplate (const juce::MemoryBlock& data)
+{
+    if (!loadStateFromData (data.getData(), static_cast<int> (data.getSize()))) return false;
+    setProjectMetadata ("Untitled Project", {}, {}, {}, juce::String {});
+    setProjectFile ({});
+    setStandaloneTransportPlaying (false, false);
+    standaloneTransportPpqPosition.store (0.0, std::memory_order_relaxed);
+    standaloneStopAllNotesRequested.store (1, std::memory_order_release);
+    markDocumentClean();
     return true;
 }
 

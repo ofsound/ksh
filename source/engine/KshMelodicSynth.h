@@ -14,7 +14,7 @@ public:
     void reset();
     void render (juce::AudioBuffer<float>&, const MelodicSettings&, const juce::MidiBuffer&,
                  const juce::MidiBuffer& live, bool forwarded, double bpm = 120, std::span<const MelodicLockEvent> motion = {},
-                 std::span<const MelodicArticulation> articulations = {}, bool playing = true);
+                 std::span<const MelodicArticulation> articulations = {}, bool playing = true, LiveDrums drums = {});
     soundEffects::FilterScope scope;
     std::atomic<float> filterLevel { 0 };
     std::atomic<bool> noteHit { false };

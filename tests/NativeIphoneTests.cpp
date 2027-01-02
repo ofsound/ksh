@@ -290,7 +290,7 @@ TEST_CASE ("Wide Mode keeps step size across a continuous 32-step view", "[nativ
     CHECK (editor->layout.gridWidth() == Catch::Approx (standard.gridWidth() * 2.0f));
     CHECK (editor->layout.height() == Catch::Approx (standard.height()));
     CHECK (editor->layout.cellWidth() == Catch::Approx (standard.cellWidth()));
-    CHECK (secondPattern.getX() - firstPattern.getRight() > ordinaryBounds[1].getX() - ordinaryBounds[0].getRight());
+    CHECK (secondPattern.getX() - firstPattern.getRight() == Layout::headerLineGap);
     CHECK (generate.getX() - undo.getRight() > ordinaryBounds[3].getX() - ordinaryBounds[2].getRight());
     CHECK (record.getX() - mutes.getRight() > ordinaryBounds[4].getX() - ordinaryBounds[7].getRight());
     CHECK (settings.getX() - pager->getRight() > ordinaryBounds[5].getX() - ordinaryBounds[6].getRight());
@@ -778,7 +778,7 @@ TEST_CASE ("iPhone landscape fits eight channels sixteen steps and the inspector
     CHECK (grid.layout.gridLeft() == Catch::Approx (fullLayout.gridLeft()));
 }
 
-TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the take", "[native-ui][iphone][jam]")
+TEST_CASE ("iPhone Capture opens the pads and exposes a larger target to finish the take", "[native-ui][iphone][jam]")
 {
     const bool addMidiChord = GENERATE (false, true);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -786,15 +786,15 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     juce::TemporaryFile settingsFile (".settings");
     auto prefs = std::make_shared<juce::PropertiesFile> (settingsFile.getFile(), juce::PropertiesFile::Options {});
-    prefs->setValue ("visiblePadsOnly", false); // Exercise all 12 pads and Jam expansion to 16.
+    prefs->setValue ("visiblePadsOnly", false); // Exercise all 12 pads and Capture expansion to 16.
     NativeEditor editor (processor, prefs);
     editor.setCompactViewport (true, 814, 390);
     editor.setSize (814, 390);
-    auto& jam = phoneButton (editor, "Jam");
+    auto& jam = phoneButton (editor, "Capture");
     auto& pads = phoneButton (editor, "Show pads");
     juce::Component* inputRoll = nullptr;
     for (auto* child : editor.getChildren())
-        if (child->getTitle() == "Jam input roll")
+        if (child->getTitle() == "Capture input roll")
             inputRoll = child;
     REQUIRE (inputRoll != nullptr);
     CHECK_FALSE (inputRoll->isVisible());
@@ -805,7 +805,7 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     CHECK (pads.getX() > jam.getRight());
     processor.setStandaloneTransportPlaying (true);
     jam.onClick();
-    CHECK (jam.getTitle() == "Jam waiting for first hit");
+    CHECK (jam.getTitle() == "Capture waiting for first hit");
     const float initialPulse = waitPulse();
     CHECK (initialPulse > 0.0f);
     juce::Thread::sleep (120);
@@ -815,14 +815,14 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     CHECK (pads.getToggleState());
     CHECK_FALSE (processor.isStandaloneTransportPlaying());
     jam.onClick();
-    CHECK (jam.getTitle() == "Jam");
+    CHECK (jam.getTitle() == "Capture");
     CHECK (waitPulse() == Catch::Approx (0.0f));
     CHECK_FALSE (pads.getToggleState());
     CHECK_FALSE (editor.controller.canUndo());
 
     jam.onClick();
     CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
-    CHECK (jam.getTitle() == "Jam");
+    CHECK (jam.getTitle() == "Capture");
     CHECK_FALSE (pads.getToggleState());
     CHECK_FALSE (editor.controller.canUndo());
 
@@ -839,7 +839,7 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     auto& velocity = phoneButton (editor, "Pad velocity mode");
     auto* strip = velocity.getParentComponent();
     const auto& controls = strip->getChildren();
-    const auto finishControl = std::find_if (controls.begin(), controls.end(), [] (auto* child) { return child->getTitle() == "Finish Jam"; });
+    const auto finishControl = std::find_if (controls.begin(), controls.end(), [] (auto* child) { return child->getTitle() == "Finish Capture"; });
     REQUIRE (finishControl != controls.end());
     auto* finish = dynamic_cast<TrackTriggerButton*> (*finishControl);
     REQUIRE (finish != nullptr);
@@ -869,7 +869,7 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     REQUIRE (processor.getJamHitsForUi().size() == 1);
     CHECK (processor.getJamHitsForUi().front().track == 0);
     CHECK (waitPulse() == Catch::Approx (0.0f));
-    CHECK (jam.getTitle() == "Jam recording");
+    CHECK (jam.getTitle() == "Capture recording");
     CHECK (performanceBounds() == idleBounds);
     CHECK (velocity.getY() == upperPad.getY());
     CHECK (velocity.getHeight() == upperPad.getHeight());
@@ -924,7 +924,7 @@ TEST_CASE ("iPhone Jam opens the pads and exposes a larger target to finish the 
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);
 }
 
-TEST_CASE ("Jam closes Generate and keeps it unavailable until the take ends", "[native-ui][jam]")
+TEST_CASE ("Capture closes Generate and keeps it unavailable until the take ends", "[native-ui][jam]")
 {
     const bool compact = GENERATE (false, true);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -937,7 +937,7 @@ TEST_CASE ("Jam closes Generate and keeps it unavailable until the take ends", "
 
     if (compact) phoneButton (editor, "Open pattern settings").onClick();
     auto& generate = phoneButton (editor, "Generate");
-    auto& jam = phoneButton (editor, "Jam");
+    auto& jam = phoneButton (editor, "Capture");
     generate.onClick();
     REQUIRE (generate.getToggleState());
     jam.onClick();
@@ -947,7 +947,7 @@ TEST_CASE ("Jam closes Generate and keeps it unavailable until the take ends", "
 
     REQUIRE (editor.keyPressed (juce::KeyPress ('a', {}, 'a')));
     editor.sync();
-    REQUIRE (jam.getTitle() == "Jam recording");
+    REQUIRE (jam.getTitle() == "Capture recording");
     generate.onClick();
     CHECK (jam.getToggleState());
     CHECK_FALSE (generate.getToggleState());
@@ -960,7 +960,7 @@ TEST_CASE ("Jam closes Generate and keeps it unavailable until the take ends", "
     CHECK (generate.getToggleState());
 }
 
-TEST_CASE ("Jam, Pads and Arm Record settle on the Jam stop press", "[native-ui][jam][render]")
+TEST_CASE ("Capture, Pads and Arm Record settle on the Capture stop press", "[native-ui][jam][render]")
 {
     const bool compact = GENERATE (false, true);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -972,7 +972,7 @@ TEST_CASE ("Jam, Pads and Arm Record settle on the Jam stop press", "[native-ui]
     editor.setSize (compact ? 814 : Layout::fullWidth, compact ? 390 : Layout::fullHeight);
     editor.sync();
 
-    auto& jam = phoneButton (editor, "Jam");
+    auto& jam = phoneButton (editor, "Capture");
     auto& pads = phoneButton (editor, "Show pads");
     auto& record = phoneButton (editor, "Arm Record");
     jam.onClick();
@@ -1002,7 +1002,7 @@ TEST_CASE ("Jam, Pads and Arm Record settle on the Jam stop press", "[native-ui]
     CHECK (unchanged);
 }
 
-TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui][jam]")
+TEST_CASE ("The desktop and iPad footer pad finishes Capture on press", "[native-ui][jam]")
 {
     const bool touch = GENERATE (false, true);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -1024,9 +1024,9 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     {
         if (child->getTitle() == "Control help")
             help = child;
-        if (child->getTitle() == "Jam input roll")
+        if (child->getTitle() == "Capture input roll")
             inputRoll = child;
-        if (child->getTitle() == "Finish Jam")
+        if (child->getTitle() == "Finish Capture")
             finish = dynamic_cast<TrackTriggerButton*> (child);
     }
     REQUIRE (help != nullptr);
@@ -1037,7 +1037,7 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     CHECK (finish->getButtonText() == "STOP");
     CHECK (help->isVisible() == !touch);
     CHECK_FALSE (finish->isVisible());
-    auto& jam = phoneButton (editor, "Jam");
+    auto& jam = phoneButton (editor, "Capture");
     jam.onClick();
     CHECK_FALSE (finish->isVisible());
     CHECK (static_cast<float> (jam.getProperties()["jamWaitPulse"]) > 0.0f);
@@ -1089,7 +1089,7 @@ TEST_CASE ("The desktop and iPad footer pad finishes Jam on press", "[native-ui]
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);
 }
 
-TEST_CASE ("Jam shortcuts finish capture and stop loop playback", "[native-ui][jam]")
+TEST_CASE ("Capture shortcuts finish capture and stop loop playback", "[native-ui][jam]")
 {
     using juce::KeyPress;
     const auto [finishKey, stopKey] = GENERATE (std::pair (KeyPress::spaceKey, KeyPress::escapeKey),
@@ -1100,16 +1100,16 @@ TEST_CASE ("Jam shortcuts finish capture and stop loop playback", "[native-ui][j
     PluginProcessor processor;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     NativeEditor editor (processor);
-    auto& jam = phoneButton (editor, "Jam");
+    auto& jam = phoneButton (editor, "Capture");
     auto& pads = phoneButton (editor, "Show pads");
     jam.onClick();
     REQUIRE (editor.keyPressed (juce::KeyPress ('a', {}, 'a')));
     editor.sync();
-    REQUIRE (jam.getTitle() == "Jam recording");
+    REQUIRE (jam.getTitle() == "Capture recording");
     juce::Thread::sleep (850); // A one-bar take at the maximum tempo needs at least 800 ms.
 
     REQUIRE (editor.keyPressed (KeyPress (finishKey)));
-    CHECK (jam.getTitle() == "Jam");
+    CHECK (jam.getTitle() == "Capture");
     CHECK_FALSE (pads.getToggleState());
     CHECK (processor.isStandaloneTransportPlaying());
     CHECK (editor.controller.cell ({ 0, 0 }).enabled);
@@ -1121,7 +1121,7 @@ TEST_CASE ("Jam shortcuts finish capture and stop loop playback", "[native-ui][j
     CHECK_FALSE (editor.controller.cell ({ 0, 0 }).enabled);
 }
 
-TEST_CASE ("Jam shortcuts take precedence over focused controls", "[native-ui][jam]")
+TEST_CASE ("Capture shortcuts take precedence over focused controls", "[native-ui][jam]")
 {
     if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr)
         SKIP ("Keyboard focus requires a display.");
@@ -1133,7 +1133,7 @@ TEST_CASE ("Jam shortcuts take precedence over focused controls", "[native-ui][j
     editor.setSize (814, 390);
     editor.addToDesktop (juce::ComponentPeer::windowIsTemporary);
     editor.setVisible (true);
-    auto& jam = phoneButton (editor, "Jam");
+    auto& jam = phoneButton (editor, "Capture");
     juce::TextEditor field;
     editor.addAndMakeVisible (field);
     field.setBounds (20, 20, 120, 30);
@@ -1156,7 +1156,7 @@ TEST_CASE ("Jam shortcuts take precedence over focused controls", "[native-ui][j
     REQUIRE (field.isReadOnly());
     REQUIRE (editor.getPeer()->handleKeyPress (juce::KeyPress (juce::KeyPress::returnKey)));
     messages->runDispatchLoopUntil (25);
-    CHECK (jam.getTitle() == "Jam");
+    CHECK (jam.getTitle() == "Capture");
     CHECK_FALSE (submitted);
     CHECK_FALSE (field.isReadOnly());
     REQUIRE (processor.isStandaloneTransportPlaying());
@@ -2643,7 +2643,7 @@ TEST_CASE ("Compact iPad AUv3 uses the phone layout with iPad touch behavior", "
         capturePhone (editor, "ipad-auv3-compact-grid");
     auto& grid = phoneGrid (editor);
     const int headerY = standalone ? 0 : 4;
-    CHECK (gridBoundsInEditor (grid).getY() == Layout::compactHeaderHeight + headerY);
+    CHECK (gridBoundsInEditor (grid).getY() == Layout::compactHeaderHeight + 2 * headerY);
     if (!hasPatternRail)
     {
         CHECK (phoneButton (editor, "Pattern bank").getX() == 0);
@@ -4145,7 +4145,8 @@ TEST_CASE ("iOS performance pads replace the inspector independently of record a
             const auto& lower = phoneButton (editor, "Trigger channel " + juce::String (ch));
             const auto& higher = phoneButton (editor, "Trigger channel " + juce::String (ch + 8));
             CHECK (lower.getX() == higher.getX());
-            CHECK (lower.getY() > higher.getBottom());
+            if (editor.layout.reverseTracks) CHECK (lower.getY() > higher.getBottom());
+            else CHECK (higher.getY() > lower.getBottom());
         }
         CHECK (select.isVisible());
         CHECK (select.getBounds() == selectBounds);
@@ -5099,6 +5100,13 @@ TEST_CASE ("Audio AUv3 keeps a single master in the header and restores full nav
         if (child->isVisible() && dynamic_cast<juce::Button*> (child))
             CHECK_FALSE (child->getBounds().intersects (master->getBounds()));
     capturePhone (editor, "audio-auv3-compact");
+    phoneButton (editor, "Open menu").onClick();
+    CHECK (master->getAlpha() < 0.2f);
+    CHECK (phoneButton (editor, "Always show plugin").isVisible());
+    phoneButton (editor, "Always show plugin").onClick();
+    CHECK (editor.samplePreferences().getBoolValue ("alwaysShowPlugin"));
+    phoneButton (editor, "Close menu").onClick();
+    CHECK (master->getAlpha() > 0.99f);
     master->setValue (55, juce::sendNotificationSync);
     CHECK (processor.getMasterLevel() == 55);
     editor.setCompactViewport (false, 1200, 700, false);

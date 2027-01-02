@@ -7713,7 +7713,10 @@ TEST_CASE ("Desktop settings expose MIDI destinations and independent Link switc
         CHECK (view->getLocalBounds().contains (bounds));
         CHECK (view->getComponentAt (bounds.getCentre()) == control);
     }
-    CHECK (view->audio.getY() >= view->midiThru.getBottom());
+    CHECK (view->audio.getParentComponent()->getTitle() == "System");
+    CHECK (view->audio.getParentComponent()->getY() >= view->offset.getParentComponent()->getBottom());
+    CHECK (view->quantize.getY() == view->offset.getY());
+    CHECK (view->quantize.getRight() < view->earlier.getX());
     CHECK (view->audio.getWidth() < view->midiThru.getWidth());
     const auto capture = [&] (juce::String name)
     {
@@ -10131,6 +10134,9 @@ TEST_CASE ("Sound lanes draw over empty steps and open the pencil without touchi
     auto* grid = findPatternGrid (editor);
     REQUIRE (grid);
     auto& controller = editor.controller;
+    grid->setMuteMode (true);
+    captureMainView (editor, "mutes.png");
+    grid->setMuteMode (false);
     auto* picker = chooserButton (*grid, "Mod track 1");
     REQUIRE (picker);
     auto& launcher = dynamic_cast<GestureButton&> (*picker);
@@ -10205,8 +10211,18 @@ TEST_CASE ("Sound lanes draw over empty steps and open the pencil without touchi
     CHECK (grid->velocityDrawingBounds().isEmpty());
     CHECK (picker->getButtonText().isEmpty());
     picker->onClick();
-    REQUIRE (chooserButton (grid->choicePanel, "Clear Filter"));
+    REQUIRE (chooserButton (grid->choicePanel, "Clear all mod"));
+    REQUIRE (chooserButton (grid->choicePanel, "Clear steps"));
     grid->choicePanel.dismiss();
+    grid->openSoundDrawing (0, 4);
+    const auto clearPoint = grid->modClearBounds().getCentre();
+    grid->mouseDown (gridEvent (*grid, clearPoint, clearPoint, left));
+    grid->mouseUp (gridEvent (*grid, clearPoint, clearPoint, 0));
+    CHECK (controller.cell ({ 0, 1 }).soundLocks[3] == 0);
+    CHECK (controller.cell ({ 0, 1 }).enabled == before.enabled);
+    grid->finishVelocityDrawing();
+    controller.undo();
+    CHECK (controller.cell ({ 0, 1 }).soundLocks[3] == 201);
     grid->openSoundDrawing (0, 4);
     grid->cancelGesture();
     CHECK (picker->getButtonText().isEmpty());
@@ -10239,7 +10255,8 @@ TEST_CASE ("Compact parameter menu survives a refresh and cancels without edits"
     captureMainView (editor, "lock-options-phone.png");
     CHECK_FALSE (chooserButton (grid->choicePanel, "Steps"));
     REQUIRE (chooserButton (grid->choicePanel, "Loop / Play"));
-    REQUIRE (chooserButton (grid->choicePanel, "Clear track"));
+    REQUIRE (chooserButton (grid->choicePanel, "Clear steps"));
+    REQUIRE (chooserButton (grid->choicePanel, "Clear all mod"));
     CHECK (editor.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
     CHECK_FALSE (grid->choicePanel.isVisible());
     CHECK (processor.editorDocument() == before);
@@ -10904,7 +10921,7 @@ TEST_CASE ("The Glide inspector marks selected Note destinations across tracks i
     CHECK (controller.cell (second).enabled);
 }
 
-TEST_CASE ("Expanded Mod Steps shares points with Draw and restores points when retracting a sweep", "[native-ui][locks][mod-steps]")
+TEST_CASE ("Mod Line keeps Steps intact while converting, bending, adding and deleting nodes", "[native-ui][locks][mod-steps]")
 {
     const bool synth = GENERATE (true, false);
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
@@ -10942,80 +10959,56 @@ TEST_CASE ("Expanded Mod Steps shares points with Draw and restores points when 
         grid->mouseDown (gridEvent (*grid, p, p, right ? juce::ModifierKeys::rightButtonModifier : left, false, clicks));
         grid->mouseUp (gridEvent (*grid, p, p, 0, false, clicks));
     };
-    const auto steps = grid->modModeBounds (true);
-    CHECK (steps.getRight() < grid->modSoloBounds().getX());
-    CHECK (steps.getBottom() < graph.getY());
-    const auto a = point (1, 0.8f), b = point (5, 0.2f);
-    click (a);
+    const auto lineButton = grid->modModeBounds (true);
+    CHECK (lineButton.getRight() < grid->modSoloBounds().getX());
+    CHECK (lineButton.getBottom() < graph.getY());
+    click (point (1, 0.8f));
     const auto original = locks (1);
     REQUIRE (original[lane] > 0);
-    click (steps.getCentre());
-    click (b);
-    CHECK (locks (1) == original);
-    REQUIRE (locks (5)[lane] > original[lane]);
-    click (a, 1, true);
-    REQUIRE (locks (1).glides (lane));
-    grid->mouseDown (gridEvent (*grid, a, a, left));
-    const auto vertical = point (1, 0.6f).translated (5, 0);
-    grid->mouseDrag (gridEvent (*grid, vertical, a, left, true));
-    grid->mouseUp (gridEvent (*grid, vertical, a, 0, true));
-    CHECK (locks (1)[lane] > original[lane]);
-    CHECK (locks (1).glides (lane));
-    for (int i = 2; i < 5; ++i) CHECK (locks (i)[lane] == 0);
-    grid->mouseDown (gridEvent (*grid, b, b, left));
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (550);
-    grid->mouseUp (gridEvent (*grid, b, b, 0));
-    REQUIRE (locks (5).glides (lane));
-    click (b, 1, true);
-    CHECK_FALSE (locks (5).glides (lane));
-    click (point (7, 0.45f));
-    if (!synth)
+    const auto hover = [&] (juce::Point<float> position)
     {
-        auto* selected = chooserButton (*grid, "Settings channel 1");
-        auto* other = chooserButton (*grid, "Settings channel 2");
-        REQUIRE (selected);
-        REQUIRE (other);
-        CHECK (selected->getAlpha() == 1.0f);
-        CHECK (std::abs (other->getAlpha() - 0.15f) < 0.005f);
-        CHECK (juce::approximatelyEqual (graph.getX(), grid->layout.gridLeft()));
-    }
-    captureMainView (editor, synth ? "mod-steps.png" : "mod-steps-phone.png");
-    const auto firstPoint = locks (1), middle = locks (5), endPoint = locks (7);
-    const auto sweep = [&] (int to)
-    {
-        grid->mouseDrag (gridEvent (*grid, point (to, 0.2f), b, left, true));
+        grid->mouseMove (gridEvent (*grid, position, position, 0));
+        return grid->getMouseCursor();
     };
-    grid->mouseDown (gridEvent (*grid, b, b, left));
-    sweep (0);
-    CHECK (locks (0)[lane] == middle[lane]);
-    if (!synth) captureMainView (editor, "mod-first-phone.png");
-    CHECK (locks (1)[lane] == 0);
-    CHECK_FALSE (locks (1).glides (lane));
+    CHECK (hover (lineButton.getCentre()) == juce::MouseCursor::PointingHandCursor);
+    click (grid->modConvertBounds().getCentre());
+    const auto read = [&] () -> ModLine
+    {
+        const auto* line = controller.state.playback.sourceSettings[0].line (synth ? Constants::maxChannels : 0, lane);
+        REQUIRE (line != nullptr);
+        return *line;
+    };
+    REQUIRE (read().nodes.size() == 3);
+    CHECK (read().nodes[1].code == original[lane]);
+    const auto b = point (5, 0.2f);
+    click (b);
+    REQUIRE (read().nodes.size() == 4);
+    const auto node = read().nodes[2];
+    CHECK (node.code > original[lane]);
     CHECK (locks (5)[lane] == 0);
-    sweep (9);
-    CHECK (locks (0)[lane] == 0);
-    CHECK (locks (1) == firstPoint);
-    CHECK (locks (7)[lane] == 0);
-    CHECK (locks (9)[lane] == middle[lane]);
-    sweep (5);
-    CHECK (locks (5) == middle);
-    CHECK (locks (7) == endPoint);
-    CHECK (locks (9)[lane] == 0);
-    grid->mouseUp (gridEvent (*grid, b, b, 0, true));
-    const auto saved = locks (1);
+    const auto lineGraph = graph.reduced (6, 10);
+    const float fraction = (lineGraph.getBottom() - b.y) / lineGraph.getHeight();
+    const auto mid = lineGraph.getRelativePoint ((static_cast<float> (node.x) / ModLine::extent + 1) * 0.5f,
+                                                 1 - (fraction + static_cast<float> (read().nodes.back().code - 1) / (synth ? 100.0f : 200.0f)) * 0.5f);
+    CHECK (hover (b) == juce::MouseCursor::UpDownLeftRightResizeCursor);
+    CHECK (hover (mid) == juce::MouseCursor::UpDownResizeCursor);
+    grid->mouseDown (gridEvent (*grid, mid, mid, left));
+    grid->mouseDrag (gridEvent (*grid, mid.translated (0, 30), mid, left, true));
+    grid->mouseUp (gridEvent (*grid, mid.translated (0, 30), mid, 0, true));
+    CHECK (read().nodes[2].bend < 0);
+    captureMainView (editor, synth ? "mod-line.png" : "mod-line-phone.png");
     click (grid->modModeBounds (false).getCentre());
-    click (steps.getCentre());
-    CHECK (locks (1) == saved);
+    CHECK_FALSE (read().active);
+    CHECK (locks (1) == original);
+    click (lineButton.getCentre());
+    CHECK (read().active);
+    CHECK (read().nodes[2].bend < 0);
     click (b, 2);
-    CHECK (locks (5)[lane] == 0);
-    CHECK (grid->velocityDrawingBounds() == graph);
-    click (graph.getTopLeft().translated (1, -6));
-    CHECK (grid->velocityDrawingBounds().isEmpty());
-    CHECK (locks (1) == saved);
-    if (!synth) CHECK (chooserButton (*grid, "Settings channel 2")->getAlpha() == 1.0f);
+    CHECK (read().nodes.size() == 3);
+    grid->finishVelocityDrawing();
     controller.undo();
+    CHECK_FALSE (controller.state.playback.sourceSettings[0].line (synth ? Constants::maxChannels : 0, lane));
     CHECK (locks (1)[lane] == 0);
-    CHECK (locks (7)[lane] == 0);
 }
 
 TEST_CASE ("Mod picker draws hit velocity independently of sound volume", "[native-ui][mod]")
@@ -11063,4 +11056,173 @@ TEST_CASE ("Mod picker draws hit velocity independently of sound volume", "[nati
     press (grid->modButtonBounds (static_cast<int> (TrackSound::lanes.size())).getCentre());
     CHECK_FALSE (grid->velocityDrawingBounds().isEmpty());
     grid->finishVelocityDrawing();
+}
+
+TEST_CASE ("Rack reset keeps samples, synth and Mod, and undoes all drum changes together", "[native-ui][rack-reset]")
+{
+    using AP = juce::AudioProcessor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Standalone);
+    PluginProcessor processor;
+    AP::setTypeOfNextNewPlugin (AP::wrapperType_Undefined);
+    NativeEditor editor (processor);
+    editor.setSize (Layout::fullWidth, Layout::fullHeight);
+    editor.setVisible (true);
+    auto& c = editor.controller;
+    c.command ("channel_sound", { 1, TrackSound::sample, 2 });
+    c.command ("channel_sound", { 1, TrackSound::tune, -4.2 });
+    c.command ("channel_sound", { 2, TrackSound::volume, 17 });
+    c.command ("melodic_locks", { { 0, 1, 3, 41 } });
+    const auto& state = c.state.playback;
+    const auto synth = state.melodic;
+    const auto first = state.channels[0].sound, second = state.channels[1].sound;
+    auto* rack = chooserButton (editor, "Sound modules");
+    REQUIRE (rack);
+    rack->onClick();
+    auto* reset = chooserButton (editor, "Reset drums");
+    REQUIRE (reset);
+    reset->onClick();
+    CHECK (state.channels[0].sound.current().sampleIndex == 2);
+    CHECK (state.channels[0].sound.current().semitones == 0);
+    CHECK (state.channels[1].sound.level == 80);
+    CHECK (state.melodic == synth);
+    CHECK (state.sourceSettings[0].melodicLocks[1][3] == 41);
+    c.undo();
+    CHECK (state.channels[0].sound == first);
+    CHECK (state.channels[1].sound == second);
+}
+
+TEST_CASE ("Pattern duplication keeps the track header range through touch confirmation", "[native-ui][pattern-tracks]")
+{
+    PluginProcessor processor;
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 4, 1, 91 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 2, 1, 4, 1, 71 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 2, 2, 5, 1, 61 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_loop_length", { 2, 6, 3 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("channel_playback_mode", { 2, "reverse" }));
+    REQUIRE (processor.dispatchUiEngineCommand ("source_channel_mute", { 1, 2, true }));
+    NativeEditor editor (processor);
+    editor.layout.touchTracks = true;
+    editor.setSize (juce::roundToInt (editor.layout.width()), juce::roundToInt (editor.layout.height()));
+    editor.setVisible (true);
+    editor.sync();
+    auto* grid = findPatternGrid (editor);
+    REQUIRE (grid);
+    auto& input = grid->trackNoteInput (1);
+    auto start = input.getLocalBounds().toFloat().getCentre();
+    editor.controller.beginSelect();
+    REQUIRE (input.beginRange (gridEvent (input, start, start, juce::ModifierKeys::leftButtonModifier)));
+    input.extendRange (gridEvent (input, input.getLocalPoint (&grid->trackNoteInput (2), start), start, juce::ModifierKeys::leftButtonModifier, true));
+    editor.controller.endSelect (true, true);
+    REQUIRE (input.inScaleRange);
+    const auto& p = editor.controller.state.playback;
+    const auto press = [&] (int number, bool hold)
+    {
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<PatternButton*> (child); button && button->getButtonText() == juce::String (number))
+            {
+                const auto point = button->getLocalBounds().toFloat().getCentre();
+                static_cast<juce::Component&> (editor).mouseDown (gridEvent (*button, point, point, juce::ModifierKeys::leftButtonModifier).getEventRelativeTo (&editor));
+                if (hold) button->onHold();
+                else button->onClick();
+                return;
+            }
+        FAIL ("Missing pattern button");
+    };
+    press (1, true);
+    REQUIRE (editor.controller.copyTrackMask == 6);
+    press (2, false);
+    REQUIRE (p.sources[1][1][4].enabled);
+    press (2, false);
+    CHECK_FALSE (input.inScaleRange);
+    CHECK (p.sources[1][0][3].velocity == 71);
+    CHECK (p.sources[1][1] == p.sources[0][1]);
+    CHECK (p.sources[1][2] == p.sources[0][2]);
+    CHECK (p.sourceSettings[1].loopRanges[1] == p.sourceSettings[0].loopRanges[1]);
+    CHECK (p.sourceSettings[1].playbackModes[1] == p.sourceSettings[0].playbackModes[1]);
+    CHECK (p.sourceChannelMutes[1][1]);
+    editor.controller.undo();
+    CHECK (p.sources[1][1][4].enabled);
+    CHECK_FALSE (p.sourceChannelMutes[1][1]);
+    editor.controller.redo();
+    CHECK (p.sources[1][1] == p.sources[0][1]);
+}
+
+TEST_CASE ("Pattern copy scopes whole rows and preserves existing pattern timing", "[native-ui][pattern-tracks]")
+{
+    PluginProcessor processor;
+    REQUIRE (processor.dispatchUiEngineCommand ("source_steps", { 1, 32 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("source_rate", { 1, "8n" }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 2, 28, 1, 91 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 1, 1, 3, 1, 81 }));
+    REQUIRE (processor.dispatchUiEngineCommand ("cell", { 3, 1, 3, 1, 64 }));
+    EditorController c (processor);
+    const auto& p = c.state.playback;
+    for (int step = 0; step < 32; ++step)
+        c.selected.set (static_cast<size_t> (Location { 1, step }.key()));
+    c.selectSource (0, true);
+    c.selectSource (1);
+    CHECK (p.sourceSettings[1].stepCount == 32);
+    CHECK (p.sourceSettings[1].rate == p.sourceSettings[0].rate);
+    CHECK (p.sources[1][1][27].enabled);
+    CHECK_FALSE (p.sources[1][0][2].enabled);
+    c.selectSource (0, true, { 1, 2 });
+    c.selectSource (2);
+    CHECK (p.sourceSettings[2].stepCount == 16);
+    CHECK (p.sourceSettings[2].loopRanges[1].loopLength <= 16);
+    CHECK (p.sources[2][0][2].velocity == 64);
+    c.selected.set (0);
+    c.selectSource (0, true);
+    c.selectSource (2);
+    CHECK (p.sourceSettings[2] == p.sourceSettings[0]);
+    CHECK (p.sources[2] == p.sources[0]);
+}
+
+TEST_CASE ("Kit U only appears after sample edits and follows the latest mix in this project", "[native-ui][kits]")
+{
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+    PluginProcessor processor;
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+    EditorController c (processor);
+    using T = TrackSound;
+    const auto& p = c.state.playback;
+    c.chooseKit (1);
+    c.command ("channel_sound", { 1, T::tune, 3 }, "Tune");
+    CHECK (c.kitCount() == T::kitCount);
+    c.command ("channel_sound", { 4, T::sample, 7 }, "Sample");
+    REQUIRE (c.kitCount() == T::kitCount + 1);
+    REQUIRE (c.kitIndex() == T::kitCount);
+    const auto first = PluginProcessor::kitSelection (p.channels, p.channelCount);
+    c.chooseKit (2);
+    c.chooseKit (3);
+    c.command ("channel_sound", { 1, T::tune, 7 }, "Tune");
+    c.chooseKit (T::kitCount);
+    CHECK (PluginProcessor::kitSelection (p.channels, p.channelCount) == first);
+    CHECK (p.channels[0].sound.current().semitones == 7);
+    c.undo();
+    CHECK (c.kitIndex() == 3);
+    c.redo();
+    CHECK (c.kitIndex() == T::kitCount);
+    c.chooseKit (0);
+    c.command ("channel_sound", { 2, T::sample, 2 }, "Sample");
+    c.chooseKit (3);
+    c.chooseKit (T::kitCount);
+    CHECK (p.channels[1].sound.current().sampleIndex == 2);
+    CHECK (p.channels[3].sound.current().sampleIndex == 0);
+    processor.getUiBridge().documentReplaced();
+    c.refresh();
+    CHECK (c.kitCount() == T::kitCount);
+}
+
+TEST_CASE ("Readout digit advances stay fixed with units and decimals", "[native-ui][readout]")
+{
+    const auto bold = GENERATE (false, true);
+    const auto width = [bold] (const juce::String& label)
+    {
+        juce::GlyphArrangement glyphs;
+        return arrangeValue (glyphs, font (19, bold), label);
+    };
+    CHECK (width ("11") == Catch::Approx (width ("80")));
+    CHECK (width ("19.1 ms") == Catch::Approx (width ("88.0 ms")));
+    CHECK (width ("90%") == Catch::Approx (width ("99%")));
+    CHECK (width ("-11 st") == Catch::Approx (width ("-88 st")));
 }

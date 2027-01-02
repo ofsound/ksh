@@ -51,9 +51,9 @@ namespace ksh::ui
         static void paintDialValue (juce::Graphics& g, juce::Rectangle<float> label, const juce::String& title, const juce::String& value, juce::Colour accent)
         {
             text (g, title, label.removeFromTop (28), 22, Palette::text, true);
-            const float width = juce::GlyphArrangement::getStringWidth (font (40, true), value);
-            const float size = 40.0f * std::min (1.0f, (label.getWidth() - 2.0f) / std::max (1.0f, width));
-            text (g, value, label, size, accent, true);
+            g.setColour (accent);
+            g.setFont (font (40, true));
+            SoundDial::drawValue (g, value, label);
         }
 
         void paintPortraitFilter (juce::Graphics& g, juce::Rectangle<float> plot, size_t row, juce::Colour ink)
@@ -65,12 +65,15 @@ namespace ksh::ui
         }
 
         std::function<juce::Rectangle<int>()> spectrumArea;
+        juce::Rectangle<int> projectBounds;
+        ChoiceList filterList { *this };
         bool largeReadout = false;
         void setInspector (juce::Component& panel, int channel, juce::Rectangle<int> area)
         {
             if (channel < 0)
             {
                 if (!inInspector) return;
+                filterList.close();
                 inInspector = false;
                 setVisible (false);
                 setInterceptsMouseClicks (false, false);
@@ -94,8 +97,28 @@ namespace ksh::ui
                 setInterceptsMouseClicks (true, false);
                 toFront (false);
             }
-            setBounds (area.withSizeKeepingCentre (std::min (600, area.getWidth()), area.getHeight()));
+            setBounds (area.withWidth (std::min (600, area.getWidth())));
             setVisible (true);
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            setMouseCursor (inInspector && filterLabel.contains (e.position) && !melodic() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (!inInspector || !filterLabel.contains (e.position) || melodic()) return;
+            juce::StringArray types;
+            for (const auto* name : TrackSound::filterNames) types.add (name);
+            filterList.open (std::move (types), controller.state.playback.channels[track].sound.filterMode,
+                [safe = SafePointer<ControlPreview> (this), row = track, document = epoch] (int choice)
+                {
+                    if (!safe || !safe->inInspector || !safe->isShowing() || row != safe->track
+                        || document != safe->controller.processor.getUiBridge().getDocumentEpoch()) return;
+                    if (auto* panel = dynamic_cast<SoundPanel*> (safe->anchor.getComponent()))
+                        panel->change (TrackSound::filterType, choice);
+                }, filterLabel.toNearestInt().withWidth (190).constrainedWithin (getLocalBounds()), 34);
         }
 
         void refresh()
@@ -140,7 +163,7 @@ namespace ksh::ui
             if (showDialValue())
                 if (auto* dial = dynamic_cast<SoundDial*> (anchor.getComponent()))
                 {
-                    auto label = body.removeFromTop (76);
+                    auto label = !filter && values == SoundLocks {} ? body.withSizeKeepingCentre (body.getWidth(), 76) : body.removeFromTop (76);
                     paintDialValue (g, label, dial->getName(), dial->displayValue(), accent);
                 }
             if (filter)
@@ -168,7 +191,9 @@ namespace ksh::ui
                 const auto& lane = lanes[i];
                 const int value = lane.decode (values[i]) + (lane.control == TrackSound::sample ? 1 : 0);
                 const auto title = plot.removeFromTop (compact ? 17 : 22);
-                text (g, juce::String (lane.label) + "   " + juce::String (value), title, 15, Palette::text, true, juce::Justification::centredLeft);
+                const auto readout = lane.control == TrackSound::glideTime ? juce::String (juce::roundToInt (MelodicPatch::glideMs (value))) + " ms"
+                                                                          : juce::String (value);
+                text (g, juce::String (lane.label) + "   " + readout, title, 15, Palette::text, true, juce::Justification::centredLeft);
                 text (g, "REC MOD", title, 11, Palette::recording, true, juce::Justification::centredRight);
                 plot.removeFromBottom (3);
                 const float width = plot.getWidth() / static_cast<float> (pattern.stepCount);
@@ -196,6 +221,7 @@ namespace ksh::ui
         melatonin::DropShadow glow { juce::Colours::transparentBlack, 10, {}, 1 };
         SoundLocks values {};
         size_t track = 0;
+        juce::Rectangle<float> filterLabel;
         bool filter = false, overSpectrum = false;
         uint64_t epoch = 0;
         double expires = 0;
@@ -228,7 +254,8 @@ namespace ksh::ui
             const auto bounds = filter || showValue
                 ? juce::Rectangle<int> (0, 0, showValue && largeReadout ? std::min (width, parent->getWidth() / 4) : width, height)
                 : juce::Rectangle<int> (target.getCentreX() - width / 2, y, width, height);
-            setBounds (overSpectrum ? spectrum : bounds.constrainedWithin (parent->getLocalBounds()));
+            const bool projectReadout = !projectBounds.isEmpty() && modules.isVisible() && showValue && !filter && !rows;
+            setBounds (projectReadout ? projectBounds : overSpectrum ? spectrum : bounds.constrainedWithin (parent->getLocalBounds()));
             setVisible (true);
             toFront (false);
             repaint();
@@ -284,6 +311,16 @@ namespace ksh::ui
             const bool compact = plot.getHeight() < 60;
             auto title = compact ? plot.removeFromLeft (190) : plot.removeFromTop (22);
             const auto frequency = title.removeFromRight (64);
+            if (inInspector && !melodic())
+            {
+                filterLabel = title.withWidth (std::min (120.0f, title.getWidth()));
+                const auto arrow = filterLabel.withTrimmedRight (6).getRight();
+                const auto y = filterLabel.getCentreY();
+                g.setColour (accent);
+                g.drawLine (arrow - 8, y - 2, arrow - 4, y + 2, 1.5f);
+                g.drawLine (arrow - 4, y + 2, arrow, y - 2, 1.5f);
+                title = filterLabel.withTrimmedRight (16);
+            }
             text (g, TrackSound::filterNames[static_cast<size_t> (mode)], title.withTrimmedRight (4), 14, Palette::text, true, juce::Justification::centredLeft);
             text (g, bypass ? juce::String ("Bypass") : juce::String (juce::roundToInt (hz)) + " Hz", frequency, 14, accent, true, juce::Justification::centredRight);
             if (compact) plot.removeFromLeft (10);

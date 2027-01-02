@@ -427,7 +427,7 @@ MelodicSynth::Stereo MelodicSynth::effects (Stereo sample, size_t lag)
 
 void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettings& settings,
                            const juce::MidiBuffer& midi, const juce::MidiBuffer& live, bool forwarded, double bpm,
-                           std::span<const MelodicLockEvent> motion, std::span<const MelodicArticulation> articulations, bool transportPlaying)
+                           std::span<const MelodicLockEvent> motion, std::span<const MelodicArticulation> articulations, bool transportPlaying, LiveDrums drums)
 {
     if (!settings.enabled || output.getNumChannels() == 0)
     {
@@ -445,7 +445,7 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         if (active && patch.values[P::voiceMode] != next.values[P::voiceMode])
             clearVoices();
         patch = next;
-        // Preserve the factory level and softer patches. Ease in up to +6 dB above 60.
+        // Preserve the original 60 level and softer patches. Ease in up to +6 dB above 60.
         const auto volume = static_cast<float> (patch.precise (P::level));
         const float boost = std::max (0.0f, (volume - 60.0f) / 40.0f);
         level.setTargetValue (volume * 0.0015f * (1.0f + boost * boost));
@@ -637,6 +637,10 @@ void MelodicSynth::render (juce::AudioBuffer<float>& output, const MelodicSettin
         if (incoming && forwarded && sequence != midi.end())
             ++sequence;
         if (message.numBytes != 3 || (!note && !(incoming && (type == 0xb0 || type == 0xe0))))
+            continue;
+        // Skip the attack after consuming its MIDI Thru copy. Let releases through
+        // in case the key was already held when its track switched to drums.
+        if (incoming && type == 0x90 && bytes[2] && drums.trackFor (bytes[1]) >= 0)
             continue;
         mix (std::min (output.getNumSamples(), message.samplePosition));
         // Live note-offs and pedals must never cut or sustain sequencer notes.

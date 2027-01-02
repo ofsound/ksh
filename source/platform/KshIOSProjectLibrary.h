@@ -25,6 +25,7 @@ namespace ksh
         ~IOSProjectLibrary();
         juce::File directory() const;
         juce::File localDirectory() const;
+        juce::String localLabel (bool standalone) const;
         juce::File currentFile() const;
         juce::Array<juce::File> files (const juce::File& directory) const;
         bool busy() const;

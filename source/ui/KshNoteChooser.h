@@ -38,7 +38,7 @@ namespace ksh::ui
             {
                 const auto face = valueFaceBounds().reduced (0.5f);
                 controlSurface (g, face, false, isEnabled() && isMouseOver());
-                text (g, soundName, face, 14, Palette::text, true);
+                text (g, soundName, face, valueFontSize, Palette::text, true);
                 return;
             }
             if (!stackedCcLabel)
@@ -299,6 +299,7 @@ namespace ksh::ui
             repaint();
         }
 
+        int panelLeft() const { return getX() + panel.getX(); }
         void setMenuArea (juce::Rectangle<int> area) { setBounds (area); }
 
         void open (const juce::String& trackName, const Channel& track, juce::Component* input)

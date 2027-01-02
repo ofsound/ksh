@@ -26,6 +26,10 @@ namespace ksh::ui
                 list.getViewport()->setSingleStepSizes (12, 12);
                 owner.addAndMakeVisible (list);
             }
+            juce::MouseCursor getMouseCursorForRow (int row) override
+            {
+                return juce::isPositiveAndBelow (row, getNumRows()) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor;
+            }
             int getNumRows() override { return static_cast<int> (entries.size()); }
             juce::String getNameForRow (int row) override
             {

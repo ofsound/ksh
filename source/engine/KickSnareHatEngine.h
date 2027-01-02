@@ -210,6 +210,7 @@ public:
     void setTimingHumanize (int amount);
     void setSong (const Song&);
     void setMelodic (MelodicSettings);
+    bool editModLine (const nlohmann::json&);
     bool editMelodicLocks (const nlohmann::json&);
     void setDeviceActive (bool active);
 
@@ -262,7 +263,7 @@ public:
 
     void setSourceChannelMute (int source, int channel, bool muted);
     void resetSourceChannel (int source, int channel);
-    void copySourcePattern (int source, int destination);
+    void copySourcePattern (int source, int destination, int trackMask = 0);
     void replaceActivePattern (const SourcePattern&, int steps, double bpm);
 
     void generateWindow (int startStep, int length, bool forceEmit = false);

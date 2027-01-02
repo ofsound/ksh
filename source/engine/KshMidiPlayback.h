@@ -110,6 +110,10 @@ int melodicLockStep (const PlaybackSnapshot&, int globalStep, int source, Playba
 struct LockRamp
 {
     SoundLocks start {};
+    // Borrowed only while rendering the current immutable snapshot.
+    const std::vector<ModLine>* lines = nullptr;
+    float lineStart = 0, lineStride = 0;
+    bool synthLine = false;
     std::array<float, SoundLocks {}.size()> base {}, slope {};
     bool moving = false;
     SoundLocks at (float fraction) const;
@@ -150,7 +154,8 @@ public:
                                             int firstPlaybackSample = 0,
                                             const PlaybackMacros* blockMacros = nullptr,
                                             PlaybackPageLoop pageLoop = {},
-                                            SoundEngine::Block* soundEngine = nullptr);
+                                            SoundEngine::Block* soundEngine = nullptr,
+                                            const juce::MidiBuffer* live = nullptr, LiveDrums drums = {});
 
     /** Sources currently chosen for generative modes, tagged with the engine generation they extend. */
     [[nodiscard]] GeneratedSourcesFrame generatedSourcesFrame() const;

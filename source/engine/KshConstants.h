@@ -56,13 +56,38 @@ struct Constants
     static constexpr std::string_view defaultGenerationMode = "static";
     static constexpr std::string_view defaultChannelPlaybackMode = "normal";
 
+    // Whole-note fractions. Bound the duration to keep scheduling work and
+    // sample offsets finite, including when reading untrusted project files.
+    [[nodiscard]] static double fractionBeats (std::string_view rate) noexcept
+    {
+        const auto slash = rate.find ('/');
+        if (slash == rate.npos) return 0.0;
+        const auto number = [] (std::string_view digits)
+        {
+            if (digits.size() > 6) return 0;
+            int value = 0;
+            for (const char ch : digits)
+            {
+                if (ch < '0' || ch > '9') return 0;
+                value = value * 10 + (ch - '0');
+            }
+            return value;
+        };
+        const int numerator = number (rate.substr (0, slash));
+        const int denominator = number (rate.substr (slash + 1));
+        if (denominator == 0) return 0.0;
+        const double beats = 4.0 * numerator / denominator;
+        return beats >= 1.0 / 256.0 && beats <= 16.0 ? beats : 0.0;
+    }
+
     [[nodiscard]] static double beatsForRate (std::string_view rate)
     {
         static constexpr std::array<double, 8> beats { 1.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125, 1.0 / 12.0 };
         for (size_t i = 0; i < rates.size(); ++i)
             if (rates[i] == rate)
                 return beats[i];
-        return 0.25;
+        const double custom = fractionBeats (rate);
+        return custom > 0.0 ? custom : 0.25;
     }
 
     [[nodiscard]] static std::string normalizeRate (std::string_view rate)
@@ -73,6 +98,8 @@ struct Constants
                 return std::string { candidate };
         }
 
+        if (fractionBeats (rate) > 0.0)
+            return std::string { rate };
         return std::string { defaultRate };
     }
 

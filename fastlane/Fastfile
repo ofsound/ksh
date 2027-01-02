@@ -101,6 +101,7 @@ def ksh_archive(target, team, version, number, revision)
     local_linkkit = File.file?(File.join(KSH_LOCAL_LINKKIT, "LinkKit.xcframework", "Info.plist")) ? KSH_LOCAL_LINKKIT : ""
     linkkit = ENV.fetch("KSH_LINKKIT_SDK_DIR", local_linkkit)
     cmake_flags << "-DKSH_LINKKIT_SDK_DIR:PATH=#{linkkit}"
+    cmake_flags << "-DKSH_IOS_APP_GROUP_ENABLED=ON"
   end
   optional_flag = target == "ios" ? "KSH_IOS_ICLOUD_ENABLED" : "KSH_ABLETON_LINK_SOURCE_DIR"
   optional_value = ENV.fetch(optional_flag, target == "ios" ? "ON" : "")
@@ -111,7 +112,7 @@ def ksh_archive(target, team, version, number, revision)
      "-derivedDataPath", File.join(output, "DerivedData"), "-archivePath", archive,
      "-allowProvisioningUpdates", "archive", "CODE_SIGN_STYLE=Automatic")
   ksh_collect_symbols(project_dir, archive)
-  sh("env", "KSH_EXPECT_MULTICAST=#{linkkit.empty? ? 0 : 1}",
+  sh("env", "KSH_EXPECT_APP_GROUP=#{target == 'ios' ? 1 : 0}", "KSH_EXPECT_MULTICAST=#{linkkit.empty? ? 0 : 1}",
      "bash", "scripts/verify-apple-bundle.sh", target, archive, number.to_s)
   if target == "macos"
     binary = File.join(archive, "Products", "Applications", "KSH.app", "Contents", "MacOS", "KSH")

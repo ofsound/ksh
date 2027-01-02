@@ -58,8 +58,20 @@ namespace ksh::ui
         bool drawCanFollow() const { return drag == Drag::velocityDraw && !gesturePointer && !velocityDrawPoint; }
         std::function<void (int)> openTrackPlayback;
         void openSoundDrawing (int channel, int lane);
+        void clearMod (int channel, int lane);
+        juce::Rectangle<float> modClearBounds() const
+        {
+            const auto rect = modModeBounds (false);
+            return rect.translated (-rect.getWidth() - 10, 0);
+        }
+        juce::Rectangle<float> modConvertBounds() const
+        {
+            const auto clear = modClearBounds();
+            const float width = layout.compact ? 114.0f : 142.0f;
+            return clear.withWidth (width).withX (clear.getX() - width - 8);
+        }
         juce::Rectangle<float> modSoloBounds() const;
-        juce::Rectangle<float> modModeBounds (bool steps) const;
+        juce::Rectangle<float> modModeBounds (bool line) const;
         juce::Rectangle<float> modButtonBounds (int index) const;
         void showSoundLane (int channel, int lane);
         juce::Rectangle<float> velocityDrawingBounds() const;
@@ -296,24 +308,27 @@ namespace ksh::ui
         juce::TimedCallback velocityTapTimer { [this] { finishVelocityTap(); } };
         std::optional<juce::Point<float>> velocityDrawPoint;
         bool velocityDrawTouchTap = false;
-        bool modSteps = false, modVelocity = false;
-        struct ModPress
+        bool lineMode = false, modVelocity = false;
+        struct LinePress
         {
-            int step;
+            ModLine original;
+            size_t index;
             juce::Point<float> down;
-            uint8_t code;
-            int target;
-            bool moved = false, sweeping = false;
-            std::array<uint8_t, Constants::maxSteps> original {};
-            std::bitset<Constants::maxSteps> glides {};
+            bool segment, moved = false;
         };
-        std::optional<ModPress> modPress;
-        void pressModPoint (const juce::MouseEvent&);
-        void editModPoint (float dy, bool toggle = false, bool erase = false, float dx = 0);
-        void paintModSteps (juce::Graphics&, int, juce::Rectangle<float>, size_t, TrackSound::Lane, LoopRange, juce::Colour, bool);
+        std::optional<LinePress> linePress;
+        size_t lineChannel() const;
+        ModLine currentLine (bool convert = false) const;
+        void writeLine (const ModLine&);
+        void setLineMode (bool enabled, bool convert = false);
+        struct LineHit { size_t node; int x; bool segment; };
+        LineHit hitLine (const ModLine&, juce::Point<float>, float tolerance) const;
+        juce::MouseCursor drawingCursor() const;
+        void pressLine (const juce::MouseEvent&);
+        void dragLine (juce::Point<float>);
+        juce::Rectangle<float> lineGraph() const;
+        void paintModLine (juce::Graphics&, juce::Colour);
         std::array<int, Constants::maxChannels> lockLanes {}; // One-based, zero shows steps.
-        std::array<int, Constants::maxChannels> recentDrumLanes {};
-        int recentMelodicLane = 0;
         bool eraseLocks = false, selectLocks = false, pendingLockDrag = false;
         bool hasMelodicMod (int channel) const;
         std::array<size_t, Constants::maxChannels> tuneScales {};

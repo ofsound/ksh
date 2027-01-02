@@ -280,13 +280,16 @@ MelodicView::MelodicView (EditorController& editor, juce::PropertiesFile& prefs)
         addAndMakeVisible (dial);
         const auto spec = controls[i];
         dial.configure (spec.dial, spec.label);
+        dial.sculpted = i < 3 || (spec.value >= Patch::attack && spec.value <= Patch::release);
         if (i >= bottomDials)
         {
             dial.linearWheel = true;
             dial.formatValue = [stage = spec.value] (double value)
             {
                 if (stage == Patch::glide)
-                    return value <= 0 ? juce::String ("Off") : juce::String (Patch::glideMs (value), value < 10 ? 1 : 0) + " ms";
+                {
+                    return juce::String (juce::roundToInt (Patch::glideMs (value))) + " ms";
+                }
                 if (stage == Patch::sustain)
                     return value <= 0 ? juce::String ("Silent") : juce::String (20 * std::log10 (value * 0.01), 1) + " dB";
                 Patch patch;
@@ -929,7 +932,7 @@ void MelodicView::paint (juce::Graphics& g)
         const int offset = 12 * tuning[Patch::octaveShift] + tuning[Patch::semitones];
         caption ("Transpose " + juce::String (offset > 0 ? "+" : "") + juce::String (offset) + " st", pitchButtons.front().getBounds().getUnion (pitchButtons.back().getBounds()));
         caption ("Voice", voiceMenu.getBounds());
-        caption ("Glide", dials.back().getBounds().withSizeKeepingCentre (power.getHeight(), 18));
+        caption ("Glide", dials.back().getBounds().reduced (2, 0));
         if (presetName.getY() == power.getY()) caption ("Preset", presetName.getBounds());
     }
     paintEnvelope (g);
@@ -989,6 +992,12 @@ void MelodicView::mouseMove (const juce::MouseEvent& e)
 {
     const int hit = !e.source.isTouch() && envelope.contains (e.position)
                   ? EnvelopeGraph (envelope, displayedPatch).hit (e.position) : -1;
+    using Cursor = juce::MouseCursor;
+    if (!envelopeDrag && !xyDrag.pointer)
+        setMouseCursor (spectrum.contains (e.position) || hit == 1 ? Cursor::UpDownLeftRightResizeCursor
+                        : hit == 0 || hit == 3 ? Cursor::LeftRightResizeCursor
+                        : hit >= 2 || envelopeValues.contains (e.position) ? Cursor::UpDownResizeCursor
+                        : Cursor::NormalCursor);
     const int node = hit == 2 ? -1 : hit;
     if (hoveredNode != node)
     {

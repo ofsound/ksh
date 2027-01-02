@@ -141,7 +141,7 @@ namespace ksh::ui
             selectHeld = selectLatched = selectUsed = false;
             notify();
         }
-        int copySource = -1;
+        int copySource = -1, copyTrackMask = 0;
         std::function<void()> changed;
         std::function<void (int channel, int velocity)> onPlaybackHit;
         static constexpr double sourceFlashDurationMs = 80.0;
@@ -179,7 +179,11 @@ namespace ksh::ui
         bool canSlide (int track) const;
         bool stepGlides (Location p) const { return isControllerTrack (p.channel) ? glidesToNext (p) : cell (p).noteGlide; }
         void toggleStepGlide (const std::vector<Location>&, bool cc);
-        void selectSource (int sourceIndex, bool copy = false);
+        int kitIndex() const;
+        int kitCount() const { return TrackSound::kitCount + (processor.rememberedKit (state.documentEpoch) != nullptr); }
+        void chooseKit (int index);
+        int patternTrackMask (juce::Range<int> tracks = {}) const;
+        void selectSource (int sourceIndex, bool copy = false, juce::Range<int> tracks = {});
         void command (std::string_view, const nlohmann::json&, const juce::String& label = {});
         void begin (const juce::String& label, const juce::String& parameter = {});
         void wheelEdit (juce::Component&, int target, const juce::String& label, const std::function<void()>&);

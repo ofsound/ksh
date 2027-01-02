@@ -21,7 +21,7 @@ struct MelodicPatch
     static bool modern (size_t size) { return size == v1Size || size == count; }
     static double glideMs (double value) { return value * value * (0.014 + 0.00036 * value); }
     // Normalised integer controls keep project equality and undo exact.
-    std::array<int, count> values { 50, 50, 70, 32, 12, 32, 16, 24, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 2 };
+    std::array<int, count> values { 50, 50, 70, 32, 12, 32, 19, 24, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 2 };
     int filterTimeIndex = 2;
     std::array<int8_t, count> fine {};
     double precise (Control key) const { return values[key] + fine[key] * 0.1; }

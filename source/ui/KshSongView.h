@@ -258,10 +258,10 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.fillAll (Palette::shell);
-        const auto title = undo.getBounds().withLeft (redo.getRight() + 10).withRight (mode.getX() - 10);
-        if (title.getWidth() > 180)
-            text (g, juce::String::fromUTF8 ("Song   ·   ") + juce::String (song().count) + (song().count == 1 ? " block" : " blocks"), title.toFloat(), 18, Palette::text, true);
         const auto colour = Palette::accent;
+        const auto title = mode.getBounds().withX (mode.getX() - 158).withWidth (148);
+        text (g, song().enabled ? "Song mode on" : "Song mode off", title.toFloat(), 17,
+              song().enabled ? Palette::accent : Palette::text, true, juce::Justification::centredRight);
         for (size_t i = 0; i < pool.size(); ++i)
         {
             auto box = pool[i].toFloat().reduced (2);
@@ -342,6 +342,23 @@ public:
         return true;
     }
 
+    int blockAt (juce::Point<int> point) const
+    {
+        if (area.contains (point))
+            for (int i = 0; i < song().count; ++i)
+                if (tiles[static_cast<size_t> (i)].contains (point.translated (0, offset - area.getY()))) return i;
+        return -1;
+    }
+
+    void mouseEnter (const juce::MouseEvent& e) override { mouseMove (e); }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        if (dragging) return;
+        const auto pos = e.getPosition();
+        const bool add = std::ranges::any_of (pool, [pos] (const auto& r) { return r.contains (pos); });
+        setMouseCursor (add || blockAt (pos) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         cancel();
@@ -349,16 +366,13 @@ public:
         pointer = e.getPosition();
         for (size_t i = 0; i < pool.size(); ++i)
             if (pool[i].contains (pointer)) pattern = static_cast<int> (i);
-        if (area.contains (pointer))
-            for (int i = 0; i < song().count; ++i)
-                if (tiles[static_cast<size_t> (i)].contains (pointer.translated (0, offset - area.getY())))
-                {
-                    if (e.mods.isPopupMenu()) return options (i);
-                    moving = selected = i;
-                    pattern = song().blocks[static_cast<size_t> (i)].source;
-                    hold.startTimer (480);
-                    break;
-                }
+        if (const int i = blockAt (pointer); i >= 0)
+        {
+            if (e.mods.isPopupMenu()) return options (i);
+            moving = selected = i;
+            pattern = song().blocks[static_cast<size_t> (i)].source;
+            hold.startTimer (480);
+        }
         repaint();
     }
 
@@ -368,18 +382,20 @@ public:
         hold.stopTimer();
         if (pattern < 0) return setOffset (startOffset - e.getDistanceFromDragStartY());
         if (!dragging) scroll.startTimer (35);
+        setMouseCursor (moving < 0 ? juce::MouseCursor::CopyingCursor : juce::MouseCursor::DraggingHandCursor);
         dragging = true;
         pointer = e.getPosition();
         slot = area.contains (pointer) ? insertion (pointer) : -1;
         repaint();
     }
 
-    void mouseUp (const juce::MouseEvent&) override
+    void mouseUp (const juce::MouseEvent& e) override
     {
         const auto index = dragging ? slot : moving < 0 ? song().count : -1;
         const int from = moving;
         const int source = pattern;
         cancel();
+        mouseMove (e);
         if (index >= 0 && source >= 0)
             insert (index, from < 0 ? Song::Block { source, 4 } : song().blocks[static_cast<size_t> (from)], from);
         repaint();

@@ -120,6 +120,7 @@ PluginEditor::PluginEditor (PluginProcessor& p, bool fitStandaloneToViewport, st
         };
     });
    #endif
+    nativeView->compactPreferenceChanged = [this] { resized(); };
     nativeView->preferredSizeChanged = [this] { updateNativeSize(); };
     nativeView->zenModeChanged = [this] (bool enabled) { setZenMode (enabled); };
     nativeView->projectBrowserDismissed = [this] (const juce::File& folder) { projectBrowseFolder = folder; };
@@ -896,9 +897,9 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
    #endif
     if (onPhone && fitViewport && available.getHeight() > available.getWidth())
     {
-        // Use the same compact starter bank even on a cold portrait launch.
+        // Only an untouched starter bank may change on first layout.
         if (!nativeView->layout.compactOnPhone)
-            nativeView->setCompactViewport (true, 814, 409, true);
+            nativeView->setCompactViewport (true, 814, 409, true, 0, 1, true);
         if (!portraitView)
         {
             portraitView = std::make_unique<ksh::ui::PortraitEditor> (*nativeView);
@@ -931,7 +932,9 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
         && available.getHeight() <= compactMaxHeight && (hostedTablet || available.getWidth() <= 1100.0f);
     // Below half the full layout width, compact keeps controls larger in tall AUv3 panes.
     const bool narrowTablet = hostedTablet && available.getWidth() < ksh::ui::Layout::fullWidth / 2.0f;
-    const bool compact = mobile && (shortLandscape || narrowTablet);
+    const bool pinned = (hostedTablet || (onPhone && processorRef.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3))
+        && nativeView->samplePreferences().getBoolValue ("alwaysShowPlugin", false);
+    const bool compact = mobile && (shortLandscape || narrowTablet || pinned);
     if (compact && hostedTablet && juce::jmin (available.getWidth(), available.getHeight()) > 12.0f)
         available = available.reduced (6.0f);
     if (compact && onPhone)
@@ -949,6 +952,8 @@ void PluginEditor::layoutNativeView (juce::Rectangle<float> available, bool onPh
     int compactHeight = juce::jlimit (compactMinHeight, compactMaxHeight, juce::roundToInt (available.getHeight()));
     if (compact && hostedTablet)
     {
+        if (pinned && !shortLandscape)
+            compactHeight = std::max (compactMinHeight, juce::roundToInt (available.getHeight()));
         if (shortLandscape)
             compactHeight = juce::jmin (compactMaxHeight, juce::jmax (compactHeight,
                 juce::roundToInt (available.getHeight() * static_cast<float> (compactWidth) / available.getWidth())));
@@ -1026,7 +1031,7 @@ ksh::ui::ProjectBrowser::StorageLocations PluginEditor::projectStorageLocations(
 {
     ksh::ui::ProjectBrowser::StorageLocations storage;
    #if JUCE_IOS
-    storage.projectsName = juce::SystemStats::getDeviceDescription().startsWithIgnoreCase ("iPhone") ? "On My iPhone / KSH" : "On My iPad / KSH";
+    storage.projectsName = iosLibrary->localLabel (processorRef.hasStandaloneTransport());
     storage.separateLibraryFolders = true;
     if (const auto folder = iosLibrary->directory(); folder != iosLibrary->localDirectory())
         storage.cloudFolder = folder;
@@ -1134,6 +1139,18 @@ bool PluginEditor::loadProjectFile (const juce::File& file, juce::String& errorM
     return loadProjectData (file, data, errorMessage);
 }
 
+static juce::String projectFingerprint (const juce::MemoryBlock& data)
+{
+   #if JUCE_MAC
+    return ksh::MacProjectFiles::digest (data);
+   #elif JUCE_IOS
+    juce::ignoreUnused (data); // IOSProjectLibrary tracks the coordinated read.
+    return {};
+   #else
+    return data.toBase64Encoding();
+   #endif
+}
+
 bool PluginEditor::loadProjectData (const juce::File& file, const juce::MemoryBlock& data, juce::String& errorMessage)
 {
     bool unsupportedVersion = false;
@@ -1152,7 +1169,7 @@ bool PluginEditor::loadProjectData (const juce::File& file, const juce::MemoryBl
         return false;
     }
 
-    processorRef.setProjectFile (file);
+    processorRef.setProjectFile (file, projectFingerprint (data));
 
     if (!parsed->contains ("projectName"))
     {
@@ -1178,6 +1195,23 @@ bool PluginEditor::loadProjectData (const juce::File& file, const juce::MemoryBl
 bool PluginEditor::writeProjectFile (const juce::File& file, const juce::MemoryBlock& data,
                                      bool createOnly, juce::String& errorMessage)
 {
+    if (!createOnly)
+    {
+        const auto baseline = processorRef.projectBaselineFor (file);
+       #if JUCE_MAC
+        const auto result = ksh::MacProjectFiles::replace (file, data, baseline);
+        errorMessage = result.getErrorMessage();
+        return result.wasOk();
+       #else
+        juce::MemoryBlock previous;
+        if (baseline.isEmpty() || file.getSize() > maximumProjectBytes || !file.loadFileAsData (previous)
+            || projectFingerprint (previous) != baseline)
+        {
+            errorMessage = "This project changed elsewhere or could not be verified. Use Save As to keep your edits.";
+            return false;
+        }
+       #endif
+    }
     if (file.getParentDirectory().createDirectory().failed())
     {
         errorMessage = "The project folder could not be created.";
@@ -1292,19 +1326,11 @@ void PluginEditor::saveProjectTo (const juce::File& file, const ksh::ui::Project
     });
    #else
     juce::String error;
-    bool saved = writeProjectFile (file, data, createOnly, error);
-   #if JUCE_MAC
-    if (!saved && !createOnly)
-    {
-        const auto result = ksh::MacProjectFiles::replace (file, data);
-        error = result.getErrorMessage();
-        saved = result.wasOk();
-    }
-   #endif
+    const bool saved = writeProjectFile (file, data, createOnly, error);
     if (saved)
     {
         processorRef.setProjectMetadata (details.name, details.description, created, now, details.author);
-        processorRef.setProjectFile (file);
+        processorRef.setProjectFile (file, projectFingerprint (data));
         processorRef.markDocumentClean();
     }
     complete (projectOperationResult (saved, error));
@@ -1447,7 +1473,22 @@ void PluginEditor::createNewProject (
 
     if (const auto currentProjectFile = processorRef.getProjectFile(); currentProjectFile != juce::File())
         projectBrowseFolder = currentProjectFile.getParentDirectory();
-    processorRef.resetProject();
+    const auto defaultFile = ksh::ui::ProjectBrowser::defaultFile (nativeView->samplePreferences());
+    if (defaultFile.existsAsFile())
+    {
+        juce::MemoryBlock data;
+        if (defaultFile.getSize() > maximumProjectBytes || !defaultFile.loadFileAsData (data) || !processorRef.newFromTemplate (data))
+        {
+            complete (projectOperationResult (false, "The default template could not be loaded. Use Save As to replace it or restore the factory default."));
+            return;
+        }
+    }
+    else
+    {
+        if (nativeView->layout.compactOnPhone)
+            processorRef.setStarterLayout (true, false, portraitView && portraitView->active());
+        processorRef.resetProject();
+    }
     nativeView->resetPhoneTrackLayout();
     processorRef.setProjectFile ({});
     complete (projectOperationResult (true));

@@ -206,6 +206,17 @@ SoundLocks LockRamp::at (float fraction) const
         for (size_t i = 0; i < result.size(); ++i)
             if (std::abs (slope[i]) > 0.0f)
                 result[i] = static_cast<uint8_t> (std::lround (base[i] + slope[i] * fraction));
+    if (lines)
+    {
+        const auto lanes = MelodicRack::lanesFor (synthLine);
+        for (const auto& line : *lines)
+        {
+            if (!line.active) continue;
+            const auto lane = lanes[line.lane];
+            result[line.lane] = static_cast<uint8_t> (std::lround (line.sample (lineStart + fraction * lineStride, lane.high - lane.low + 1)));
+            result.setGlide (line.lane, true);
+        }
+    }
     return result;
 }
 
@@ -230,7 +241,23 @@ LockRamp parameterRamp (const PlaybackSnapshot& state, int channel, int global, 
     ramp.start = locksAt (current);
     // Stored bits mark destinations. The renderer needs bits for active segments only.
     ramp.start.glideBits = {};
-    const auto mask = state.glideLanes[src][ch];
+    auto mask = state.glideLanes[src][ch];
+    if (!settings.lines[ch].empty())
+    {
+        const auto range = melodic ? LoopRange { 0, settings.stepCount } : settings.loopRanges[ch];
+        const bool reverse = !melodic && playbackStepForChannel (state, channel, global, source, loop).reversed;
+        const float stride = static_cast<float> (ModLine::extent) / static_cast<float> (std::max (1, range.loopLength));
+        ramp.lineStart = stride * static_cast<float> (current - range.loopStart + (reverse ? 1 : 0));
+        ramp.lineStride = reverse ? -stride : stride;
+        ramp.synthLine = melodic;
+        for (const auto& line : settings.lines[ch])
+            if (line.active)
+            {
+                ramp.lines = &settings.lines[ch];
+                ramp.moving = true;
+                mask &= ~(1u << line.lane);
+            }
+    }
     if (!mask) return ramp;
     // Resolve from the playback order so seeks, reversed tracks and page loops agree.
     const int period = loop.appliesTo (source) ? loop.stepCount
@@ -1036,6 +1063,19 @@ void MidiPlaybackRunner::renderAttacksAndGates (const PlaybackSnapshot& snapshot
                     && juce::isPositiveAndBelow (attack->sourceStep, Constants::maxSteps)
                     ? &snapshot.sources[static_cast<size_t> (attack->source)][static_cast<size_t> (attack->track)][static_cast<size_t> (attack->sourceStep)].soundLocks
                     : nullptr;
+                // A saved Steps lane must not override a live Line on a nudged or repeated hit.
+                DrumLocks filtered;
+                if (origin)
+                {
+                    const auto& lines = snapshot.sourceSettings[static_cast<size_t> (attack->source)].lines[static_cast<size_t> (attack->track)];
+                    if (!lines.empty())
+                    {
+                        filtered = *origin;
+                        for (const auto& line : lines)
+                            if (line.active) filtered.write (line.lane, 0);
+                        origin = &filtered;
+                    }
+                }
                 soundEngine->triggerSound (attack->track, attack->sampleOffset, attack->velocity, origin);
             }
             continue;
@@ -1086,7 +1126,8 @@ const MidiPlaybackResult& MidiPlaybackRunner::processBlock (const PlaybackSnapsh
                                                             int firstPlaybackSample,
                                                             const PlaybackMacros* blockMacros,
                                                             PlaybackPageLoop requestedPageLoop,
-                                                            SoundEngine::Block* soundEngine)
+                                                            SoundEngine::Block* soundEngine,
+                                                            const juce::MidiBuffer* live, LiveDrums drums)
 {
     const auto& macros = blockMacros != nullptr ? *blockMacros : static_cast<const PlaybackMacros&> (snapshot);
     const bool songActive = snapshot.song.enabled && !macros.patternSource;
@@ -1191,6 +1232,13 @@ const MidiPlaybackResult& MidiPlaybackRunner::processBlock (const PlaybackSnapsh
             }
         }
     }
+
+    // Merge live hits with sequencer attacks before sorting and advancing the DSP.
+    if (live && drums.mask && soundEngine && macros.deviceActive)
+        for (const auto event : *live)
+            if (event.numBytes == 3 && (event.data[0] & 0xf0) == 0x90 && event.data[2] != 0)
+                if (const int track = drums.trackFor (event.data[1]); track >= 0)
+                    collectAttack (std::clamp (event.samplePosition, 0, numSamples - 1), 1, event.data[1], event.data[2], 1, track);
 
     if (! isPlaying || ! macros.deviceActive || !validTempo)
     {

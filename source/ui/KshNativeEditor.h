@@ -25,12 +25,12 @@ namespace ksh::ui
         juce::Rectangle<int> mainContentBounds() const
         {
             return layout.compactContent (getLocalBounds()).withTrimmedBottom (layout.hasFooter() ? Layout::footerHeight : 0)
-                .withTrimmedTop (layout.compact ? Layout::compactHeaderHeight + layout.compactHeaderTopInset : Layout::headerHeight);
+                .withTrimmedTop (layout.compact ? Layout::compactHeaderHeight + 2 * layout.compactHeaderTopInset : Layout::headerHeight);
         }
         void setTabletPortraitHeight (int);
         static constexpr int restorePreviousProjectAction = 7;
         std::function<void (int)> projectAction; // new, load, save, previous, next, save as, share, restore
-        std::function<void()> preferredSizeChanged;
+        std::function<void()> preferredSizeChanged, compactPreferenceChanged;
         std::function<void (bool)> zenModeChanged;
         std::function<void (const juce::File&)> projectBrowserDismissed;
         void setZenMode (bool);
@@ -53,7 +53,7 @@ namespace ksh::ui
         bool isRackOpen() const { return moduleView.isVisible(); }
         bool isProjectDialogOpen() const { return isProjectBrowserOpen() || discardChanges.isVisible(); }
         void resetPhoneTrackLayout();
-        void setCompactViewport (bool, int width, int height, bool phone = true, float viewportWidth = 0.0f, float viewportScale = 1.0f);
+        void setCompactViewport (bool, int width, int height, bool phone = true, float viewportWidth = 0.0f, float viewportScale = 1.0f, bool portrait = false);
         void setCompactVisibleTracks (int);
         void paint (juce::Graphics&) override;
         void paintOverChildren (juce::Graphics&) override;
@@ -105,6 +105,7 @@ namespace ksh::ui
         uint64_t colorPresetRequest = 0;
         FooterHelp footerHelp { *this };
         juce::TextButton trackOrder { "Reverse tracks" }, cellDisplay { "Show values" };
+        juce::TextButton pinCompact { "Always show plugin" };
         juce::TextButton compactPads { "Visible pads" }, compactLink { "Ableton Link" };
         bool visiblePadsOnly = true;
         juce::TextButton gridToggle, moduleToggle, melodicToggle, songToggle, gridMenu { "Grid" }, songMenu { "Song" }, compactMutes { "Mute Mode" };
@@ -252,6 +253,7 @@ namespace ksh::ui
         SettingsButton metronome;
         std::array<juce::TextButton, 5> railSides;
         std::array<juce::TextButton, 2> railCounts;
+        juce::Label muteLabel;
         juce::TextButton muteLasso { "Lasso" }, mutePaint { "Paint" };
         juce::TextButton mutePattern { "M" }, velocityLayer { "Velocity" }, clear { juce::String::fromUTF8 ("×") }, record { juce::String::fromUTF8 ("●") }, left { juce::String::fromUTF8 ("◀") }, right { juce::String::fromUTF8 ("▶") }, undoButton { juce::String::fromUTF8 ("↶") }, redoButton { juce::String::fromUTF8 ("↷") }, rate, play { "Play" }, dc { "Channel colors" };
         ChoiceList rateList { rate };
@@ -376,7 +378,19 @@ namespace ksh::ui
         void updateLayerHeading();
         void updatePatternButtons();
         void configureValue (ValueControl&, const juce::String&, int, int, const std::string&);
-        void rateMenu();
+        void rateMenu (ChoiceList&, juce::Rectangle<int> face = {});
+        struct DivisionInput final : juce::Component
+        {
+            DivisionInput();
+            void open (juce::Component&, const juce::String&, std::function<void (std::string)>);
+            void paint (juce::Graphics&) override;
+            void mouseDown (const juce::MouseEvent&) override;
+            void close();
+            juce::TextEditor field;
+            juce::TextButton apply { "Apply" }, cancel { "Cancel" };
+            juce::Rectangle<int> panel;
+            std::function<void (std::string)> accept;
+        } divisionInput;
         SettingsView settingsView;
         void setupSettingsView();
         void syncSettingsView();

@@ -101,6 +101,14 @@ case "$platform" in
             [[ "$multicast" == true ]] || fail "$app: expected Multicast Networking to be enabled"
             printf 'Verified signed Multicast Networking entitlement in %s\n' "$app"
         fi
+        if [[ "${KSH_EXPECT_APP_GROUP:-0}" == 1 ]]; then
+            for product in "$app" "$app/PlugIns/KSH.appex" "$app/PlugIns/KSH MIDI.appex"; do
+                group=$(codesign -d --xml --entitlements - "$product" 2>/dev/null |
+                    plutil -extract 'com\.apple\.security\.application-groups.0' raw -o - -) ||
+                    fail "$product: missing signed App Group"
+                [[ "$group" == group.com.ofsound.ksh ]] || fail "$product: unexpected App Group $group"
+            done
+        fi
         expected_manifest=ios
         manifests=("$app/PrivacyInfo.xcprivacy")
         plugins="$app/PlugIns"

@@ -113,6 +113,8 @@ namespace ksh::ui
             {
                 auto& t = target.sourceSettings[src];
                 const auto &x = a.sourceSettings[src], &y = b.sourceSettings[src];
+                for (size_t ch = 0; ch < t.lines.size(); ++ch)
+                    visit (t.lines[ch], x.lines[ch], y.lines[ch]);
                 if (x.melodicLocks != y.melodicLocks)
                     for (size_t step = 0; step < t.melodicLocks.size(); ++step)
                         {
@@ -389,6 +391,7 @@ namespace ksh::ui
         auto mix = std::exchange (moduleMixChange, std::nullopt);
         if (before != lastOwn || (mix && mix->before != mix->after))
         {
+            processor.rememberSampleEdit (before.settings, lastOwn.settings, epoch);
             Entry entry { before.settings, lastOwn.settings, {}, gestureLabel, {}, mix };
             for (int index = 0; index < cellCount; ++index)
             {
@@ -548,6 +551,29 @@ namespace ksh::ui
         if (!edits.armed)
             commitRecordingEdits();
     }
+    int EditorController::kitIndex() const
+    {
+        const auto& p = state.playback;
+        const auto current = PluginProcessor::kitSelection (p.channels, p.channelCount);
+        if (const int factory = current.factoryIndex(); factory >= 0) return factory;
+        if (processor.rememberedKit (state.documentEpoch)) return TrackSound::kitCount;
+        const auto& first = current.slots.front();
+        return first.module == TrackSound::fxModule ? first.sample / TrackSound::fxPerKit : first.sample;
+    }
+
+    void EditorController::chooseKit (int index)
+    {
+        if (editing() || !juce::isPositiveAndBelow (index, kitCount())) return;
+        const auto expectedEpoch = state.documentEpoch;
+        begin ("Choose kit");
+        if (processor.selectKit (index, expectedEpoch))
+        {
+            processor.copyEditorDocument (documents->lastOwn);
+            reloadState();
+        }
+        commit();
+    }
+
     bool EditorController::useSample (int track, uint64_t documentEpoch, const UserSample& sample)
     {
         finishWheelEdit();
@@ -668,18 +694,38 @@ namespace ksh::ui
         undoEntries.push_back (std::move (entry));
         notify();
     }
-    void EditorController::selectSource (int index, bool copy)
+    int EditorController::patternTrackMask (juce::Range<int> tracks) const
+    {
+        int mask = 0;
+        for (int ch = 0; ch < state.playback.channelCount; ++ch)
+        {
+            bool wholeRow = tracks.contains (ch);
+            if (tracks.isEmpty() && selected.any())
+            {
+                int step = 0;
+                while (step < state.playback.stepCount && selected.test (static_cast<size_t> (Location { ch, step }.key())))
+                    ++step;
+                wholeRow = step == state.playback.stepCount;
+            }
+            if (wholeRow)
+                mask |= 1 << ch;
+        }
+        return mask;
+    }
+
+    void EditorController::selectSource (int index, bool copy, juce::Range<int> tracks)
     {
         commit();
         if (copy && index >= 0)
         {
+            copyTrackMask = patternTrackMask (tracks);
             copySource = index;
             notify();
             return;
         }
         if (copySource >= 0 && index >= 0)
         {
-            command ("source_pattern_copy", { copySource + 1, index + 1 }, "Copy pattern");
+            command ("source_pattern_copy", { copySource + 1, index + 1, copyTrackMask }, copyTrackMask ? "Copy tracks" : "Copy pattern");
             copySource = -1;
         }
         selected.reset();
@@ -765,6 +811,8 @@ namespace ksh::ui
         if (source() < 0)
             return;
         begin ("Clear pattern");
+        if (!state.playback.sourceSettings[static_cast<size_t> (source())].lines.back().empty())
+            command ("mod_line", { source(), Constants::maxChannels, -1, false, nlohmann::json::array() });
         auto erase = nlohmann::json::array();
         const auto& motion = state.playback.sourceSettings[static_cast<size_t> (source())].melodicLocks;
         for (size_t step = 0; step < motion.size(); ++step)
@@ -783,7 +831,7 @@ namespace ksh::ui
     {
         commit();
         collectRecordingEdits();
-        begin ("Jam recording");
+        begin ("Capture recording");
         const bool applied = processor.applyJamTake (take, source, documentEpoch);
         if (applied)
         {

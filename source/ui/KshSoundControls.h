@@ -142,7 +142,7 @@ namespace ksh::ui
             setValue (fine ? finePitch : coarsePitch, juce::dontSendNotification);
             repaint();
         }
-        int folderHeight() const { return std::clamp (getHeight() * 2 / 5, 20, 42); }
+        int folderHeight() const { return rackDial ? std::clamp (getHeight() * 2 / 5, 20, 42) : getHeight() / 2; }
         EditorController* wheelController = nullptr;
 
         static juce::String decayLabel (double value)
@@ -267,27 +267,10 @@ namespace ksh::ui
         // stationary while adjacent values change, even in narrow rack slots.
         static void drawValue (juce::Graphics& g, const juce::String& label, juce::Rectangle<float> bounds)
         {
-            const auto type = g.getCurrentFont();
-            const auto slot = juce::GlyphArrangement::getStringWidth (type, "0");
-            juce::GlyphArrangement glyphs;
-            glyphs.addLineOfText (type, label, 0, 0);
-            float width = 0;
-            for (int i = 0; i < glyphs.getNumGlyphs(); ++i)
-            {
-                auto& glyph = glyphs.getGlyph (i);
-                const float advance = glyph.getBounds().getWidth();
-                const float cell = juce::CharacterFunctions::isDigit (glyph.getCharacter()) ? slot : advance;
-                glyph.moveBy (width + (cell - advance) * 0.5f - glyph.getLeft(), 0);
-                width += cell;
-            }
-            if (width <= 0 || bounds.isEmpty()) return;
-            const auto scale = std::min (1.0f, bounds.getWidth() / width);
-            juce::Graphics::ScopedSaveState state (g);
-            g.addTransform (juce::AffineTransform::scale (scale, 1.0f).translated (
-                bounds.getCentreX() - width * scale * 0.5f, bounds.getCentreY() + (type.getAscent() - type.getDescent()) * 0.5f));
-            glyphs.draw (g);
+            drawReadout (g, label, bounds, juce::Justification::centred, true);
         }
 
+        bool sculpted = false;
         bool fineDrag = false;
         double snapValue (double attempted, DragMode mode) override
         {
@@ -447,28 +430,37 @@ namespace ksh::ui
             const bool sample = control == TrackSound::sample;
             const bool bipolar = getMinimum() < 0;
             const auto label = displayValue();
+            if (static_cast<bool> (getProperties()["headerGlide"]))
+            {
+                const auto face = getLocalBounds().toFloat().reduced (2.5f, 0.5f);
+                LookAndFeel::paintToolbarSegment (g, face, true, true, isMouseOver() || pressed, false);
+                g.setColour (pressed ? accent : Palette::text);
+                g.setFont (font (18, true));
+                drawValue (g, label, face.reduced (5, 0));
+                drawDragArrow (g, face.getRight() - 9, face.getY() + 11, pressed);
+                return;
+            }
             const bool compact = getHeight() < 100;
             const bool narrow = !compact && area.getWidth() < 90;
             const bool reveal = !sample && control != TrackSound::division && moduleDial && !keepCaption && previewActive();
             g.setColour (reveal ? Palette::text : Palette::muted);
             g.setFont (font (compact ? 15 : narrow ? 16 : 17, true));
-            const bool headerGlide = static_cast<bool> (getProperties()["headerGlide"]);
-            auto caption = area.removeFromTop (headerGlide ? 0.0f : sample ? static_cast<float> (folderHeight()) : compact ? 16.0f : 21.0f);
+            auto caption = area.removeFromTop (sample ? static_cast<float> (folderHeight()) : compact ? 16.0f : 21.0f);
             const auto centre = area.getCentre();
             // Inset only the artwork so the entire dial still responds to gestures.
             const float availableRadius = std::min (area.getWidth(), area.getHeight()) * 0.5f - (compact ? 3 : 6);
-            const float radius = headerGlide ? area.getHeight() * 0.5f - 2.0f : std::max (3.0f, availableRadius * (rackDial ? 0.73f : 0.85f));
+            const float radius = std::max (3.0f, availableRadius * (rackDial ? 0.73f : 0.85f));
             if (rackDial)
             {
                 const float dialTop = centre.y - radius - 1.875f;
                 caption = caption.withCentre ({ centre.x, (dialTop - 3.0f) * 0.5f });
             }
             auto captionText = reveal ? label : getName();
-            if (! reveal && shortCaption.isNotEmpty() && caption.getWidth() < 76.0f)
+            if (! reveal && shortCaption.isNotEmpty() && caption.getWidth() < (control == TrackSound::release ? 52.0f : 76.0f))
                 captionText = shortCaption;
             if (reveal) drawValue (g, captionText, caption);
             else if (!sample || shortCaption.isNotEmpty()) g.drawFittedText (captionText, caption.toNearestInt(), juce::Justification::centred, 1);
-            if (!headerGlide && control == TrackSound::glideTime && getHeight() <= 56)
+            if (control == TrackSound::glideTime && getHeight() <= 56)
             {
                 g.setColour (accent);
                 g.setFont (font (15, true));
@@ -514,7 +506,7 @@ namespace ksh::ui
             {
                 const auto plot = decayBounds();
                 decayWave.paint (g, plot, getValue(), effectType, accent);
-                drawDragArrow (g, plot.getRight() - 4, plot.getBottom() - 7, pressed);
+                drawDragArrow (g, plot.getRight() - 4, rackDial ? plot.getBottom() - 7 : plot.getY() + 7, pressed);
                 return;
             }
             if (sample)
@@ -526,8 +518,9 @@ namespace ksh::ui
                     g.drawText (sampleTitle, area.reduced (3, 0), juce::Justification::centred, true);
                     return;
                 }
+                if (!rackDial && moduleDial) area.removeFromBottom (static_cast<float> (std::max (0, (folderHeight() - 48) / 2)));
                 const auto number = area.reduced (static_cast<float> (sampleButtonWidth()), 0);
-                const float size = largeSampleNumber ? std::min (rackDial ? 22.0f : 28.0f, number.getHeight())
+                const float size = !rackDial && moduleDial ? std::min (32.0f, number.getHeight()) : largeSampleNumber ? std::min (rackDial ? 22.0f : 28.0f, number.getHeight())
                                                      : 0.7f * std::min ({ 32.0f, number.getWidth() * 0.82f, number.getHeight() });
                 const auto type = font (size, true);
                 g.setFont (label.length() > 1 ? type.withExtraKerningFactor (0.05f) : type);
@@ -535,7 +528,7 @@ namespace ksh::ui
                 drawValue (g, label, number);
                 return;
             }
-            paintRing (g, area, radius, fraction, bipolar, accent, moduleDial, isMouseOver(), compact);
+            paintRing (g, area, radius, fraction, bipolar, accent, moduleDial, isMouseOver(), compact, sculpted);
             if (moduleDial) return;
             g.setColour (Palette::text);
             g.setFont (font (juce::jlimit (11.0f, 18.0f, availableRadius * 0.39f), true));
@@ -543,7 +536,7 @@ namespace ksh::ui
         }
 
         static void paintRing (juce::Graphics& g, juce::Rectangle<float> area, float radius, float fraction,
-                               bool bipolar, juce::Colour ink, bool moduleStyle, bool hover, bool compact)
+                               bool bipolar, juce::Colour ink, bool moduleStyle, bool hover, bool compact, bool sculpt = false)
         {
             const auto centre = area.getCentre();
             const float sweep = moduleStyle ? juce::MathConstants<float>::twoPi : juce::MathConstants<float>::pi * 1.5f;
@@ -562,7 +555,10 @@ namespace ksh::ui
                 arc (startAngle, endAngle, ink);
             const float diameter = 2 * radius - (moduleStyle ? 3.5f : 3.0f);
             const auto face = area.withSizeKeepingCentre (diameter, diameter);
-            if (moduleStyle)
+            if (sculpt)
+                g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (hover ? 0.12f : 0.085f), face.getTopLeft(),
+                                                        juce::Colours::white.withAlpha (hover ? 0.035f : 0.005f), face.getBottomRight(), false));
+            else if (moduleStyle)
                 g.setColour (juce::Colours::white.withAlpha (hover ? 0.07f : 0.025f));
             else
                 g.setGradientFill (juce::ColourGradient (Palette::raised.brighter (hover ? 0.32f : 0.17f), face.getTopLeft(),
@@ -1001,7 +997,7 @@ namespace ksh::ui
         struct SampleButton final : juce::TextButton
         {
             using juce::TextButton::TextButton;
-
+            bool kit = false;
             juce::Colour accent;
 
             void paintButton (juce::Graphics& g, bool hover, bool down) override
@@ -1010,8 +1006,8 @@ namespace ksh::ui
                 // Move only the glyph toward the sample number, preserving the full tap target.
                 const float offset = (static_cast<float> (getParentWidth()) * 0.5f - getBounds().toFloat().getCentreX()) * 0.12f;
                 const auto centre = bounds.getCentre().translated (offset, 0.0f);
-                const float span = std::min (bounds.getWidth(), bounds.getHeight()) * 0.27f;
-                const float stroke = span * 0.22f;
+                const float span = std::min (bounds.getWidth(), bounds.getHeight()) * (kit ? 0.45f : 0.27f);
+                const float stroke = span * (kit ? 0.16f : 0.22f);
                 g.setColour (!isEnabled() ? accent.withMultipliedAlpha (0.35f)
                                          : accent.interpolatedWith (Palette::text, down ? 0.65f : hover ? 0.25f : 0.0f));
                 g.fillRoundedRectangle (juce::Rectangle<float> (span, stroke).withCentre (centre), stroke * 0.3f);
@@ -1031,7 +1027,7 @@ namespace ksh::ui
                 const auto face = getLocalBounds().withTrimmedTop (artworkInset).toFloat();
                 const auto accent = static_cast<SoundDial*> (getParentComponent())->accent;
                 const auto ink = accent.interpolatedWith (Palette::text, down ? 0.65f : hover || hasKeyboardFocus (false) ? 0.35f : 0.0f);
-                const float size = std::min (27.0f, face.getHeight() + 2);
+                const float size = std::min (static_cast<SoundDial*> (getParentComponent())->rackDial ? 27.0f : 40.0f, face.getHeight() + 2);
                 phoneMenu::drawIcon (g, phoneMenu::folder, face.withSizeKeepingCentre (size, size), ink);
             }
         } browseButton;
@@ -1048,8 +1044,12 @@ namespace ksh::ui
                 ? std::clamp (moduleSelector.getY() - bounds.getY() + 1, 0, sample.folderHeight() - 20)
                 : 0;
             auto folder = buttons.removeFromTop (sample.folderHeight()).reduced (12, 0);
-            if (!sample.rackDial)
-                folder.translate (0, std::max (0, (buttons.getHeight() - width) / 4));
+            if (!sample.rackDial && sample.moduleDial)
+            {
+                const int inset = std::max (0, (folder.getHeight() - 48) / 2);
+                folder.removeFromTop (inset);
+                buttons.removeFromBottom (inset);
+            }
             browseButton.setBounds (folder);
             buttons = buttons.withSizeKeepingCentre (bounds.getWidth(), std::min (width, buttons.getHeight()));
             previousSample.setBounds (buttons.removeFromLeft (width));
