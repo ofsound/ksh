@@ -1953,6 +1953,54 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         tap (60, 300);
         CHECK (controller.cell ({ 0, 4 }).enabled);
     }
+    SECTION ("Portrait tempo and settings keep their position across fine adjustment")
+    {
+        processor.setStandaloneTempoBpm (120);
+        const auto bpm = [&] { return juce::roundToInt (processor.getStandaloneTempoBpm()); };
+        tap (240, 28);
+        portrait->mouseDown (event (215, 150));
+        portrait->mouseDrag (event (235, 150));
+        const int reference = bpm();
+        portrait->mouseDrag (event (225, 150));
+        const int normal = bpm();
+        REQUIRE (normal == 172);
+        portrait->mouseDrag (event (225, 150, 0, true));
+        CHECK (bpm() == normal);
+        portrait->mouseDrag (event (275, 150, 0, true));
+        CHECK (bpm() == reference);
+        portrait->mouseDrag (event (275, 150));
+        CHECK (bpm() == reference);
+        portrait->mouseDrag (event (285, 150));
+        CHECK (bpm() == 195);
+        portrait->mouseUp (event (285, 150));
+        controller.undo();
+        CHECK (bpm() == 120);
+        tap (60, 200);
+        tap (24, 28);
+        portrait->mouseDown (event (112, 445));
+        portrait->mouseDrag (event (112, 485, 0, true));
+        CHECK (processor.getPatternRecordingQuantizeStrength() == 94);
+        portrait->mouseDrag (event (112, 485));
+        CHECK (processor.getPatternRecordingQuantizeStrength() == 94);
+        portrait->mouseDrag (event (112, 477));
+        CHECK (processor.getPatternRecordingQuantizeStrength() == 100);
+        portrait->mouseUp (event (112, 477));
+    }
+    SECTION ("Portrait Glide stays accessible with rhythm presets open")
+    {
+        controller.command ("channel_cc", { 1, 0, 1, 1 }, "Note track");
+        REQUIRE (controller.canSlide (0));
+        portrait->mouseDown (event (60, 200));
+        portrait->mouseUp (event (60, 200, 420));
+        tap (375, 690);
+        REQUIRE (controller.cell ({ 0, 0 }).noteGlide);
+        tap (375, 605);
+        capture ("portrait-glide");
+        tap (375, 690);
+        CHECK_FALSE (controller.cell ({ 0, 0 }).noteGlide);
+        controller.undo();
+        CHECK (controller.cell ({ 0, 0 }).noteGlide);
+    }
     SECTION ("Fine tuning changes sensitivity without losing the previous drag")
     {
         openFirstDrum();
@@ -2057,9 +2105,9 @@ TEST_CASE ("Portrait rotates the live standalone editor without a document trans
         portrait->mouseUp (event (370, 487));
         CHECK (patch.values[ksh::MelodicPatch::drive] > before.values[ksh::MelodicPatch::drive]);
         tap (24, 28);
-        portrait->mouseDown (event (314, 210));
-        portrait->mouseDrag (event (314, 250));
-        portrait->mouseUp (event (314, 250));
+        portrait->mouseDown (event (112, 480));
+        portrait->mouseDrag (event (112, 520));
+        portrait->mouseUp (event (112, 520));
         CHECK (processor.getPatternRecordingQuantizeStrength() == 72);
     }
     SECTION ("step edits, tempo, transport and undo are shared")

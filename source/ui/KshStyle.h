@@ -717,6 +717,49 @@ namespace ksh::ui
         g.strokePath (arrow, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
+    inline void drawNavigationGlyph (juce::Graphics& g, const juce::String& icon, juce::Colour ink, float stroke)
+    {
+
+        juce::Path path;
+        if (icon == "pads")
+        {
+            for (int y = 0; y < 2; ++y)
+                for (int x = 0; x < 2; ++x)
+                    g.fillRoundedRectangle (3.0f + 10.0f * static_cast<float> (x), 3.0f + 10.0f * static_cast<float> (y), 8.0f, 8.0f, 2.0f);
+        }
+        else if (icon == "song")
+        {
+            g.fillRoundedRectangle (2, 3, 12, 5, 1);
+            g.fillRoundedRectangle (16, 3, 6, 5, 1);
+            g.fillRoundedRectangle (2, 10, 7, 5, 1);
+            g.fillRoundedRectangle (11, 10, 11, 5, 1);
+            g.fillRoundedRectangle (2, 17, 16, 5, 1);
+        }
+        else if (icon == "mainGrid")
+        {
+            constexpr std::array<int, 4> hits { 5, 2, 8, 5 };
+            for (int row = 0; row < 4; ++row)
+                for (int column = 0; column < 4; ++column)
+                {
+                    const bool hit = (hits[static_cast<size_t> (row)] & (1 << column)) != 0;
+                    g.setColour (ink.withMultipliedAlpha (hit ? 1.0f : 0.42f));
+                    g.fillRoundedRectangle (1 + 5.75f * static_cast<float> (column), 1 + 5.75f * static_cast<float> (row), 4.75f, 4.75f, 0.9f);
+                }
+        }
+        else if (icon == "modules")
+        {
+            for (const float y : { 6.75f, 17.25f })
+            {
+                path.addRoundedRectangle (1.5f, y - 3.5f, 21.0f, 7.0f, 1.6f);
+                g.fillRoundedRectangle (4.0f, y - 0.9f, 4.5f, 1.8f, 0.65f);
+                for (const float x : { 12.0f, 15.75f, 19.5f })
+                    g.fillEllipse (x - 1.1f, y - 1.1f, 2.2f, 2.2f);
+            }
+        }
+        if (!path.isEmpty())
+            g.strokePath (path, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
     class LookAndFeel final : public juce::LookAndFeel_V4
     {
         static constexpr int popupBorderSize = 14;
@@ -1458,11 +1501,10 @@ namespace ksh::ui
                     g.fillPath (clearGlyph(), juce::AffineTransform::scale (0.52f, 0.52f, 12.0f, 12.0f));
                     return;
                 }
-                if (icon == "pads")
+                if (icon == "pads" || icon == "song" || icon == "mainGrid" || icon == "modules")
                 {
-                    for (int y = 0; y < 2; ++y)
-                        for (int x = 0; x < 2; ++x)
-                            g.fillRoundedRectangle (3.0f + 10.0f * static_cast<float> (x), 3.0f + 10.0f * static_cast<float> (y), 8.0f, 8.0f, 2.0f);
+                    drawNavigationGlyph (g, icon, footerInk (b.getToggleState(), b.isEnabled()),
+                                         footerControl ? 1.8f : 2.0f);
                     return;
                 }
                 if (icon == "metronome")
@@ -1548,26 +1590,6 @@ namespace ksh::ui
                             path.lineTo (12.0f + (corner + arm) * x, 12.0f + corner * y);
                         }
                 }
-                else if (icon == "song")
-                {
-                    g.fillRoundedRectangle (2, 3, 12, 5, 1);
-                    g.fillRoundedRectangle (16, 3, 6, 5, 1);
-                    g.fillRoundedRectangle (2, 10, 7, 5, 1);
-                    g.fillRoundedRectangle (11, 10, 11, 5, 1);
-                    g.fillRoundedRectangle (2, 17, 16, 5, 1);
-                }
-                else if (icon == "mainGrid")
-                {
-                    constexpr std::array<int, 4> hits { 5, 2, 8, 5 };
-                    const auto ink = footerInk (b.getToggleState(), b.isEnabled());
-                    for (int row = 0; row < 4; ++row)
-                        for (int column = 0; column < 4; ++column)
-                        {
-                            const bool hit = (hits[static_cast<size_t> (row)] & (1 << column)) != 0;
-                            g.setColour (ink.withMultipliedAlpha (hit ? 1.0f : 0.42f));
-                            g.fillRoundedRectangle (1 + 5.75f * static_cast<float> (column), 1 + 5.75f * static_cast<float> (row), 4.75f, 4.75f, 0.9f);
-                        }
-                }
                 else if (icon == "melodic")
                 {
                     path.addRoundedRectangle (2, 2, 20, 20, 3);
@@ -1575,16 +1597,6 @@ namespace ksh::ui
                     path.cubicTo (9, 16, 7, 6, 11, 9);
                     path.cubicTo (14, 12, 13, 18, 17, 8);
                     g.fillEllipse (14.5f, 5.5f, 5, 5);
-                }
-                else if (icon == "modules")
-                {
-                    for (const float y : { 6.75f, 17.25f })
-                    {
-                        path.addRoundedRectangle (1.5f, y - 3.5f, 21.0f, 7.0f, 1.6f);
-                        g.fillRoundedRectangle (4.0f, y - 0.9f, 4.5f, 1.8f, 0.65f);
-                        for (const float x : { 12.0f, 15.75f, 19.5f })
-                            g.fillEllipse (x - 1.1f, y - 1.1f, 2.2f, 2.2f);
-                    }
                 }
                 else if (icon == "gear")
                 {
@@ -2270,6 +2282,9 @@ namespace ksh::ui
                 if (icon == "reverse")
                     path.applyTransform (juce::AffineTransform::rotation (juce::MathConstants<float>::pi, 12, 12));
             }
+            // Scale the arrow centreline before stroking so the stroke stays full weight.
+            if (icon != "power")
+                path.applyTransform (juce::AffineTransform::scale (0.87f, 0.87f, 12.0f, 12.0f));
             return path;
         }
 
@@ -2484,7 +2499,12 @@ namespace ksh::ui
             if (stopJam)
                 paintJamIcon (g, face, juce::jmin (64.0f, juce::jmin (face.getWidth(), face.getHeight()) * 0.70f), colour.withMultipliedAlpha (alpha));
             else if (getButtonText().isNotEmpty())
+            {
                 ksh::ui::text (g, getButtonText(), face, 18.0f, Palette::text.withMultipliedAlpha (alpha), true);
+                const auto hint = getProperties()["shortcutHint"].toString();
+                if (hint.isNotEmpty())
+                    drawShortcutHint (g, hint, face.reduced (8, 5), getHeight(), juce::Justification::bottomRight, alpha);
+            }
             else
                 drawShortcutHint (g, keyLabel.isEmpty() ? noteLabel : keyLabel + "  " + noteLabel, face.withTrimmedBottom (7),
                                   getHeight(), juce::Justification::centredBottom, alpha);

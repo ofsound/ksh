@@ -8113,7 +8113,9 @@ TEST_CASE ("Shared desktop and iPad controls fit the full layout on a small tabl
     CHECK (view->getBounds() == editor.getLocalBounds().withTrimmedTop (Layout::headerHeight).withTrimmedBottom (Layout::footerHeight));
     CHECK (view->tips.isVisible());
     CHECK (view->reverse.isVisible());
-    auto* appearance = view->tips.getParentComponent();
+    REQUIRE (view->tips.getParentComponent() != nullptr);
+    CHECK (view->tips.getParentComponent()->getTitle() == "Help");
+    auto* appearance = view->visiblePads.getParentComponent();
     REQUIRE (appearance != nullptr);
     CHECK (appearance->getTitle() == "Appearance");
     CHECK (view->visiblePads.getParentComponent() == appearance);

@@ -232,7 +232,7 @@ namespace ksh::ui
 
         juce::Viewport viewport;
         juce::Component content;
-        Section about { "" }, recording { "Recording" },
+        Section about { "" }, help { "Help" }, recording { "Recording" },
                 systemPanel { "System" }, window { "Window" }, devices { "Audio & MIDI" }, appearance { "Appearance" }, linkPanel { "Ableton Link" };
         juce::Viewport ports;
         juce::Component portList;
@@ -242,6 +242,7 @@ namespace ksh::ui
         juce::String linkStatus;
         juce::HyperlinkButton website { "ofsound.net", juce::URL ("https://ofsound.net") };
 
+        juce::TextButton manual { "Manual" }, pdf { "PDF" };
         juce::Image reflection;
         std::array<juce::Colour, 3> reflectedColours {};
         void paintReflection (juce::Graphics& g);
@@ -268,7 +269,7 @@ namespace ksh::ui
             addAndMakeVisible (viewport);
             viewport.setViewedComponent (&content, false);
             viewport.setScrollBarsShown (true, false);
-            for (auto* section : { &about, &appearance, &window, &recording, &devices, &systemPanel })
+            for (auto* section : { &about, &help, &appearance, &window, &recording, &devices, &systemPanel })
                 content.addAndMakeVisible (*section);
             content.addChildComponent (linkPanel);
             linkPanel.addAndMakeVisible (linkEnabled);
@@ -302,7 +303,15 @@ namespace ksh::ui
                 text (g, juce::String::fromUTF8 ("© 2026 ofsound"), credits.removeFromTop (23), 16, Palette::text, true);
                 text (g, "Built with JUCE", credits, 15, Palette::muted);
             };
-            for (auto* item : { &tips, &visiblePads, &reverse, &values, &channelColors, &pinCompact }) appearance.addAndMakeVisible (*item);
+            help.addAndMakeVisible (tips);
+            for (auto* resource : { &manual, &pdf })
+            {
+                help.addAndMakeVisible (*resource);
+                resource->setEnabled (false);
+                resource->setTitle (resource->getButtonText() + " (coming soon)");
+                resource->setTooltip ("Coming soon");
+            }
+            for (auto* item : { &visiblePads, &reverse, &values, &channelColors, &pinCompact }) appearance.addAndMakeVisible (*item);
             for (auto* item : { &wide, &tall, &zen }) window.addAndMakeVisible (*item);
             const auto action = [] (juce::Component& parent, juce::TextButton& button, const juce::String& title)
             {
@@ -469,22 +478,31 @@ namespace ksh::ui
             devices.setVisible (routing || link.isVisible() || midi.isVisible() || melodic.isVisible());
             const bool sidebar = window.isVisible() || devices.isVisible();
             const int columns = sidebar ? 3 : 2;
-            constexpr int gap = 28, outer = 36, verticalInset = 24;
+            constexpr int gap = 28, outer = 36, verticalInset = 36;
             const bool withLink = routing && linkPanel.isVisible();
-            // Window, two destinations, Thru, audio settings and Link need nine full touch rows.
+            // Audio settings live in System. Only reserve an extra MIDI row for a visible action.
+            const int rows = routing && !melodic.isVisible() ? 8 : 9;
             const int sections = withLink ? 3 : 2;
             const int overhead = sections * Section::padding + (sections - 1) * gap;
-            const int unit = juce::jlimit (Layout::touchTarget, 74, (viewport.getHeight() - 2 * verticalInset - overhead) / 9);
-            const int height = overhead + 9 * unit;
+            const int unit = juce::jlimit (Layout::touchTarget, 74, (viewport.getHeight() - 2 * verticalInset - overhead) / rows);
+            const int height = overhead + rows * unit;
             const int width = viewport.getWidth() - (height > viewport.getHeight() ? viewport.getScrollBarThickness() : 0);
             content.setSize (width, juce::jmax (height, viewport.getHeight()));
             const int top = (content.getHeight() - height) / 2;
             const int w = juce::jmin (500, (width - 2 * outer - gap * (columns - 1)) / columns);
             const int middleWidth = w - w / 14;
             const int leftEdge = (width - middleWidth - (columns - 1) * (w + gap)) / 2;
-            const int appearanceHeight = Section::padding + (4 + tips.isVisible() + pinCompact.isVisible()) * unit;
-            about.setBounds (leftEdge, top, w, height);
-            auto middle = about.getBounds().withX (about.getRight() + gap).withWidth (middleWidth);
+            const int appearanceHeight = Section::padding + (4 + pinCompact.isVisible()) * unit;
+            const juce::Rectangle<int> left (leftEdge, top, w, height);
+            auto branding = left;
+            help.setBounds (branding.removeFromBottom (Section::padding + (tips.isVisible() ? 2 : 1) * unit + 8));
+            auto resources = help.body();
+            if (tips.isVisible()) tips.setBounds (resources.removeFromTop (unit).expanded (8, 0));
+            resources = resources.withSizeKeepingCentre (resources.getWidth(), Layout::touchTarget);
+            manual.setBounds (resources.removeFromLeft ((resources.getWidth() - 12) / 2));
+            pdf.setBounds (resources.withTrimmedLeft (12));
+            about.setBounds (branding.withTrimmedBottom (gap));
+            auto middle = left.withX (left.getRight() + gap).withWidth (middleWidth);
             appearance.setBounds (middle.removeFromTop (appearanceHeight));
             middle.removeFromTop (gap);
             recording.setBounds (middle.removeFromTop (Section::padding + 38 + Layout::touchTarget));
@@ -494,7 +512,7 @@ namespace ksh::ui
             systemPanel.setBounds (middle.removeFromTop (Section::padding + unit + systemGap));
             const auto systemBody = systemPanel.body().withTrimmedTop (systemGap);
             audio.setBounds (systemBody.withSizeKeepingCentre (systemBody.getWidth(), Layout::touchTarget));
-            auto column = about.getBounds().withX (middle.getRight() + gap);
+            auto column = left.withX (middle.getRight() + gap);
             if (window.isVisible())
             {
                 window.setBounds (column.removeFromTop (Section::padding + 3 * unit));
@@ -517,8 +535,8 @@ namespace ksh::ui
             };
             website.setColour (juce::HyperlinkButton::textColourId, Palette::accent);
             website.setBounds (about.getLocalBounds().withSizeKeepingCentre (156, Layout::touchTarget)
-                                   .withY (about.getHeight() * 7 / 10 + 60 - (about.getHeight() / 4 - 51) / 2));
-            wordmark.setBounds (about.getLocalBounds().withHeight (177).withY ((about.getHeight() / 4 - 51) / 2));
+                                   .withY (about.getHeight() - Layout::touchTarget));
+            wordmark.setBounds (about.getLocalBounds().withHeight (177).withY (std::max (0, (about.getHeight() - 355) / 4)));
             const auto area = wordmark.getLocalBounds().toFloat();
             wordmark.setArtworkBounds (area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 288.0f), area.getHeight()));
             stack (window);

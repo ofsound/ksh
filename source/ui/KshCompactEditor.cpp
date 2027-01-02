@@ -1385,7 +1385,7 @@ namespace ksh::ui
         };
         const bool patternBankOpen = phone && patternPicker.isVisible();
         const bool auv3 = controller.processor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnitv3;
-        const bool showPage = auv3 || layout.compactOnPhone || layout.stepPageCount() > 1;
+        const bool showPage = !jamTarget && (auv3 || layout.compactOnPhone || layout.stepPageCount() > 1);
         if (phone && !layout.compactGridZen && (gridHeader || menuOpen || patternOpen))
         {
             const bool standalone = layout.standalone;

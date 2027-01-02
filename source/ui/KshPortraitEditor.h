@@ -34,7 +34,7 @@ private:
     enum class Action
     {
         none, tab, menu, undo, redo, record, transport, tempo, tempoSlide, tempoStep, tempoTap, pattern, track, page,
-        step, selectSteps, presets, preset, beat, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
+        step, selectSteps, glide, presets, preset, beat, preview, overview, rowBank, done, parameter, pad, jam, fixed, mute, solo,
         rack, rackPage, rackTrack, rackLevel, rackMute, rackSolo, synthSolo, transpose,
         sample, sound, synth, synthPower, factoryPreset, xy, scaleMenu, audition, note, kit,
         append, block, songPower, earlier, later, duration, remove, scroll,
@@ -62,11 +62,27 @@ private:
         float lastY = 0;
         double dialStart = 0, dialValue = 0;
         bool fine = false;
+        Point previous = start, position = start;
+
+        bool supportsFine() const
+        {
+            return target.increment == 0 && (target.maximum > target.minimum
+                || target.action == Action::xy || target.action == Action::step);
+        }
+
+        Point advance (const juce::MouseEvent& e)
+        {
+            setFine (fineFinger >= 0 || e.mods.isShiftDown());
+            position += (e.position - previous) * (fine ? 0.2f : 1.0f);
+            previous = e.position;
+            return position;
+        }
 
         void setFine (bool active)
         {
             if (fine == active) return;
             fine = active;
+            if (target.action != Action::sound && target.action != Action::synth) return;
             // Anchor the new sensitivity at the last primary finger position.
             dialStart = dialValue;
             start.y -= lastY;

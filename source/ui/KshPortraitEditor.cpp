@@ -592,8 +592,8 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
     const int bpm = juce::roundToInt (c.processor.getStandaloneTempoBpm());
     v.button (header, { Action::tempo }, String (bpm) + (header.getWidth() >= 78 ? " BPM" : ""), tempoOpen);
     auto nav = area.removeFromBottom (getHeight() < 700 ? 48.0f : 59.0f);
-    constexpr std::array tabs { "Pads", "Grid", "Sounds", "Song" };
-    constexpr std::array icons { phoneMenu::keyboard, phoneMenu::grid, phoneMenu::tracks, phoneMenu::twoNotes };
+    constexpr std::array tabs { "Pads", "Grid", "Rack", "Song" };
+    constexpr std::array icons { "pads", "mainGrid", "modules", "song" };
     for (int i = 0; i < 4; ++i)
     {
         auto r = tile (nav, i, 4);
@@ -601,7 +601,13 @@ void PortraitEditor::render (juce::Graphics* graphics, Point point, Target& resu
         const auto ink = !settings && static_cast<int> (page) == i ? P::accent : P::muted;
         const bool done = selecting && inspected < 0 && page == Page::grid && i == static_cast<int> (Page::grid) && !settings;
         v.label (r.removeFromBottom (21), done ? "Done" : tabs[static_cast<size_t> (i)], 15, ink);
-        if (graphics) phoneMenu::drawIcon (*graphics, icons[static_cast<size_t> (i)], r.withSizeKeepingCentre (25, 25), ink);
+        if (graphics)
+        {
+            juce::Graphics::ScopedSaveState state (*graphics);
+            graphics->addTransform (juce::AffineTransform::translation (r.getCentreX() - 12, r.getCentreY() - 12));
+            graphics->setColour (ink);
+            drawNavigationGlyph (*graphics, icons[static_cast<size_t> (i)], ink, 1.8f);
+        }
     }
     if (settings) return options (v, area);
 
@@ -786,7 +792,12 @@ void PortraitEditor::grid (Canvas& v, Rect area)
         const Location loc { track, inspected };
         const auto& cell = c.cell (loc);
         const auto beats = area.removeFromBottom (cycleHeight);
-        const auto toggle = area.removeFromRight (area.getWidth() / 5);
+        auto toggle = area.removeFromRight (area.getWidth() / 5);
+        if (c.canSlide (track))
+        {
+            const bool active = std::ranges::all_of (selectedSteps, [this] (Location step) { return c.stepGlides (step); });
+            v.button (toggle.removeFromBottom (toggle.getHeight() / 2), { Action::glide }, "Glide", active, ink);
+        }
         v.button (toggle, { Action::presets }, "", presetsOpen, ink);
         const auto labelInk = presetsOpen ? ink.contrasting() : P::text;
         v.label (toggle.translated (0, -10), "Roll /", 15, labelInk);
@@ -954,7 +965,7 @@ void PortraitEditor::pads (Canvas& v, Rect area)
     const auto controls = area.removeFromBottom (getHeight() < 700 ? 48 : 54);
     kitStrip (v, area);
     v.button (tile (controls, 0, 2), { Action::jam }, jam ? capturing ? "Finish Capture" : "Cancel Capture" : "Capture", jam, P::recording);
-    v.button (tile (controls, 1, 2), { Action::fixed }, fixed ? "Fixed " + String (CellDefaults::velocity) : String ("Touch velocity"), fixed);
+    v.button (tile (controls, 1, 2), { Action::fixed }, fixed ? String ("Fixed vel") : String ("Touch velocity"), fixed);
     const auto mix = c.trackMix();
     const auto preview = area.removeFromTop (std::min (120.0f, area.getHeight() * 0.21f));
     if (jam)
@@ -1205,11 +1216,7 @@ void PortraitEditor::song (Canvas& v, Rect area)
     auto bar = area.removeFromTop (54);
     v.button (tile (bar, 0, 2), { Action::songPower }, song.enabled ? "Song on" : "Song off", song.enabled);
     v.button (tile (bar, 1, 2), { Action::append }, "+ Pattern " + String (c.source() + 1));
-    if (!song.count)
-    {
-        v.label (area, "Choose a pattern above and tap + Pattern", 16, P::muted);
-        return;
-    }
+    if (!song.count) return;
     const auto edit = area.removeFromBottom (54);
     v.button (tile (edit, 0, 4), { Action::earlier }, "Earlier");
     v.button (tile (edit, 1, 4), { Action::later }, "Later");
@@ -1373,13 +1380,13 @@ void PortraitEditor::options (Canvas& v, Rect area)
     const auto row = [area] (int i) { return tile (area, 0, 1, i, 3); };
     v.setting (tile (row (0), 0, 2), { Action::length, 0, touch && touch->target.action == Action::length ? touch->last : length(), 1, Constants::maxSteps }, "Grid Length",
              String (touch && touch->target.action == Action::length ? touch->last : length()));
-    auto division = tile (row (1), 0, 2);
+    auto division = tile (row (0), 1, 2);
     v.button (division, { .action = Action::rate, .stepBounds = division }, "");
     division.reduce (7, 6);
     v.label (division.removeFromTop (division.getHeight() * 0.43f), "Grid Division", 14, P::muted);
     v.label (division.withTrimmedBottom (10), host.rate.getButtonText(), 20);
     const int quantize = processor.getPatternRecordingQuantizeStrength();
-    v.setting (tile (row (0), 1, 2), { Action::quantize, 0, quantize, 0, 100 }, "Quantize", String (quantize) + "%");
+    v.setting (tile (row (1), 0, 2), { Action::quantize, 0, quantize, 0, 100 }, "Quantize", String (quantize) + "%");
     const bool mpc = host.samplePreferences().getBoolValue ("mpcSwingScale", false);
     v.setting (tile (row (1), 1, 2), { Action::swing, 0, p.swing, 0, mpc ? 100 : 99 }, mpc ? "MPC swing" : "Swing",
              (mpc ? String (50 + p.swing * 0.25, 2) : String (p.swing)) + "%");
@@ -1408,7 +1415,7 @@ bool PortraitEditor::current() const
         || (touch->editing && !c.editing())) return false;
     const auto t = touch->target;
     if (t.action == Action::block) return songAtPress == p.song;
-    if (t.action == Action::step || t.action == Action::parameter || t.action == Action::beat || t.action == Action::preset)
+    if (t.action == Action::step || t.action == Action::parameter || t.action == Action::beat || t.action == Action::glide || t.action == Action::preset)
     {
         const auto loc = t.action == Action::step ? Location { t.index / Constants::maxSteps, t.index % Constants::maxSteps }
                                                   : Location { track, inspected };
@@ -1424,7 +1431,7 @@ void PortraitEditor::mouseDown (const juce::MouseEvent& e)
     if (!attached || host.isProjectDialogOpen()) return;
     if (landingBlock >= 0) { landingBlock = -1; repaint(); }
     if (touch && touch->finger == e.source.getIndex()) cancelTouch();
-    if (touch && (touch->target.action == Action::sound || touch->target.action == Action::synth))
+    if (touch && touch->supportsFine())
     {
         if (touch->fineFinger < 0) touch->fineFinger = e.source.getIndex();
         touch->setFine (true);
@@ -1465,7 +1472,7 @@ void PortraitEditor::mouseDown (const juce::MouseEvent& e)
     if (t.action == Action::sound || t.action == Action::synth) repaint();
     touch = Touch { t, e.position, e.source.getIndex(), c.source(), epoch, now(), cell, cell };
     stepEdits.clear();
-    if (t.action == Action::parameter || t.action == Action::beat || t.action == Action::preset)
+    if (t.action == Action::parameter || t.action == Action::beat || t.action == Action::glide || t.action == Action::preset)
         for (auto target : selectedSteps)
             stepEdits.push_back ({ target, c.cell (target), c.cell (target) });
     touch->last = t.value;
@@ -1483,7 +1490,13 @@ void PortraitEditor::mouseDown (const juce::MouseEvent& e)
             touch->repeatAt = now() + 400;
             changeTempo (t.value + t.index);
         }
-        else mouseDrag (e);
+        else
+        {
+            const auto rail = t.stepBounds;
+            const float thumb = rail.getX() + rail.getWidth() * static_cast<float> (t.value - t.minimum) / static_cast<float> (t.maximum - t.minimum);
+            if (std::abs (e.position.x - thumb) <= 11) touch->position.x = thumb;
+            mouseDrag (e);
+        }
         return;
     }
     if (rackOpen && (t.action == Action::rackMute || t.action == Action::rackSolo))
@@ -1669,7 +1682,9 @@ void PortraitEditor::mouseDrag (const juce::MouseEvent& e)
     if (target.increment != 0) return;
     if (target.action == Action::tempoSlide)
     {
-        const float fraction = (e.position.x - target.stepBounds.getX()) / target.stepBounds.getWidth();
+        touch->advance (e);
+        touch->position.x = std::clamp (touch->position.x, target.stepBounds.getX(), target.stepBounds.getRight());
+        const float fraction = (touch->position.x - target.stepBounds.getX()) / target.stepBounds.getWidth();
         return changeTempo (target.minimum + juce::roundToInt (fraction * static_cast<float> (target.maximum - target.minimum)));
     }
     if (target.action == Action::tempoStep)
@@ -1710,25 +1725,31 @@ void PortraitEditor::mouseDrag (const juce::MouseEvent& e)
     }
     if (t.action == Action::xy)
     {
-        if (!touch->editing)
+        const bool starting = !touch->editing;
+        if (starting)
         {
             c.begin ("Noise Spectrum");
             touch->editing = true;
         }
         auto next = p.melodic;
         const auto box = t.stepBounds;
-        next.patch.set (MelodicPatch::tilt, juce::roundToInt (std::clamp (100.0f * (e.position.x - box.getX()) / box.getWidth(), 0.0f, 100.0f)));
-        next.patch.set (MelodicPatch::focus, juce::roundToInt (std::clamp (100.0f * (box.getBottom() - e.position.y) / box.getHeight(), 0.0f, 100.0f)));
+        if (starting && (touch->fineFinger >= 0 || e.mods.isShiftDown()))
+            touch->position = box.getRelativePoint (static_cast<float> (next.patch.values[MelodicPatch::tilt]) / 100,
+                                                    1 - static_cast<float> (next.patch.values[MelodicPatch::focus]) / 100);
+        touch->position = box.getConstrainedPoint (touch->advance (e));
+        next.patch.set (MelodicPatch::tilt, juce::roundToInt (std::clamp (100.0f * (touch->position.x - box.getX()) / box.getWidth(), 0.0f, 100.0f)));
+        next.patch.set (MelodicPatch::focus, juce::roundToInt (std::clamp (100.0f * (box.getBottom() - touch->position.y) / box.getHeight(), 0.0f, 100.0f)));
         c.command ("melodic", next.json());
         repaint();
         return;
     }
     if (t.maximum <= t.minimum) return;
     const auto scale = juce::jlimit (0.5f, 20.0f, 144.0f / static_cast<float> (t.maximum - t.minimum));
+    const auto travel = touch->advance (e) - touch->start;
     const float change = t.action == Action::rackLevel && touch->horizontal
-        ? 100 * delta.x / std::max (1.0f, t.stepBounds.getWidth() - 20) : -delta.y / scale;
+        ? 100 * travel.x / std::max (1.0f, t.stepBounds.getWidth() - 20) : -travel.y / scale;
     const int value = juce::jlimit (t.minimum, t.maximum, t.value + juce::roundToInt (change));
-    if (value == touch->last || (!touch->editing && value == t.value)) return;
+    if (value == touch->last) return;
     touch->last = value;
     if (t.action == Action::quantize)
     {
@@ -2036,6 +2057,20 @@ void PortraitEditor::tap (Target t)
             inspected = -1;
             break;
         case Action::selectSteps: selecting = !selecting; break;
+        case Action::glide:
+        {
+            if (!c.canSlide (track) || selectedSteps.empty()) break;
+            const bool enable = std::ranges::any_of (selectedSteps, [this] (Location step) { return !c.stepGlides (step); });
+            c.begin ("Glide into note");
+            for (auto step : selectedSteps)
+            {
+                auto cell = c.cellForRhythmEdit (step);
+                cell.noteGlide = enable;
+                c.editCell (step, cell);
+            }
+            c.commit();
+            break;
+        }
         case Action::presets: presetsOpen = !presetsOpen; break;
         case Action::preset:
         {

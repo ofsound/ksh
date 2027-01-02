@@ -1801,7 +1801,7 @@ namespace ksh::ui
         if (layout.compact)
             layout.compactStepPageSpan = juce::jmin (layout.compactStepPageSpan, layout.stepPageCount());
         const bool showPager = (!layout.compact || layout.phoneTrackControls) && layout.stepPageCount() > 1;
-        if (!showPager)
+        if (!showPager || jamTarget)
             setStepPagerOpen (false);
         if (loopedStepPages && !portraitOwnsPageLoop)
         {
@@ -1816,8 +1816,10 @@ namespace ksh::ui
                                                             static_cast<uint8_t> (layout.visibleSteps()) });
             }
         }
-        if (!layout.compact)
-            stepPager.setVisible (showPager);
+        const bool pagerVisible = showPager && !jamTarget;
+        const bool pagerChanged = !layout.compact && stepPager.isVisible() != pagerVisible;
+        if (pagerChanged)
+            stepPager.setVisible (pagerVisible);
         if (showPager)
         {
             stepPager.sync (layout, followStepPages, loopedStepPages.has_value());
@@ -2051,7 +2053,7 @@ namespace ksh::ui
         if (layout.compact)
             syncChannel();
         // The compact layout also decides visibility from editor state, so it always re-runs.
-        if (layout.compact || modulesChanged || laidOut != std::pair { layout, getLocalBounds() })
+        if (layout.compact || pagerChanged || modulesChanged || laidOut != std::pair { layout, getLocalBounds() })
             resized();
         if (!layout.compact) syncSoundInspector();
         if (jamInputRoll.isVisible())
@@ -2289,6 +2291,7 @@ namespace ksh::ui
         }
         placeFooter (zoomSelection);
         footerHelp.setBounds (projectLeft, footerControlY, footerRight - 2 * projectLeft, target);
+        footerJamPad.getProperties().set ("shortcutHint", layout.usesTouchInspector() ? "" : "Space");
         footerJamPad.setBounds (footerHelp.getBounds());
     }
     void NativeEditor::showProjectSaved()

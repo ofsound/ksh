@@ -1033,8 +1033,12 @@ TEST_CASE ("The desktop and iPad footer pad finishes Capture on press", "[native
     REQUIRE (inputRoll != nullptr);
     REQUIRE (finish != nullptr);
     const auto footer = help->getBounds();
+    editor.controller.command ("source_steps", { 1, 64 });
+    editor.sync();
+    CHECK (help->getWidth() < footer.getWidth());
     const auto& settings = phoneButton (editor, "Settings");
     CHECK (finish->getButtonText() == "STOP");
+    CHECK (finish->getProperties()["shortcutHint"].toString() == (touch ? "" : "Space"));
     CHECK (help->isVisible() == !touch);
     CHECK_FALSE (finish->isVisible());
     auto& jam = phoneButton (editor, "Capture");
